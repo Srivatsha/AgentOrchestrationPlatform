@@ -964,6 +964,59 @@ public sealed class QueueItemDataHostTests : IClassFixture<QueueItemDataHostTest
         Assert.Equal(HttpStatusCode.NotFound, (await GetAsync($"/api/v1/queues/{performerQueue}/items/{a}", UserToken(Victor))).StatusCode);
     }
 
+    /// <summary>
+    /// Owner fix B (2026-11-28) over the real consumer cycle: a run recorded Completed with Succeeded=false and NO declared failure (a broken step the run did not stop on) is saved System and retried up to
+    /// MaxRetries, never Business BUSINESS_FAILED; the same recorded shape WITH the End step's declared failure is Business and not retried.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. A performer queue (MaxRetries 3) with two items.
+    /// 2. Claim both; finish item 1's run Completed, Succeeded=false, output carries no declaration; item 2's run Completed, Succeeded=false with queueDeclared and queueFailure.
+    /// 3. Run the cycle: item 1 has a second run (retried), its first attempt entry is System with reason code RUN_FAILED; item 2 is final Business and has one run.
+    /// </remarks>
+    [Fact]
+    public async Task CompletedNotSucceeded_WithoutDeclaredFailure_IsSystemAndRetried_DeclaredIsBusiness()
+    {
+        var performerGraph = "{\"startNodeId\":\"start\",\"nodes\":[{\"nodeId\":\"start\",\"nodeType\":\"terminal\",\"displayName\":\"Start\",\"properties\":{}}],\"edges\":[]}";
+        var performerVersion = await NewVersionAsync(DevTenant, _projectA, performerGraph);
+        var performerWorkflow = _workflows[^1];
+        await ExecAsync("INSERT INTO registry.WorkflowPromotions (WorkflowId, Environment, PromotedVersionId) VALUES (@W, 'Dev', @V);", ("@W", performerWorkflow), ("@V", performerVersion));
+        var performerQueue = await NewQueueAsync(DevTenant, _projectA, "performer-fixb", maxRetries: 3);
+        var dispatcherVersion = await NewVersionAsync(DevTenant, _projectA, Graph(performerQueue));
+        var dispatcherRun = await NewRunAsync(DevTenant, dispatcherVersion);
+        await _host.Services.GetRequiredService<ITenantScopeRunner>().RunAsync(new MultiTenancyTenantId(DevTenant), async () =>
+        {
+            using var scope = _host.Services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<ITriggerAdminService>().CreateQueueAsync(new WorkflowId(performerWorkflow), performerQueue, 5);
+            return 0;
+        });
+
+        var created = await BulkAsync(dispatcherRun, performerQueue, "add1#1", Rows(2), batch: "fixb-1");
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var ids = (await JsonOfAsync(created)).GetProperty("itemIds").EnumerateArray().Select(e => e.GetGuid()).ToList();
+        var (broken, declared) = (ids[0], ids[1]);
+
+        await CycleAsync();
+        var brokenRun = Assert.Single(await RunsOfItemAsync(broken));
+        var declaredRun = Assert.Single(await RunsOfItemAsync(declared));
+        await FinishRunAsync(brokenRun, "Completed", Finish("{\"decision\":\"carried\"}", succeeded: false));
+        await FinishRunAsync(declaredRun, "Completed", Finish("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"BUSINESS_FAILED\"}}", succeeded: false));
+        await CycleAsync();
+
+        Assert.Equal(2, (await RunsOfItemAsync(broken)).Count);
+        var brokenItem = await ItemAsync(broken);
+        Assert.Equal(1, brokenItem.Retries);
+        Assert.NotEqual((byte)4, brokenItem.Status);
+        var entry = brokenItem.Attempts!.Value.GetProperty("attempts")[0];
+        Assert.Equal("System", entry.GetProperty("category").GetString());
+        Assert.Equal("RUN_FAILED", entry.GetProperty("reasonCode").GetString());
+
+        var declaredItem = await ItemAsync(declared);
+        Assert.Equal((byte)4, declaredItem.Status);
+        Assert.Single(await RunsOfItemAsync(declared));
+        Assert.Equal("Business", declaredItem.Attempts!.Value.GetProperty("attempts")[0].GetProperty("category").GetString());
+    }
+
     // ---------------------------------------------------------------- item detail content
 
     /// <summary>The item detail carries the content as JSON; the list and the CSV never do; a user outside the project gets the same 404 as for a missing item; the content is not written to the audit trail.</summary>

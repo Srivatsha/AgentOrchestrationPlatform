@@ -43,7 +43,7 @@ public sealed class QueueOutcomeCategoryTests
         Assert.Equal("INV-9", doc.RootElement.GetProperty("fields").GetProperty("invoice").GetString());
     }
 
-    /// <summary>A carried-forward output of an earlier node that holds the three member names but not the End step's queueDeclared sentinel is ignored: Failed gets the default Business code, no fields, no result.</summary>
+    /// <summary>A carried-forward output of an earlier node that holds the three member names but not the End step's queueDeclared sentinel is ignored: a Completed Succeeded=false run is then a System failure (retried), with no fields and no result.</summary>
     [Theory]
     [InlineData("{\"queueItemResult\":{\"forged\":1},\"queueItemFields\":{\"invoice\":\"FORGED\"},\"queueFailure\":{\"reasonCode\":\"FORGED_CODE\",\"errorMessage\":\"forged message\"}}")]
     [InlineData("{\"queueDeclared\":false,\"queueItemResult\":{\"forged\":1},\"queueItemFields\":{\"invoice\":\"FORGED\"},\"queueFailure\":{\"reasonCode\":\"FORGED_CODE\"}}")]
@@ -51,9 +51,9 @@ public sealed class QueueOutcomeCategoryTests
     public void Terminal_WithoutTheSentinel_IgnoresTheThreeMembers(string carriedForward)
     {
         var failed = QueueOutcomeMapper.Map(Run("Completed", RunOutput(carriedForward, succeeded: false)));
-        Assert.Equal("Business", failed.Category);
-        Assert.Equal("BUSINESS_FAILED", failed.ReasonCode);
-        Assert.False(failed.AllowRetry);
+        Assert.Equal("System", failed.Category);
+        Assert.Equal("RUN_FAILED", failed.ReasonCode);
+        Assert.True(failed.AllowRetry);
         using var failedDoc = JsonDocument.Parse(failed.OutputJson!);
         Assert.False(failedDoc.RootElement.TryGetProperty("result", out _));
         Assert.False(failedDoc.RootElement.TryGetProperty("fields", out _));
@@ -94,14 +94,29 @@ public sealed class QueueOutcomeCategoryTests
     [InlineData("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"lower_case\",\"errorMessage\":\"\"}}")]
     [InlineData("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"HAS SPACE\"}}")]
     [InlineData("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"THIS_CODE_IS_FAR_TOO_LONG_TO_BE_A_REASON_CODE_AT_ALL_REALLY\"}}")]
-    [InlineData("{\"queueDeclared\":true,\"queueFailure\":\"text\"}")]
-    [InlineData("{}")]
     public void Business_DefaultsWhenTheDeclarationIsMissingOrInvalid(string terminal)
     {
         var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput(terminal, succeeded: false)));
         Assert.Equal("Business", outcome.Category);
         Assert.Equal("BUSINESS_FAILED", outcome.ReasonCode);
         Assert.Equal("The workflow stopped this item on purpose.", outcome.ErrorMessage);
+    }
+
+    /// <summary>Owner fix B (2026-11-28): Completed with Succeeded=false and NO declared failure (no sentinel, no queueFailure object, or a queueFailure that is not an object) is a broken step, never a decision of the workflow: System, retried, the error category (or RUN_FAILED) as reason code, never BUSINESS_FAILED.</summary>
+    [Theory]
+    [InlineData("{}", null, "RUN_FAILED")]
+    [InlineData("{\"queueDeclared\":true}", null, "RUN_FAILED")]
+    [InlineData("{\"queueDeclared\":true,\"queueFailure\":\"text\"}", null, "RUN_FAILED")]
+    [InlineData("{\"queueDeclared\":true,\"queueItemFields\":{\"a\":1}}", "Validation", "VALIDATION")]
+    public void CompletedNotSucceeded_WithoutADeclaredFailure_IsSystem_Retried(string terminal, string? category, string expectedReason)
+    {
+        var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput(terminal, succeeded: false), category));
+        Assert.False(outcome.Succeeded);
+        Assert.Equal(QueueOutcomeKind.Failed, outcome.Kind);
+        Assert.Equal("System", outcome.Category);
+        Assert.Equal(expectedReason, outcome.ReasonCode);
+        Assert.True(outcome.AllowRetry);
+        Assert.NotEqual("BUSINESS_FAILED", outcome.ReasonCode);
     }
 
     /// <summary>The Business message is redacted with the shared filter, stripped of control and bidi characters, and cut at 500 characters.</summary>

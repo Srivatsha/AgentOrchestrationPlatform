@@ -130,13 +130,13 @@ public sealed class RuleTests
     public void Outcome_CompletedWithNoOutput_IsSuccess() =>
         Assert.True(QueueOutcomeMapper.Map(Run("Completed")).Succeeded);
 
-    /// <summary>The Runner records a run that ended on a failing terminal node as Completed with Succeeded=false: the item must fail.</summary>
+    /// <summary>The Runner records a run that ended on a failing End step as Completed with Succeeded=false and the End step's declared failure: the item must fail as a Business failure.</summary>
     [Fact]
     public void Outcome_CompletedButNotSucceeded_FailsTheItem()
     {
-        var outcome = QueueOutcomeMapper.Map(Run("Completed", "{\"FinalNodeId\":\"reject\",\"Succeeded\":false,\"OutputSummary\":\"Invoice total does not match the purchase order\"}"));
+        var outcome = QueueOutcomeMapper.Map(Run("Completed", "{\"FinalNodeId\":\"reject\",\"Succeeded\":false,\"OutputSummary\":\"Invoice total does not match the purchase order\",\"OutputPayloadJson\":\"{\\\"queueDeclared\\\":true,\\\"queueFailure\\\":{\\\"reasonCode\\\":\\\"BUSINESS_FAILED\\\"}}\"}"));
         Assert.False(outcome.Succeeded);
-        // A failing End step is a Business failure: it is not retried, and with no declared queueFailure it carries the default code and message (not the run's summary).
+        // A failing End step is a Business failure: it is not retried, and with no message in queueFailure it carries the default code and message (not the run's summary).
         Assert.Equal("Business", outcome.Category);
         Assert.Equal("BUSINESS_FAILED", outcome.ReasonCode);
         Assert.False(outcome.AllowRetry);

@@ -124,7 +124,7 @@ public sealed class QueueDispatchRuleTests
 
         Assert.DoesNotContain("E1", outcome.FailureMessage, StringComparison.Ordinal);
 
-        var failingTerminal = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E1\"}}", succeeded: false)));
+        var failingTerminal = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E1\"},\"queueFailure\":{\"reasonCode\":\"NO_PO\"}}", succeeded: false)));
         Assert.False(failingTerminal.Succeeded);
         Assert.Equal("Business", failingTerminal.Category);
         using var businessDoc = JsonDocument.Parse(failingTerminal.OutputJson!);

@@ -23,7 +23,8 @@ namespace AgentPlatform.QueueConsumer.Application;
 /// <param name="FieldsError">FIELDS_INVALID when the declared fields were refused, else null.</param>
 /// <param name="FailureReasonCode">The declared Business reason code when valid, else null.</param>
 /// <param name="FailureMessage">The declared Business error message (redacted, cleaned, at most 500 characters) when valid, else null.</param>
-public sealed record QueueTerminalReading(QueueItemResultReading Result, string? FieldsJson, string? FieldsError, string? FailureReasonCode, string? FailureMessage);
+/// <param name="FailureDeclared">True only when the End step wrote the queueDeclared sentinel AND a queueFailure object: the workflow deliberately ended Failed. The only signal of a Business failure.</param>
+public sealed record QueueTerminalReading(QueueItemResultReading Result, string? FieldsJson, string? FieldsError, string? FailureReasonCode, string? FailureMessage, bool FailureDeclared = false);
 
 /// <summary>Reads the terminal output and builds OutputData.</summary>
 public static class QueueTerminalReader
@@ -99,8 +100,10 @@ public static class QueueTerminalReader
 
             string? reason = null;
             string? message = null;
+            var failureDeclared = false;
             if (TryGet(root, FailureMember, out var failure) && failure.ValueKind == JsonValueKind.Object)
             {
+                failureDeclared = true;
                 if (TryGet(failure, "reasonCode", out var code) && code.ValueKind == JsonValueKind.String && IsValidReasonCode(code.GetString()))
                 {
                     reason = code.GetString();
@@ -112,7 +115,7 @@ public static class QueueTerminalReader
                 }
             }
 
-            return new QueueTerminalReading(result, fieldsJson, fieldsError, reason, message);
+            return new QueueTerminalReading(result, fieldsJson, fieldsError, reason, message, failureDeclared);
         }
     }
 

@@ -8,10 +8,10 @@
 //                                              its output ("The run failed at step 'Read table': ..."); any other Failed run carries the recorded error category and detail.
 //   Cancelled (including a rejected approval, spec section 23) -> the item fails, with the recorded cancel reason if any.
 // build-queue-dispatch (owner decisions 2026-11-28): every outcome also says WHAT KIND it is and carries the OutputData to store (new shape, QueueTerminalReader):
-//   Completed + Succeeded=false (the End step ended Failed)   Business: reasonCode and message from the terminal output's queueFailure (else BUSINESS_FAILED), NOT retried.
+//   Completed + Succeeded=false AND a declared failure (the End step ended Failed: queueDeclared plus queueFailure)   Business: reasonCode and message from the terminal output's queueFailure (else BUSINESS_FAILED), NOT retried.
 //   Cancelled with CancelReason "ApprovalRejected" (a rejected approval, the Runner's RunEndClassifier)   Business APPROVAL_REJECTED, NOT retried.
 //   Cancelled for any other reason (a person cancelled)       outcome Cancelled, no category, not a failure of the work; not retried (a cancel is final).
-//   Failed run or anything else                               System: a platform reason code (RUN_ABANDONED for a run that never reached the engine, else the recorded error category
+//   Failed run, Completed + Succeeded=false without a declared failure, or anything else                               System: a platform reason code (RUN_ABANDONED for a run that never reached the engine, else the recorded error category
 //                                                             in capitals, else RUN_FAILED) and a plain message; retried as before, up to the queue's MaxRetries.
 // A failing outcome carries a sanitized, capped message (QueueErrorText) ending with the run id. Pure: no I/O.
 
@@ -89,7 +89,8 @@ public static class QueueOutcomeMapper
     /// 1. Parse the recorded output (when there is one) for Succeeded, OutputSummary, FinalNodeId, CancelReason and the failed step (FailedNodeId, FailedNodeName, FailureReason), case-insensitively; an unreadable output counts as absent. Read the
     ///    terminal output's declared result, fields and Business failure (QueueTerminalReader).
     /// 2. Completed with Succeeded not false is a success; its OutputData is {v, outcome Successful, result?, fields?}.
-    /// 3. Completed with Succeeded=false is a Business failure (the End step ended Failed): reason and message from queueFailure, else BUSINESS_FAILED and a plain message; not retried.
+    /// 3. Completed with Succeeded=false is a Business failure ONLY when the End step declared it (sentinel queueDeclared plus a queueFailure object): reason and message from queueFailure, else BUSINESS_FAILED and a plain message; not retried.
+    ///    Completed with Succeeded=false and no declared failure (a broken step the run did not stop on) is a System failure, retried (owner fix B, 2026-11-28).
     /// 4. Cancelled with CancelReason ApprovalRejected is a Business failure APPROVAL_REJECTED; not retried. Any other Cancelled is outcome Cancelled (no category); not retried.
     /// 5. Everything else is a System failure with a platform reason code and the sanitized recorded text; retried as before.
     /// </remarks>
@@ -105,7 +106,7 @@ public static class QueueOutcomeMapper
             return new QueueOutcome(true, null, QueueTerminalReader.BuildOutputData("Successful", terminal.Result, terminal.FieldsJson, terminal.FieldsError), QueueOutcomeKind.Successful, LastStep: lastStep);
         }
 
-        if (string.Equals(run.RunStatus, "Completed", StringComparison.Ordinal))
+        if (string.Equals(run.RunStatus, "Completed", StringComparison.Ordinal) && terminal.FailureDeclared)
         {
             var reason = terminal.FailureReasonCode ?? QueueTerminalReader.DefaultBusinessReason;
             var message = terminal.FailureMessage ?? QueueTerminalReader.DefaultBusinessMessage;
@@ -127,7 +128,14 @@ public static class QueueOutcomeMapper
         }
 
         string raw;
-        if (!string.IsNullOrWhiteSpace(output.FailureReason))
+        if (string.Equals(run.RunStatus, "Completed", StringComparison.Ordinal))
+        {
+            // Ended unsuccessfully without the End step declaring a failure: a broken step, never a decision of the workflow.
+            raw = "The run ended unsuccessfully without a declared business failure"
+                + (string.IsNullOrWhiteSpace(output.FinalNodeId) ? string.Empty : $" (node {output.FinalNodeId})")
+                + (string.IsNullOrWhiteSpace(output.Summary) ? "." : $": {output.Summary}");
+        }
+        else if (!string.IsNullOrWhiteSpace(output.FailureReason))
         {
             var stepName = string.IsNullOrWhiteSpace(output.FailedNodeName) ? output.FailedNodeId : output.FailedNodeName;
             raw = string.IsNullOrWhiteSpace(stepName)

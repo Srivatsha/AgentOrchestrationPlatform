@@ -23,8 +23,8 @@
 //   { "queueDeclared": true, "queueItemResult": {..}, "queueItemFields": { name: typed value }, "queueFailure": { "reasonCode", "errorMessage" } }
 // "queueDeclared": true is a sentinel only this End step writes. The consumer reads the three members ONLY when the sentinel is present, so a carried-forward output of an earlier node (an agent or
 // a tool that happens to produce those member names) can never forge a result, fields or a Business failure.
-// instead of the carried-forward previous output. The result and the fields are produced for BOTH a Succeeded and a Failed end; queueFailure only for a Failed end (reasonCode defaults to
-// BUSINESS_FAILED when only a message is set). The queue consumer reads ONLY these three members (QueueTerminalReader) and stores them, capped and redacted again. The member names are deliberately
+// instead of the carried-forward previous output. The result and the fields are produced for BOTH a Succeeded and a Failed end; queueFailure for EVERY Failed end (reasonCode defaults to
+// BUSINESS_FAILED when none is set; it is the declaration that makes the failure a Business one). The queue consumer reads ONLY these three members (QueueTerminalReader) and stores them, capped and redacted again. The member names are deliberately
 // NOT "result": agent outputs already carry a top-level "result", and a carried-forward output must never land on an item unless the author asked.
 // A wrong field type, a bad reason code or an unresolved binding fails the step (Validation) naming the property or FIELD, never a value.
 // RUN-FAILURE LOGIC IS UNTOUCHED: a Failed end still returns NodeExecutionStatus.Failed with no error category (a normal business outcome); how the run ends is the orchestrator's business.
@@ -113,7 +113,7 @@ public sealed class TerminalNodeExecutor : INodeExecutor
     /// Steps:
     /// 1. Result: use the resolved copy when the orchestrator made one; an authored mapping that still holds a binding was not resolved and is an error; it must be a JSON object (size and depth are judged later by the consumer).
     /// 2. Reporting fields: resolve (or take the resolved copy), type-check with the queue service's rules and redact; a wrong field fails naming the FIELD.
-    /// 3. Failed outcome only: ReasonCode must match ^[A-Z0-9_]{1,50}$ (else an error), the message is redacted, cleaned and cut at 500; with either set, queueFailure carries the reason (default BUSINESS_FAILED) and the message when given.
+    /// 3. Failed outcome only: ReasonCode must match ^[A-Z0-9_]{1,50}$ (else an error), the message is redacted, cleaned and cut at 500; queueFailure is always written and carries the reason (default BUSINESS_FAILED) and the message when given.
     /// 4. Write the members that are present, in order.
     /// </remarks>
     private (string? OutputJson, string? Error) Declare(IReadOnlyDictionary<string, string> properties, bool failedOutcome)
@@ -177,7 +177,8 @@ public sealed class TerminalNodeExecutor : INodeExecutor
                 }
             }
 
-            if (reason is not null || message is not null)
+            // A Failed end ALWAYS declares its failure (owner fix B, 2026-11-28): the queue consumer treats Completed with Succeeded=false as a Business
+            // outcome only when this declaration is present, so a run that ended unsuccessfully for any other reason is a System failure.
             {
                 using var stream = new MemoryStream();
                 using (var writer = new Utf8JsonWriter(stream))

@@ -455,15 +455,15 @@ public sealed class QueueBulkAndEndStepTests
         Assert.Equal("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"NO_PO\"}}", onlyCode.OutputPayloadJson);
     }
 
-    /// <summary>A Succeeded end ignores ReasonCode and ErrorMessage (no queueFailure), and a plain Failed end passes the previous output on.</summary>
+    /// <summary>A Succeeded end ignores ReasonCode and ErrorMessage (no queueFailure), and a plain Failed end now declares its failure (owner fix B: the Business signal), dropping the previous output.</summary>
     [Fact]
-    public async Task End_Succeeded_IgnoresReason_AndPlainFailedCarriesForward()
+    public async Task End_Succeeded_IgnoresReason_AndPlainFailedDeclaresBusinessFailure()
     {
         var succeeded = await EndAsync(new Dictionary<string, string> { ["ReasonCode"] = "X", ["ErrorMessage"] = "m" });
         Assert.Equal("{\"result\":{\"agent\":true}}", succeeded.OutputPayloadJson);
         var failed = await EndAsync(new Dictionary<string, string> { ["Outcome"] = "Failed" });
         Assert.Equal(NodeExecutionStatus.Failed, failed.Status);
-        Assert.Equal("{\"result\":{\"agent\":true}}", failed.OutputPayloadJson);
+        Assert.Equal("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"BUSINESS_FAILED\"}}", failed.OutputPayloadJson);
     }
 
     /// <summary>A reason code that is not 1 to 50 capitals, digits or underscores fails the step without echoing it.</summary>

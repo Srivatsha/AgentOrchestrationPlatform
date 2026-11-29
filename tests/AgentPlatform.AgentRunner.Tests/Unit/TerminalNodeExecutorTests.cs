@@ -55,6 +55,20 @@ public sealed class TerminalNodeExecutorTests
         Assert.Equal(NodeOutcome.Failed, result.GetRoutingOutcome());
     }
 
+    /// <summary>A Failed end ALWAYS declares its failure (owner fix B): queueDeclared plus queueFailure with the default BUSINESS_FAILED, so the queue consumer can tell a deliberate Failed end from a broken step. A Succeeded end with nothing declared still carries the previous output.</summary>
+    [Fact]
+    public async Task ExecuteAsync_FailedOutcome_AlwaysDeclaresTheBusinessFailure()
+    {
+        var failed = await _sut.ExecuteAsync(BuildContext(new Dictionary<string, string> { ["Outcome"] = "Failed" }, previousOutput: "{\"decision\":\"Rejected\"}"), CancellationToken.None);
+        Assert.Equal("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"BUSINESS_FAILED\"}}", failed.OutputPayloadJson);
+
+        var named = await _sut.ExecuteAsync(BuildContext(new Dictionary<string, string> { ["Outcome"] = "Failed", ["ReasonCode"] = "NO_PO" }, previousOutput: "{}"), CancellationToken.None);
+        Assert.Equal("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"NO_PO\"}}", named.OutputPayloadJson);
+
+        var ok = await _sut.ExecuteAsync(BuildContext(new Dictionary<string, string>(), previousOutput: "{\"x\":1}"), CancellationToken.None);
+        Assert.Equal("{\"x\":1}", ok.OutputPayloadJson);
+    }
+
     /// <summary>Re-running the same terminal node produces the identical result - trivially, unconditionally idempotent, since it performs no side effect of its own.</summary>
     [Fact]
     public async Task ExecuteAsync_RunTwice_IsIdempotent()
