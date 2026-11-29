@@ -70,7 +70,35 @@ public sealed class BrowserCrashPolicyTests
     public void OptIn_BadValue_Throws(string raw)
     {
         var ex = Assert.Throws<InvalidOperationException>(() => BrowserCrashPolicy.ReadOptIn(new Dictionary<string, string> { [BrowserCrashPolicy.RetryAfterBrowserCrashKey] = raw }));
-        Assert.Contains("RetryAfterBrowserCrash", ex.Message, StringComparison.Ordinal);
+        Assert.Equal($"Property 'RetryAfterBrowserCrash' must be true or false, but was '{raw}'.", ex.Message);
+    }
+
+    /// <summary>A very long bad value is cut to 40 characters in the message.</summary>
+    [Fact]
+    public void OptIn_LongBadValue_IsCut()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => BrowserCrashPolicy.ReadOptIn(new Dictionary<string, string> { [BrowserCrashPolicy.RetryAfterBrowserCrashKey] = new string('x', 100) }));
+        Assert.Equal($"Property 'RetryAfterBrowserCrash' must be true or false, but was '{new string('x', 40)}...'.", ex.Message);
+    }
+
+    /// <summary>
+    /// Every operation of the BrowserAutomation connector catalog (the embedded manifest the Runner registers, 34 operations) is in exactly one of SubmittingOperations and
+    /// NonSubmittingOperations, so a new operation can never default silently; and neither list names an operation the catalog does not have.
+    /// </summary>
+    /// <remarks>Steps: read the embedded BrowserAutomation.connector.json; collect the operation keys; compare with the union of the two lists, and check the lists do not overlap.</remarks>
+    [Fact]
+    public void Classifier_CoversEveryCatalogOperation_InExactlyOneList()
+    {
+        var assembly = typeof(AgentPlatform.AgentToolkit.Infrastructure.Manifests.EmbeddedConnectorDefinitionSource).Assembly;
+        var resource = assembly.GetManifestResourceNames().Single(n => n.EndsWith("BrowserAutomation.connector.json", StringComparison.Ordinal));
+        using var stream = assembly.GetManifestResourceStream(resource)!;
+        var keys = System.Text.Json.JsonDocument.Parse(stream).RootElement.GetProperty("operations").EnumerateArray().Select(o => o.GetProperty("key").GetString()!).ToList();
+
+        Assert.Equal(34, keys.Count);
+        var missing = keys.Where(k => !BrowserSubmitClassifier.SubmittingOperations.Contains(k) && !BrowserSubmitClassifier.NonSubmittingOperations.Contains(k)).ToList();
+        Assert.True(missing.Count == 0, "Classify these browser operations as submitting or non-submitting: " + string.Join(", ", missing));
+        Assert.Empty(BrowserSubmitClassifier.SubmittingOperations.Intersect(BrowserSubmitClassifier.NonSubmittingOperations));
+        Assert.Empty(BrowserSubmitClassifier.SubmittingOperations.Concat(BrowserSubmitClassifier.NonSubmittingOperations).Except(keys));
     }
 
     /// <summary>The decision table: no submit retries, opt-in retries, the last attempt says no attempts left.</summary>
@@ -79,7 +107,9 @@ public sealed class BrowserCrashPolicyTests
     [InlineData(2, 3, false, false, NodeErrorCategory.Transient, "Browser crashed, retrying (attempt 3 of 3).")]
     [InlineData(1, 3, true, true, NodeErrorCategory.Transient, "Browser crashed, retrying (attempt 2 of 3).")]
     [InlineData(3, 3, false, false, NodeErrorCategory.Transient, "Browser crashed. No attempts left (3 of 3).")]
-    [InlineData(3, 3, true, true, NodeErrorCategory.Transient, "Browser crashed. No attempts left (3 of 3).")]
+    [InlineData(3, 3, true, true, NodeErrorCategory.Transient, "Browser crashed. No attempts left (3 of 3). The step had already acted, so it may have submitted something already.")]
+    [InlineData(3, 3, true, false, NodeErrorCategory.Transient, "Browser crashed. No attempts left (3 of 3). The step had already acted, so it may have submitted something already.")]
+    [InlineData(1, 1, true, false, NodeErrorCategory.Transient, "Browser crashed. No attempts left (1 of 1). The step had already acted, so it may have submitted something already.")]
     [InlineData(1, 1, false, false, NodeErrorCategory.Transient, "Browser crashed. No attempts left (1 of 1).")]
     [InlineData(0, 0, false, false, NodeErrorCategory.Transient, "Browser crashed. No attempts left (1 of 1).")]
     public void Decide_Table(int attempt, int max, bool submitted, bool optedIn, NodeErrorCategory category, string message)
@@ -148,7 +178,11 @@ public sealed class BrowserCrashPolicyTests
         var optedIn = AgentInvokeNodeExecutor.DecideBrowserCrash(Context(1, 3), result, Tools, optedIn: true);
         Assert.Equal(NodeErrorCategory.Transient, optedIn.Category);
         Assert.Equal("Browser crashed, retrying (attempt 2 of 3).", optedIn.Message);
-        Assert.Equal("Browser crashed. No attempts left (3 of 3).", AgentInvokeNodeExecutor.DecideBrowserCrash(Context(3, 3), result, Tools, optedIn: true).Message);
+        const string lastAfterSubmit = "Browser crashed. No attempts left (3 of 3). The step had already acted, so it may have submitted something already.";
+        Assert.Equal(lastAfterSubmit, AgentInvokeNodeExecutor.DecideBrowserCrash(Context(3, 3), result, Tools, optedIn: true).Message);
+        Assert.Equal(lastAfterSubmit, AgentInvokeNodeExecutor.DecideBrowserCrash(Context(3, 3), result, Tools, optedIn: false).Message);
+        var readOnly = Crashed(Call("open_the_portal"), Call("read_total"));
+        Assert.Equal("Browser crashed. No attempts left (3 of 3).", AgentInvokeNodeExecutor.DecideBrowserCrash(Context(3, 3), readOnly, Tools, optedIn: false).Message);
     }
 
     /// <summary>A refused click did nothing, a tool name no pinned browser tool owns is ignored, and a non-browser tool never counts.</summary>

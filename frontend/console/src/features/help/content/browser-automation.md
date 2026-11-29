@@ -69,6 +69,16 @@ If the platform cannot start a browser for a step (the Runner is low on memory, 
 - Page problems (an element is not found, a page does not load, an address is not allowed) still go back to the agent, which can try another way.
 - In your agent's instructions, tell it to submit status **failed** when it could not do the task at all, and **needs review** only when the work was done but a person should check it. The starter templates say this.
 
+## If the browser crashes
+
+If the browser closes or crashes while the agent is using it, the platform closes it, does nothing else, and the **agent step fails with a plain message** ("Browser crashed, retrying (attempt 2 of 3)."). It never reopens the browser or replays what was done.
+
+- The step is retried by its own **Max attempts** and **Backoff** settings, so a crash only retries when Max attempts is above 1. Each retry opens a fresh browser and signs in again.
+- A step that **already clicked or submitted** (a click, a key press, a file upload, a dialog answer, a ticked box or a chosen item) is **not retried**, because it may have changed the other system and running it again could do it twice. The step fails with a message that says so. **Sign-in clicks count**: the platform cannot tell a sign-in click from a "Pay" click.
+- If it is safe to run the step again, tick **Retry after a browser crash, even after a click** in the Agent step's properties. It only matters when Max attempts is above 1.
+- On the last attempt, the message says no attempts are left, and repeats the warning when the step had already acted.
+- A page that crashes inside a healthy browser is a capacity problem (BROWSER_RESOURCE_LIMIT), not a browser crash, and is handled as described above.
+
 ## Limits
 
 - A table read returns at most **1,000 records**; larger results are stored as a file.

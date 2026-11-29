@@ -174,18 +174,29 @@ public sealed class BrowserSessionRegistry
 
     private const int MaxLostMarkers = 1000;
     private readonly ConcurrentDictionary<string, BrowserSessionBinding> _lostHandles = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _lostNodes = new(StringComparer.Ordinal);
 
     /// <summary>Remembers that a session's browser was lost and the session was already closed, so a later call that names the handle (or, with no handle, the same run and connection) is answered as a lost browser (a platform fault) and not as "no such session". Only the handle and its binding are kept; the markers of a run are dropped at run end and the whole table is bounded.</summary>
     /// <param name="handle">The lost session's handle.</param>
     /// <param name="binding">What it was bound to.</param>
-    public void MarkLost(string handle, BrowserSessionBinding binding)
+    /// <param name="nodeId">The node whose PerNode session was lost, or null for a PerRun session (its marker lives until the run ends or a new session opens for the connection).</param>
+    public void MarkLost(string handle, BrowserSessionBinding binding, string? nodeId = null)
     {
         if (_lostHandles.Count >= MaxLostMarkers)
         {
             _lostHandles.Clear();
+            _lostNodes.Clear();
         }
 
         _lostHandles[handle] = binding;
+        if (nodeId is null)
+        {
+            _lostNodes.TryRemove(handle, out _);
+        }
+        else
+        {
+            _lostNodes[handle] = nodeId;
+        }
     }
 
     /// <summary>Tells whether a call refers to a session whose browser was lost.</summary>
@@ -203,6 +214,20 @@ public sealed class BrowserSessionRegistry
         foreach (var pair in _lostHandles.Where(p => p.Value.RunId == runId && (connectionId is null || p.Value.ConnectionId == connectionId)).ToList())
         {
             _lostHandles.TryRemove(pair.Key, out _);
+            _lostNodes.TryRemove(pair.Key, out _);
+        }
+    }
+
+    /// <summary>Drops the lost markers of the PerNode sessions one node lost, because the node ended: a LATER node of the same run that calls a browser tool with no session must be told the plain model-recoverable "no session" refusal, not a platform fault left over from this node.</summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="nodeId">The node that ended.</param>
+    /// <remarks>Steps: find the markers of this run whose recorded node is this node (PerRun markers carry no node and stay); remove each from both tables.</remarks>
+    public void ForgetLostForNode(Guid runId, string nodeId)
+    {
+        foreach (var pair in _lostNodes.Where(p => p.Value == nodeId && _lostHandles.TryGetValue(p.Key, out var b) && b.RunId == runId).ToList())
+        {
+            _lostHandles.TryRemove(pair.Key, out _);
+            _lostNodes.TryRemove(pair.Key, out _);
         }
     }
 

@@ -289,6 +289,20 @@
         "editableInStudio": true
       },
       {
+        "name": "RetryAfterBrowserCrash",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Retry after a browser crash, even after a click. Only matters when Max attempts is above 1. A browser crash is retried by the step's retry settings, but a step that already clicked, sent keys, uploaded, handled a dialog, ticked a box or picked an item is not retried unless this is true; sign-in clicks count as submitting.",
+        "defaultValue": "false",
+        "allowedValues": [
+          "true",
+          "false"
+        ],
+        "editableInStudio": true
+      },
+      {
         "name": "InputBindings",
         "type": "string",
         "required": false,

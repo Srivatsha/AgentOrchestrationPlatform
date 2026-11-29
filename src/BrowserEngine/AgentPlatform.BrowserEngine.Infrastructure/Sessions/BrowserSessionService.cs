@@ -127,7 +127,7 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
             throw;
         }
 
-        session.Lost += () => _ = CloseLostAsync(handle, binding); // a lost browser closes what is left at once (registry entry, proxy, profile folder, one close audit); nothing reopens it
+        session.Lost += () => _ = CloseLostAsync(handle, binding, mode == BrowserSessionMode.PerNode ? nodeId : null); // a lost browser closes what is left at once (registry entry, proxy, profile folder, one close audit); nothing reopens it
         var entry = new BrowserSessionEntry(handle, binding, revisionId, nodeId, mode, session, profile, () => proxy.DisposeAsync().AsTask(), observer, DateTime.UtcNow);
         _registry.Add(entry);
         try
@@ -160,11 +160,11 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
     /// 1. Remove the entry, close the session, stop the proxy, delete the profile folder and record ONE close with the reason "failure" (the same path as every close).
     /// 2. A failure is logged by type only; the next command on the handle is refused as a missing session or answered BROWSER_SESSION_LOST.
     /// </remarks>
-    private async Task CloseLostAsync(string handle, BrowserSessionBinding binding)
+    private async Task CloseLostAsync(string handle, BrowserSessionBinding binding, string? lostNodeId)
     {
         try
         {
-            _registry.MarkLost(handle, binding);
+            _registry.MarkLost(handle, binding, lostNodeId);
             await CloseAsync(handle, "failure").ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -210,12 +210,15 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
     }
 
     /// <inheritdoc/>
+    /// <remarks>Steps: close every live PerNode session of the node; then drop the lost markers that node's crashed PerNode sessions left (they are already closed, so the loop above never sees them), so a later node of the run is not answered with a stale platform fault.</remarks>
     public async Task CloseNodeAsync(Guid runId, string nodeId)
     {
         foreach (var entry in _registry.ForNode(runId, nodeId))
         {
             await CloseAsync(entry.Handle, "nodeEnd").ConfigureAwait(false);
         }
+
+        _registry.ForgetLostForNode(runId, nodeId);
     }
 
     /// <summary>Closes every session that outlived its idle time or its maximum lifetime.</summary>

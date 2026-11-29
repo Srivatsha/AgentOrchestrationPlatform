@@ -124,7 +124,7 @@ public sealed class BrowserCrashNodeTests
         var good = await executor.ExecuteAsync(context with { Properties = new Dictionary<string, string>(context.Properties) { ["RetryAfterBrowserCrash"] = "true" }, Attempt = 1, MaxAttempts = 3 }, CancellationToken.None);
 
         Assert.Equal(NodeErrorCategory.Validation, bad.ErrorCategory);
-        Assert.Contains("RetryAfterBrowserCrash", bad.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal("Property 'RetryAfterBrowserCrash' must be true or false, but was 'sometimes'.", bad.ErrorMessage);
         Assert.Equal(1, harness.Runs);
         Assert.Equal(NodeErrorCategory.Transient, good.ErrorCategory);
         Assert.Equal("Browser crashed, retrying (attempt 2 of 3).", good.ErrorMessage);

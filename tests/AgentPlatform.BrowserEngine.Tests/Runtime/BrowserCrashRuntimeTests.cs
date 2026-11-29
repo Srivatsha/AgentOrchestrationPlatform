@@ -112,6 +112,46 @@ public sealed class BrowserCrashRuntimeTests
         Assert.True(after.Refused);
     }
 
+    /// <summary>
+    /// A PerNode session crashes, the node ends, and a LATER node of the same run calls a browser tool with no handle and no open session: the answer is the model-recoverable refusal,
+    /// not the platform fault (Transient) the crash marker would still give if the node end did not drop it. A marker of another node is left alone.
+    /// </summary>
+    /// <remarks>Steps: open a closeOnFinish (PerNode) session on node-1 and one on another node; lose the first; end node-1; call with no handle and see the platform fault is gone.</remarks>
+    [Fact]
+    public async Task PerNodeCrash_NodeEnd_DropsTheLostMarker_SoALaterNodeGetsTheRecoverableRefusal()
+    {
+        var h = new RuntimeHarness();
+        var opened = await Run(h, h.Call("open_browser", "{\"url\":\"http://allowed.test:7801/\",\"closeOnFinish\":true}"));
+        Assert.Null(opened.ErrorCode);
+        h.Fake.Sessions.Single().RaiseLost();
+        Assert.True(await WaitForEmptyAsync(h));
+        var beforeNodeEnd = await Run(h, h.Call("get_page_url", "{}"));
+        Assert.True(beforeNodeEnd.PlatformFault); // while the node is still running the crash speaks for it (the retry policy decides)
+
+        await h.Sessions.CloseNodeAsync(h.DefaultRun, "node-1");
+        var laterNode = await Run(h, h.Call("get_page_url", "{}"));
+
+        Assert.Equal(BrowserErrorCodes.SessionLost, laterNode.ErrorCode);
+        Assert.False(laterNode.PlatformFault);
+        Assert.True(laterNode.Refused);
+    }
+
+    /// <summary>A PerRun session's marker is NOT dropped when some node ends: the session belongs to the run, so the crash still speaks for the run until it ends or a new session opens.</summary>
+    [Fact]
+    public async Task PerRunCrash_NodeEnd_KeepsTheLostMarker()
+    {
+        var h = new RuntimeHarness();
+        var opened = await Run(h, h.Call("open_browser", "{\"url\":\"http://allowed.test:7801/\",\"closeOnFinish\":false}"));
+        Assert.Null(opened.ErrorCode);
+        h.Fake.Sessions.Single().RaiseLost();
+        Assert.True(await WaitForEmptyAsync(h));
+
+        await h.Sessions.CloseNodeAsync(h.DefaultRun, "node-1");
+        var after = await Run(h, h.Call("get_page_url", "{}"));
+
+        Assert.True(after.PlatformFault);
+    }
+
     /// <summary>A second Lost, and a Lost after a requested close, write no second audit and do not throw.</summary>
     [Fact]
     public async Task SecondLost_AndLostAfterClose_WriteOneAudit()

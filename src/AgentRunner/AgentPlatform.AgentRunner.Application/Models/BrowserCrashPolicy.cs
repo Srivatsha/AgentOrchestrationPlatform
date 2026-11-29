@@ -26,6 +26,21 @@ public static class BrowserSubmitClassifier
         "click", "send_hotkey", "upload_file", "handle_dialog", "set_checked", "select_item",
     };
 
+    /// <summary>
+    /// The browser operations that are deliberately NOT state-changing: the 18 that have a runtime (open_browser, navigate_to_url, go_back, go_forward, refresh_page, close_tab, get_page_url,
+    /// wait_for_page_load, type_into, set_text, hover, scroll, get_text, get_attribute, extract_table, element_exists, wait_for_element, take_screenshot) and the 10 that are still Planned and
+    /// have no runtime (get_browser_data, window_operation, set_focus, drag_and_drop, find_elements, for_each_element, ocr_text, inject_javascript, set_browser_data, block_user_input).
+    /// The Planned ones are classified now so that the day one gets a runtime it does not silently default to non-submitting: drag_and_drop, inject_javascript and set_browser_data are
+    /// listed here only because they cannot run yet, and whoever gives them a runtime MUST move them to <see cref="SubmittingOperations"/> (a test requires every catalog operation to be in exactly one list).
+    /// </summary>
+    public static readonly IReadOnlySet<string> NonSubmittingOperations = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "open_browser", "navigate_to_url", "go_back", "go_forward", "refresh_page", "close_tab", "get_page_url", "wait_for_page_load",
+        "type_into", "set_text", "hover", "scroll",
+        "get_text", "get_attribute", "extract_table", "element_exists", "wait_for_element", "take_screenshot",
+        "get_browser_data", "window_operation", "set_focus", "drag_and_drop", "find_elements", "for_each_element", "ocr_text", "inject_javascript", "set_browser_data", "block_user_input",
+    };
+
     /// <summary>Tells whether one operation key is state-changing.</summary>
     /// <param name="operationKey">The browser operation key (for example "click"), or null.</param>
     /// <returns>True for a member of <see cref="SubmittingOperations"/>.</returns>
@@ -53,7 +68,7 @@ public static class BrowserCrashPolicy
     /// <param name="properties">The node's property bag.</param>
     /// <returns>True only when the key is "true" (any case); false when absent or empty.</returns>
     /// <exception cref="InvalidOperationException">The value is neither true nor false: surfaced as a Validation failure, because a typo would otherwise silently mean "do not retry".</exception>
-    /// <remarks>Steps: absent or blank is false; "true" or "false" (trimmed, any case) is that value; anything else throws naming the key.</remarks>
+    /// <remarks>Steps: absent or blank is false; "true" or "false" (trimmed, any case) is that value; anything else throws naming the key and echoing the value (cut to 40 characters; it is an author-typed flag, never a secret).</remarks>
     public static bool ReadOptIn(IReadOnlyDictionary<string, string> properties)
     {
         if (!properties.TryGetValue(RetryAfterBrowserCrashKey, out var raw) || string.IsNullOrWhiteSpace(raw))
@@ -66,8 +81,11 @@ public static class BrowserCrashPolicy
             return value;
         }
 
-        throw new InvalidOperationException($"Property '{RetryAfterBrowserCrashKey}' must be true or false, but was '{raw}'.");
+        throw new InvalidOperationException($"Property '{RetryAfterBrowserCrashKey}' must be true or false, but was '{(raw.Length > 40 ? raw[..40] + "..." : raw)}'.");
     }
+
+    /// <summary>The sentence added to the last-attempt message when the attempt had already submitted.</summary>
+    public const string SubmittedWarning = " The step had already acted, so it may have submitted something already.";
 
     /// <summary>Decides the outcome of a browser crash.</summary>
     /// <param name="attempt">The failing attempt number (1 for the first); a value below 1 counts as 1.</param>
@@ -77,7 +95,8 @@ public static class BrowserCrashPolicy
     /// <returns>The category and plain message.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. The last attempt (attempt at or above the maximum) ends the step Transient with "Browser crashed. No attempts left (M of M)."; nothing could retry it anyway.
+    /// 1. The last attempt (attempt at or above the maximum) ends the step Transient with "Browser crashed. No attempts left (M of M)."; nothing could retry it anyway. When the attempt had already
+    ///    submitted, the same text is followed by <see cref="SubmittedWarning"/> so the person reading the Run page still sees that something may have been submitted.
     /// 2. A step that submitted and was not opted in ends Validation (never retried) with the plain "may have submitted already" message that says how to allow a retry.
     /// 3. Otherwise Transient with "Browser crashed, retrying (attempt N of M)." where N is the next attempt; the node retry policy runs it again with a fresh browser and a fresh sign-in.
     /// </remarks>
@@ -87,7 +106,8 @@ public static class BrowserCrashPolicy
         var max = Math.Max(1, maxAttempts);
         if (current >= max)
         {
-            return new BrowserCrashDecision(NodeErrorCategory.Transient, string.Create(CultureInfo.InvariantCulture, $"Browser crashed. No attempts left ({max} of {max})."));
+            var lastText = string.Create(CultureInfo.InvariantCulture, $"Browser crashed. No attempts left ({max} of {max}).");
+            return new BrowserCrashDecision(NodeErrorCategory.Transient, submitted ? lastText + SubmittedWarning : lastText);
         }
 
         if (submitted && !optedIn)
