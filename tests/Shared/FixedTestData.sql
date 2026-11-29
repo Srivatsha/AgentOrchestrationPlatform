@@ -1,6 +1,7 @@
 -- File: FixedTestData.sql
 -- The fixed test data of queue step 16 (owner 2026-11-28, answers 2026-11-29): three test tenants (Test Main, Test Settings, Test Isolation),
--- 20 test users (the cap; the 20th is a second Project Owner for tests that need two), and 5 service accounts, all in the TEST database only. This script is TEST-ONLY: it is run by
+-- 25 test users (the cap, raised from 20 by the owner on 2026-11-29; users 20 to 25 are a second Main Project Owner, then Settings Project Owner, Settings Operator,
+-- Settings No Access (member, no persona), Isolation Project Owner and Settings Maker Checker), and 5 service accounts, all in the TEST database only. This script is TEST-ONLY: it is run by
 -- tests/Shared/FixedTestData.cs (EnsureAsync, LockAsync, SweepAsync) against the database named by AGENTPLATFORM_TEST_DATABASE, never by DbUp and never by the
 -- dev seed, and it never touches AgentPlatformDev (TestDatabase.cs refuses that name before any connection is opened). The two seed tenants Dev Tenant
 -- (11111111-...-111) and Acme Corp (11111111-...-112) already exist from the dev seed; this script only adds the Acme Admin user to Acme Corp.
@@ -44,7 +45,12 @@ INSERT @Users VALUES
     ('44444444-4444-4444-4444-000000000017', N'isolation-admin',     N'Test Isolation Admin',     '33333333-3333-3333-3333-000000000003'),
     ('44444444-4444-4444-4444-000000000018', N'isolation-author',    N'Test Isolation Author',    '33333333-3333-3333-3333-000000000003'),
     ('44444444-4444-4444-4444-000000000019', N'acme-admin',          N'Test Acme Admin',          '11111111-1111-1111-1111-111111111112'),
-    ('44444444-4444-4444-4444-000000000020', N'main-project-owner-two', N'Test Main Project Owner Two', '33333333-3333-3333-3333-000000000001');
+    ('44444444-4444-4444-4444-000000000020', N'main-project-owner-two', N'Test Main Project Owner Two', '33333333-3333-3333-3333-000000000001'),
+    ('44444444-4444-4444-4444-000000000021', N'settings-project-owner', N'Test Settings Project Owner', '33333333-3333-3333-3333-000000000002'),
+    ('44444444-4444-4444-4444-000000000022', N'settings-operator',      N'Test Settings Operator',      '33333333-3333-3333-3333-000000000002'),
+    ('44444444-4444-4444-4444-000000000023', N'settings-no-access',     N'Test Settings No Access',     '33333333-3333-3333-3333-000000000002'),
+    ('44444444-4444-4444-4444-000000000024', N'isolation-project-owner', N'Test Isolation Project Owner', '33333333-3333-3333-3333-000000000003'),
+    ('44444444-4444-4444-4444-000000000025', N'settings-maker-checker', N'Test Settings Maker Checker', '33333333-3333-3333-3333-000000000002');
 
 -- The persona (tenancy.Roles.Name) each fixed user holds in its tenant. The No Access user and the Outsider hold none.
 DECLARE @UserRoles TABLE (UserId UNIQUEIDENTIFIER NOT NULL, TenantId UNIQUEIDENTIFIER NOT NULL, Persona NVARCHAR(50) NOT NULL, PRIMARY KEY (TenantId, UserId, Persona));
@@ -71,7 +77,12 @@ JOIN (VALUES
     ('44444444-4444-4444-4444-000000000017', N'Admin'),
     ('44444444-4444-4444-4444-000000000018', N'Author'),
     ('44444444-4444-4444-4444-000000000019', N'Admin'),
-    ('44444444-4444-4444-4444-000000000020', N'Project Owner')
+    ('44444444-4444-4444-4444-000000000020', N'Project Owner'),
+    ('44444444-4444-4444-4444-000000000021', N'Project Owner'),
+    ('44444444-4444-4444-4444-000000000022', N'Operator'),
+    ('44444444-4444-4444-4444-000000000024', N'Project Owner'),
+    ('44444444-4444-4444-4444-000000000025', N'Author'),
+    ('44444444-4444-4444-4444-000000000025', N'Approver')
 ) v(UserId, Persona) ON v.UserId = u.UserId;
 
 -- The five fixed service accounts. The inactive one holds both lease and revoke so inactivity is the only reason it is refused.

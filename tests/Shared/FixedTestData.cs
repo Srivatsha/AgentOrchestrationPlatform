@@ -5,7 +5,7 @@
 // connection string, so it can only ever reach the database named by AGENTPLATFORM_TEST_DATABASE, never AgentPlatformDev).
 //
 // What it gives a test:
-//   * Constants: 3 fixed test tenants (plus the two seed tenants), 20 fixed users, 5 fixed service accounts, and the persona names.
+//   * Constants: 3 fixed test tenants (plus the two seed tenants), 25 fixed users, 5 fixed service accounts, and the persona names.
 //   * EnsureAsync: idempotent seed (MERGE) from FixedTestData.sql, once per process; also runs the start-of-run sweep once.
 //   * LockAsync: a cross-process sp_getapplock scope on Test Settings or Test Isolation that resets the tenant's mutable state at acquire and at release.
 //   * UniqueName: a "tst-" prefixed unique name for projects and other named rows (the sweep finds them by the prefix).
@@ -62,7 +62,7 @@ internal static class FixedTestData
         public const string Operator = "Operator";
     }
 
-    /// <summary>The fixed users. Ids are 44444444-4444-4444-4444-0000000000NN; 20 is the cap on fixed users.</summary>
+    /// <summary>The fixed users. Ids are 44444444-4444-4444-4444-0000000000NN; 25 is the cap on fixed users (owner, 2026-11-29).</summary>
     public static class Users
     {
         /// <summary>Test Main: Admin.</summary>
@@ -125,8 +125,23 @@ internal static class FixedTestData
         /// <summary>Test Main: a second Project Owner (for tests that need two users of that persona).</summary>
         public static readonly Guid MainProjectOwnerTwo = Id(20);
 
+        /// <summary>Test Settings: Project Owner (for membership and persona tests that need an owner beside the Admin; reset by <see cref="LockAsync"/>).</summary>
+        public static readonly Guid SettingsProjectOwner = Id(21);
+
+        /// <summary>Test Settings: Operator.</summary>
+        public static readonly Guid SettingsOperator = Id(22);
+
+        /// <summary>Test Settings: a tenant member with no persona (counts and membership tests beside the whole-tenant users).</summary>
+        public static readonly Guid SettingsNoAccess = Id(23);
+
+        /// <summary>Test Isolation: Project Owner.</summary>
+        public static readonly Guid IsolationProjectOwner = Id(24);
+
+        /// <summary>Test Settings: Author and Approver.</summary>
+        public static readonly Guid SettingsMakerChecker = Id(25);
+
         /// <summary>Builds the fixed user id for a sequence number.</summary>
-        /// <param name="n">1 to 20.</param>
+        /// <param name="n">1 to 25.</param>
         /// <returns>44444444-4444-4444-4444-0000000000NN.</returns>
         private static Guid Id(int n) => new($"44444444-4444-4444-4444-{n:D12}");
     }
@@ -484,6 +499,17 @@ internal static class FixedTestData
 
         /// <summary>The locked tenant.</summary>
         public Guid TenantId { get; }
+
+        /// <summary>Removes every persona grant of the locked tenant's users (so a test can hold whole-tenant counts or a no-persona member); the grants come back at release.</summary>
+        /// <returns>A task that completes when the grants are deleted.</returns>
+        /// <remarks>Steps: 1. Delete the tenant's tenancy.TenantUserRoles rows on the lock's own connection. 2. Nothing else changes; <see cref="DisposeAsync"/> runs the reset section, which restores the fixed grants.</remarks>
+        public async Task RevokeAllPersonasAsync()
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = "DELETE FROM tenancy.TenantUserRoles WHERE TenantId = @TenantId;";
+            command.Parameters.AddWithValue("@TenantId", TenantId);
+            await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+        }
 
         /// <summary>Resets the tenant, releases the lock and closes the connection.</summary>
         /// <returns>A task that completes when the lock is released.</returns>
