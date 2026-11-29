@@ -6,7 +6,9 @@
 //     claim has a run row (a run paused on an approval for hours, or finished and not yet reconciled);
 //   - the whole cycle over the real stores: a run that crashed (engine says it ended, no status was recorded) and a run that never reached the engine are both recovered and the
 //     item is failed and retried; a run that is alive (paused) is left alone, its item stays InProgress.
-// Every tenant, workflow, queue and item is fresh per test and removed at the end where a foreign key allows; the sweep is system-wide, so the sweeping tests share one serial collection.
+// Tenants and users are the FIXED test tenants and users of tests/Shared/FixedTestData (queue step 16, owner 2026-11-29): each test holds Test Settings (and Test Isolation as the
+// foreign tenant) through TestTenantHold, whose purge removes the workflows, runs, queues, items and triggers the test made. Every workflow, queue and item is fresh per test; the sweep is
+// system-wide, so the sweeping tests share one serial collection.
 
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -38,8 +40,18 @@ public sealed class SweepCollection
 
 /// <summary>Real-SQL tests of the link store, the live-run-aware sweep and the cycle over the real stores.</summary>
 [Collection(SweepCollection.Name)]
-public sealed class QueueSqlIntegrationTests
+public sealed class QueueSqlIntegrationTests : IAsyncLifetime
 {
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Takes the exclusive hold on the Test Settings tenant and the Test Isolation tenant (the other tenant) for this test (strips persona grants, purges leftovers).</summary>
+    /// <returns>A task that completes when the locks are held.</returns>
+    public async Task InitializeAsync() => _hold = await TestTenantHold.AcquireAsync(withOther: true);
+
+    /// <summary>Releases the hold: purges the workflow, run, approval and asset rows this test made and lets the lock reset restore the fixed state.</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
+
     private const string GraphJson = "{\"startNodeId\":\"start\",\"nodes\":[{\"nodeId\":\"start\",\"nodeType\":\"terminal\",\"displayName\":\"Start\",\"properties\":{}}],\"edges\":[]}";
 
     /// <summary>One seeded world: a tenant, a workflow with a version, a Queue trigger and a queue.</summary>
@@ -87,19 +99,21 @@ public sealed class QueueSqlIntegrationTests
         return result is null or DBNull ? default : (T)result;
     }
 
-    private static async Task<World> SeedWorldAsync(int maxRetries = 5)
+    /// <summary>Seeds one world in a held fixed tenant (Test Settings, or Test Isolation when <paramref name="other"/> is true) with one of its fixed users: workflow, version, queue and Queue trigger. No tenant, quota or user is inserted.</summary>
+    /// <param name="maxRetries">The queue's retry limit.</param>
+    /// <param name="other">True for the other tenant of a cross-tenant check.</param>
+    /// <returns>The world.</returns>
+    private static async Task<World> SeedWorldAsync(int maxRetries = 5, bool other = false)
     {
-        var w = new World { TenantId = Guid.NewGuid(), UserId = Guid.NewGuid(), WorkflowId = Guid.NewGuid(), VersionId = Guid.NewGuid(), TriggerId = Guid.NewGuid(), QueueId = Guid.NewGuid() };
+        var tenant = other ? FixedTestData.TestIsolation : FixedTestData.TestSettings;
+        var w = new World { TenantId = tenant, UserId = TestTenantHold.For(tenant).NextUser(tenant), WorkflowId = Guid.NewGuid(), VersionId = Guid.NewGuid(), TriggerId = Guid.NewGuid(), QueueId = Guid.NewGuid() };
         await ExecAsync(@"
-            INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion) VALUES (@T, @N, 'US');
-            INSERT INTO tenancy.TenantQuotas (TenantId) VALUES (@T);
-            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@U, @E, @S, 'Queue consumer test');
             INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, Description, CreatedBy, CreatedAt) VALUES (@W, @T, @WN, 'queue consumer test', @U, SYSUTCDATETIME());
             INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId, CreatedAt)
                 VALUES (@V, @W, 1, @G, HASHBYTES('SHA2_256', @G), 'Draft', @U, SYSUTCDATETIME());
             INSERT INTO queues.WorkQueues (QueueId, TenantId, Name, MaxRetries) VALUES (@Q, @T, @QN, @R);
             INSERT INTO registry.Triggers (TriggerId, WorkflowId, TriggerType, ConfigJson, IsEnabled) VALUES (@Trg, @W, 'Queue', @C, 0);",
-            ("@T", w.TenantId), ("@N", $"QueueConsumerTests {w.TenantId:N}"), ("@U", w.UserId), ("@E", $"{w.UserId:N}@qc.tests.local"), ("@S", $"qc-{w.UserId:N}"),
+            ("@T", w.TenantId), ("@U", w.UserId),
             ("@W", w.WorkflowId), ("@WN", $"QC wf {w.WorkflowId:N}"), ("@V", w.VersionId), ("@G", GraphJson), ("@Q", w.QueueId), ("@QN", $"QC queue {w.QueueId:N}"), ("@R", maxRetries),
             ("@Trg", w.TriggerId), ("@C", new QueueTriggerConfig(w.QueueId, 2).ToJson()));
         return w;
@@ -469,7 +483,7 @@ public sealed class QueueSqlIntegrationTests
     public async Task LinkJoin_RequiresTheSameTenantAndTrigger_NeverJoinsAForeignRunRow()
     {
         var w = await SeedWorldAsync(maxRetries: 3);
-        var foreign = await SeedWorldAsync();
+        var foreign = await SeedWorldAsync(other: true);
         var itemId = await SeedClaimedItemAsync(w, DateTime.UtcNow.AddMinutes(-30));
         var runId = Guid.NewGuid();
         await Links().ReserveAttemptAsync(itemId, w.TriggerId, await ClaimTimeAsync(itemId), runId, default);
