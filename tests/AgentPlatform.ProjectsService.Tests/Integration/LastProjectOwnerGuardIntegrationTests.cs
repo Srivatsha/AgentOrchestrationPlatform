@@ -26,12 +26,12 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     /// <summary>A tenant, its Admin caller and the persona ids one test works with.</summary>
     private sealed record Setup(Guid TenantId, Guid AdminId, Guid OwnerRole, Guid AuthorRole);
 
-    /// <summary>Seeds a fresh tenant with an Admin caller and resolves the two persona ids used.</summary>
+    /// <summary>Uses Test Main with its fixed Admin as the caller and resolves the two persona ids used (nothing is inserted).</summary>
     /// <param name="connection">An open connection.</param>
     private static async Task<Setup> NewTenantAsync(SqlConnection connection)
     {
-        var tenantId = await TestSupport.SeedTenantAsync(connection, $"LastOwner IT {Guid.NewGuid():N}");
-        var admin = await TestSupport.SeedUserAsync(connection, tenantId, "Admin caller");
+        var tenantId = await TestSupport.SeedTenantAsync(connection, "LastOwner");
+        var admin = FixedTestData.Users.MainAdmin;
         return new Setup(tenantId, admin, await RoleIdAsync(connection, "Project Owner"), await RoleIdAsync(connection, "Author"));
     }
 
@@ -115,8 +115,8 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     [Fact]
     public async Task RemoveMember_LastOwner_IsRefused_AndRowSurvives()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var s = await NewTenantAsync(connection);
         var owners = new List<Guid>();
         var projectId = await ProjectWithOwnersAsync(connection, s, 1, owners);
@@ -133,8 +133,8 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     [Fact]
     public async Task AddMember_DemotingLastOwner_IsRefused_AndPersonaUnchanged()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var s = await NewTenantAsync(connection);
         var owners = new List<Guid>();
         var projectId = await ProjectWithOwnersAsync(connection, s, 1, owners);
@@ -149,8 +149,8 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     [Fact]
     public async Task AddMember_ReGrantingOwnerToLastOwner_Succeeds()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var s = await NewTenantAsync(connection);
         var owners = new List<Guid>();
         var projectId = await ProjectWithOwnersAsync(connection, s, 1, owners);
@@ -165,8 +165,8 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     [Fact]
     public async Task TwoOwners_RemoveOneSucceeds_ThenTheRemainingOwnerIsProtected()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var s = await NewTenantAsync(connection);
         var owners = new List<Guid>();
         var projectId = await ProjectWithOwnersAsync(connection, s, 2, owners);
@@ -184,8 +184,8 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     [Fact]
     public async Task TwoOwners_DemoteOneSucceeds()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var s = await NewTenantAsync(connection);
         var owners = new List<Guid>();
         var projectId = await ProjectWithOwnersAsync(connection, s, 2, owners);
@@ -200,8 +200,8 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     [Fact]
     public async Task AssignNewOwnerFirst_ThenRemoveOldOwner_Succeeds()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var s = await NewTenantAsync(connection);
         var owners = new List<Guid>();
         var projectId = await ProjectWithOwnersAsync(connection, s, 1, owners);
@@ -220,8 +220,8 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     [Fact]
     public async Task RemoveMember_NonOwner_IsUnaffectedByTheGuard()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var s = await NewTenantAsync(connection);
         var owners = new List<Guid>();
         var projectId = await ProjectWithOwnersAsync(connection, s, 1, owners);
@@ -278,8 +278,8 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     [Fact]
     public async Task ConcurrentRemovalOfTwoOwners_NeverLeavesZeroOwners()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var s = await NewTenantAsync(connection);
 
         for (var round = 0; round < RaceRounds; round++)
@@ -298,8 +298,8 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     [Fact]
     public async Task ConcurrentRemoveAndDemote_NeverLeavesZeroOwners()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var s = await NewTenantAsync(connection);
 
         for (var round = 0; round < RaceRounds; round++)
@@ -318,8 +318,8 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     [Fact]
     public async Task ConcurrentDemotionOfTwoOwners_NeverLeavesZeroOwners()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var s = await NewTenantAsync(connection);
 
         for (var round = 0; round < RaceRounds; round++)
@@ -338,8 +338,8 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     [Fact]
     public async Task ConcurrentAddMemberAndRemove_OnSameProject_FinishesWithoutDeadlock()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var s = await NewTenantAsync(connection);
 
         for (var round = 0; round < RaceRounds; round++)
@@ -444,10 +444,10 @@ public sealed class LastProjectOwnerGuardIntegrationTests
     [Fact]
     public async Task OtherTenantContext_CannotRemoveOrDemote_OwnersOfThisTenantsProject()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var s = await NewTenantAsync(connection);
-        var other = await NewTenantAsync(connection);
+        var other = new Setup(FixedTestData.AcmeCorp, FixedTestData.Users.AcmeAdmin, s.OwnerRole, s.AuthorRole); // Acme Corp is the other tenant
         var owners = new List<Guid>();
         var projectId = await ProjectWithOwnersAsync(connection, s, 2, owners);
 
