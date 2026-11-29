@@ -133,7 +133,7 @@ export function ReportingFieldsEditor({ node, title, description, onPropertyChan
       )}
 
       <p className="text-xs text-ink-muted">
-        {description ?? ''} Types: Text (up to 400 characters), Number, Date, Yes/No. At most {MAX_REPORTING_FIELDS} fields. A value of the wrong type fails the step with the field name, never the value. Secrets and long tokens are masked.
+        {description ?? ''} Types: Text (up to 400 characters), Number, Date, Yes/No. A typed field accepts text that reads as the type: a Number from text such as "12.5", "-3" or "1e3" (not NaN, Infinity or empty), Yes/No from true/false or yes/no in any case, a Date as before. A value that cannot be read fails the step naming the field, never the value. At most {MAX_REPORTING_FIELDS} fields. Secrets and long tokens are masked.
       </p>
       {atLimit && (
         <p className="text-xs text-ink-muted" data-testid="reporting-fields-limit">

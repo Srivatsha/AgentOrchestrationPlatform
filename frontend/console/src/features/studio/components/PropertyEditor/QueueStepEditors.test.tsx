@@ -185,6 +185,11 @@ describe('Reporting fields editor', () => {
     expect(cls.filter((c) => /^(p|px|pl|pr)-/.test(c))).toEqual([]);
   });
 
+  it('explains that typed fields accept text that reads as the type', () => {
+    render(<Harness definition={queueAddNodeType} initial={addNode()} />);
+    expect(screen.getByTestId('reporting-fields-editor').textContent).toMatch(/"12\.5".*yes\/no/s);
+  });
+
   it('reads a stored list back into rows with their types', () => {
     const stored = JSON.stringify([{ name: 'vendor', value: '{{item.Vendor}}', type: 'text' }, { name: 'due', value: '{{item.Due}}', type: 'date' }]);
     render(<Harness definition={queueAddNodeType} initial={addNode({ ReportingFields: stored })} />);

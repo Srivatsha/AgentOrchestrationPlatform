@@ -135,7 +135,7 @@ On a performer, the End step saves what the run found or did.
 
 ### Reporting fields
 
-An optional list on **Add to work queue** and the End step. Each field has a **name** (letters, numbers and underscores), a **value** (it may use bindings) and a **Type**: **Text** (up to 400 characters), **Number**, **Date** or **Yes/No**. At most 30 fields. A value of the wrong type fails the step with the field name, never the value. Reporting fields show in the item detail and in the CSV export.
+An optional list on **Add to work queue** and the End step. Each field has a **name** (letters, numbers and underscores), a **value** (it may use bindings) and a **Type**: **Text** (up to 400 characters), **Number**, **Date** or **Yes/No**. At most 30 fields. A typed field accepts text that reads as the type: a **Number** from text such as "12.5", "-3" or "1e3" (not NaN, Infinity or empty), **Yes/No** from true/false or yes/no in any case, and a **Date** as before. A value that cannot be read fails the step with the field name, never the value. Reporting fields show in the item detail and in the CSV export.
 
 ## Item detail
 
