@@ -2,11 +2,14 @@
 // The pure (no browser) logic of extract_table that was factored out so it can be unit tested: column naming and the column filter, and the row collection that de-duplicates the
 // rows of successive snapshots of a virtualized grid and applies the row and cell caps.
 //   * Values here are untrusted page data. Nothing in this file logs or throws with a value in its message.
+//   * The page script runs in the page's main world, so everything it returns is untrusted: GridUntrusted re-cuts every value, and the row, column and cell caps are enforced here again.
 //   * Row identity: a row key (aria-rowindex, else the row-index attribute) is the primary identity. Without keys the rows of a new snapshot are compared with the previous snapshot
 //     (the longest run that ends the previous snapshot and starts the new one is the overlap; only the rest is new).
+//     Known limit of the unkeyed mode: a legitimately repeated run of identical rows that straddles two snapshots of a virtualized grid is taken as overlap and collapsed (identical rows inside ONE snapshot are all kept).
 
 using System.Globalization;
 using System.Text.Json.Nodes;
+using AgentPlatform.BrowserEngine.Domain;
 
 namespace AgentPlatform.BrowserEngine.Playwright;
 
@@ -51,6 +54,65 @@ internal static class GridTruncation
 
     /// <summary>The page cap was reached while a next page existed.</summary>
     public const string Pages = "pages";
+
+    /// <summary>The grid was wider than the column cap; the columns beyond it were dropped.</summary>
+    public const string Columns = "columns";
+
+    /// <summary>A virtualized read stopped before the end of the scroll (rows were still arriving or the grid stopped answering).</summary>
+    public const string Stalled = "stalled";
+
+    /// <summary>Maps a word from the page script to a fixed reason; an unknown word gives null (never copied through).</summary>
+    /// <param name="word">The word the script answered.</param>
+    /// <returns>The fixed reason, or null.</returns>
+    public static string? Known(string? word) => word switch { Rows => Rows, Cells => Cells, _ => null };
+}
+
+/// <summary>Treats what the page script returned as untrusted: bounded value length and bounded width.</summary>
+internal static class GridUntrusted
+{
+    /// <summary>Cuts a value to the per-value cap without splitting a surrogate pair.</summary>
+    /// <param name="value">The value (null reads as empty).</param>
+    /// <returns>The value, at most the cap long.</returns>
+    public static string Cut(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        var max = BrowserLimits.MaxGridCellCharacters;
+        if (value.Length <= max)
+        {
+            return value;
+        }
+
+        return char.IsHighSurrogate(value[max - 1]) ? value[..(max - 1)] : value[..max];
+    }
+
+    /// <summary>Bounds a row: at most the column cap of cells, each cut to the value cap.</summary>
+    /// <param name="row">The row as returned.</param>
+    /// <param name="columnLimit">The column cap.</param>
+    /// <param name="dropped">Set to true when cells beyond the column cap were dropped (never reset to false).</param>
+    /// <returns>The bounded row (the same instance when nothing needed cutting).</returns>
+    public static GridRow Clamp(GridRow row, int columnLimit, ref bool dropped)
+    {
+        var cells = row.Cells;
+        var width = cells.Length;
+        if (width > columnLimit)
+        {
+            dropped = true;
+            width = columnLimit;
+        }
+
+        var key = row.Key is { Length: > 64 } k ? k[..64] : row.Key;
+        var copy = new string[width];
+        for (var i = 0; i < width; i++)
+        {
+            copy[i] = Cut(cells[i]);
+        }
+
+        return new GridRow(key, copy);
+    }
 }
 
 /// <summary>One row of a snapshot: its identity key (or null) and its cell values.</summary>
@@ -68,19 +130,27 @@ internal static class GridColumns
     /// <remarks>
     /// Steps:
     /// 1. Use the heading, or "column" plus the 1-based position when it is empty or missing.
-    /// 2. While the name is taken, append "_2", "_3" and so on.
+    /// 2. When the name is taken, append "_2", "_3" and so on; a per-name counter and a hash set keep this linear however many duplicates there are.
     /// </remarks>
     public static List<string> Names(IReadOnlyList<string> headers, int width)
     {
-        var names = new List<string>();
+        var names = new List<string>(Math.Max(0, Math.Min(width, 1 << 16)));
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        var next = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < width; i++)
         {
             var name = i < headers.Count && headers[i].Length > 0 ? headers[i] : "column" + (i + 1);
             var unique = name;
-            var suffix = 2;
-            while (names.Contains(unique, StringComparer.Ordinal))
+            if (!used.Add(unique))
             {
-                unique = name + "_" + suffix++;
+                var suffix = next.TryGetValue(name, out var start) ? start : 2;
+                unique = name + "_" + suffix;
+                while (!used.Add(unique))
+                {
+                    unique = name + "_" + ++suffix;
+                }
+
+                next[name] = suffix + 1;
             }
 
             names.Add(unique);
@@ -141,6 +211,7 @@ internal sealed class GridRowSet
 {
     private readonly int _rowLimit;
     private readonly int _cellLimit;
+    private readonly int _columnLimit;
     private readonly List<GridRow> _rows = new();
     private readonly HashSet<string> _keys = new(StringComparer.Ordinal);
     private bool? _keyed;
@@ -149,8 +220,10 @@ internal sealed class GridRowSet
     /// <summary>Creates a set with its caps.</summary>
     /// <param name="rowLimit">The most rows to hold (the caller passes the sentinel count, one more than the rows it will return).</param>
     /// <param name="cellLimit">The most cells to hold before a further new row is refused.</param>
-    public GridRowSet(int rowLimit, int cellLimit)
+    /// <param name="columnLimit">The most cells one row keeps (the rest are dropped and ColumnsDropped is set).</param>
+    public GridRowSet(int rowLimit, int cellLimit, int columnLimit = BrowserLimits.MaxGridColumns)
     {
+        _columnLimit = Math.Max(1, columnLimit);
         _rowLimit = Math.Max(1, rowLimit);
         _cellLimit = Math.Max(1, cellLimit);
     }
@@ -160,6 +233,9 @@ internal sealed class GridRowSet
 
     /// <summary>The cells held.</summary>
     public int Cells { get; private set; }
+
+    /// <summary>True when a row was wider than the column cap and cells beyond it were dropped.</summary>
+    public bool ColumnsDropped { get; private set; }
 
     /// <summary>The reason a cap stopped the collection ("rows" or "cells"), or null.</summary>
     public string? Capped { get; private set; }
@@ -171,14 +247,24 @@ internal sealed class GridRowSet
     /// Steps:
     /// 1. The first snapshot decides the mode: keyed when every row has a key, else unkeyed.
     /// 2. Keyed: a row is new when its key (or, for a keyless row, its content) was not seen. Unkeyed: drop the longest overlap between the end of the previous snapshot and the start of this one.
-    /// 3. Add the new rows while under the row and cell caps; remember which cap stopped it. Reaching the row cap counts as capped (the cap includes the sentinel row).
+    /// 3. Add the new rows while under the row cap and while the row's width still fits under the cell cap (checked BEFORE the row is added); remember which cap stopped it. Reaching the row cap counts as capped (the cap includes the sentinel row).
+    /// Every row is first bounded (column cap, value length) because the page script's answer is untrusted.
     /// </remarks>
-    public int Add(IReadOnlyList<GridRow> snapshot)
+    public int Add(IReadOnlyList<GridRow> input)
     {
-        if (snapshot.Count == 0)
+        if (input.Count == 0)
         {
             return 0;
         }
+
+        var dropped = false;
+        var snapshot = new List<GridRow>(Math.Min(input.Count, _rowLimit));
+        foreach (var raw in input.Take(_rowLimit))
+        {
+            snapshot.Add(GridUntrusted.Clamp(raw, _columnLimit, ref dropped));
+        }
+
+        ColumnsDropped |= dropped;
 
         _keyed ??= snapshot.All(r => r.Key is not null);
         var signatures = snapshot.Select(Signature).ToList();
@@ -225,7 +311,7 @@ internal sealed class GridRowSet
                 break;
             }
 
-            if (Cells >= _cellLimit)
+            if ((long)Cells + row.Cells.Length > _cellLimit)
             {
                 Capped = GridTruncation.Cells;
                 break;

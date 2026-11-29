@@ -4,10 +4,12 @@
 //   * ARIA and div grids, a Kendo-like split header and body table, and an ag-Grid-like grid with pinned left and right containers;
 //   * a virtualized ag-Grid-like grid (a few recycled DOM rows out of 300): every row collected exactly once, in order, and the row, time and cell caps say truncated with a reason;
 //   * an open shadow root grid; a closed shadow root grid and a canvas grid give the plain failure with no page text anywhere;
+//   * abuse and honesty: a colspan/cell bomb is cut and reported (cells or columns); rows that arrive late or lazily are all read, or the result says truncated with a reason; the scroll cap says scrolls, the page cap says pages;
 //   * untrusted data: an injection string in a cell comes back verbatim inside records and the result is flagged untrusted through the real runtime; password and data-ap-secure cells read as '' (also in shadow DOM).
 
 using System.Text.Json.Nodes;
 using AgentPlatform.BrowserEngine.Application.Commands;
+using AgentPlatform.BrowserEngine.Application.Execution;
 using AgentPlatform.BrowserEngine.Domain;
 using AgentPlatform.BrowserEngine.Tests.Site;
 using AgentPlatform.BrowserEngine.Tests.TestSupport;
@@ -32,6 +34,29 @@ public sealed class ExtractTableGridLiveTests
     /// <summary>Flattens the records to one "a|b|c" string per row (values in column order).</summary>
     private static List<string> Rows(BrowserCommandResult result) =>
         result.Data!["records"]!.AsArray().Select(r => string.Join('|', r!.AsObject().Select(p => p.Value!.GetValue<string>()))).ToList();
+
+    /// <summary>The Id values of the records of a virtual-grid result.</summary>
+    private static List<int> Ids(BrowserCommandResult result) =>
+        result.Data!["records"]!.AsArray().Select(r => int.Parse(r!["Id"]!.GetValue<string>())).ToList();
+
+    /// <summary>Asserts the honesty rule: either every row 1..total arrived in order, or the result says truncated, moreAvailable, with a fixed reason and the rows read are an ordered gap-free prefix.</summary>
+    private static void AssertCompleteOrTruncated(BrowserCommandResult result, int total)
+    {
+        Assert.True(result.IsOk, result.ErrorCode);
+        var ids = Ids(result);
+        var truncated = result.Data!["truncated"]!.GetValue<bool>();
+        if (!truncated)
+        {
+            Assert.Equal(Enumerable.Range(1, total).ToList(), ids);
+            Assert.False(result.Data["moreAvailable"]!.GetValue<bool>());
+        }
+        else
+        {
+            Assert.True(result.Data["moreAvailable"]!.GetValue<bool>());
+            Assert.Contains(result.Data["truncatedReason"]!.GetValue<string>(), new[] { "rows", "cells", "time", "scrolls", "pages", "columns", "stalled" });
+            Assert.Equal(Enumerable.Range(1, ids.Count).ToList(), ids);
+        }
+    }
 
     /// <summary>The column names of the first record.</summary>
     private static List<string> Columns(BrowserCommandResult result) => result.Data!["records"]![0]!.AsObject().Select(p => p.Key).ToList();
@@ -152,24 +177,128 @@ public sealed class ExtractTableGridLiveTests
         Assert.True(result.Data["truncated"]!.GetValue<bool>());
         Assert.Equal("rows", result.Data["truncatedReason"]!.GetValue<string>());
         Assert.Equal(51, result.Data["records"]!.AsArray().Count);
+        Assert.Equal(Enumerable.Range(1, 51).ToList(), Ids(result));
     }
 
-    /// <summary>The time budget: a short budget stops the scrolling part way, with moreAvailable and the reason time.</summary>
+    /// <summary>The same virtualized grid with NO row keys (no aria-rowindex, no row-index): the overlap logic still collects exactly 1..300, in order, once each.</summary>
+    [LiveFact]
+    public async Task UnkeyedVirtualizedGridCollectsEveryRowOnceInOrder()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/grid/virtual?rows=300&nokeys=1");
+        var result = await harness.RunAsync(session, Extract("#g", maxRows: 1000, timeoutMs: 90_000));
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.Equal(Enumerable.Range(1, 300).ToList(), Ids(result));
+        Assert.False(result.Data!["truncated"]!.GetValue<bool>());
+    }
+
+    /// <summary>Rows that arrive late: the grid is empty for 1.5 s (a spinner) and then draws 300 rows; every row arrives, or the result says truncated with a reason, never truncated false with rows missing.</summary>
+    [LiveFact]
+    public async Task RowsThatArriveLateAreReadOrTheResultSaysTruncated()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/grid/virtual?rows=300&delayMs=1500");
+        var result = await harness.RunAsync(session, Extract("#g", maxRows: 1000, timeoutMs: 90_000));
+        AssertCompleteOrTruncated(result, 300);
+        Assert.NotEmpty(result.Data!["records"]!.AsArray());
+    }
+
+    /// <summary>A lazy-loading grid (the next 100 rows arrive 1.2 s after the viewport reaches its end): all 300 rows arrive, or the result says truncated with a reason.</summary>
+    [LiveFact]
+    public async Task LazyLoadingOnScrollIsReadOrTheResultSaysTruncated()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/grid/lazy?rows=300&delayMs=1200");
+        var result = await harness.RunAsync(session, Extract("#g", maxRows: 1000, timeoutMs: 90_000));
+        AssertCompleteOrTruncated(result, 300);
+        Assert.True(Ids(result).Count > 100, "rows " + Ids(result).Count + " truncated " + result.Data!["truncated"] + " reason " + result.Data["truncatedReason"]);
+    }
+
+    /// <summary>A grid that stops answering part way (its viewport stops scrolling at row 60, the rows vanish): the result says truncated with the reason stalled and moreAvailable, never complete.</summary>
+    [LiveFact]
+    public async Task GridThatStopsAnsweringSaysStalled()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/grid/virtual?rows=300&breakAt=60");
+        var result = await harness.RunAsync(session, Extract("#g", maxRows: 1000, timeoutMs: 60_000));
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.True(result.Data!["truncated"]!.GetValue<bool>());
+        Assert.True(result.Data["moreAvailable"]!.GetValue<bool>());
+        Assert.Equal("stalled", result.Data["truncatedReason"]!.GetValue<string>());
+        var ids = Ids(result);
+        Assert.InRange(ids.Count, 1, 299);
+        Assert.Equal(Enumerable.Range(1, ids.Count).ToList(), ids);
+    }
+
+    /// <summary>The scroll cap: a tiny viewport over 3,000 rows needs more than the 400 scroll steps; the result says scrolls, moreAvailable, with fewer rows than exist.</summary>
+    [LiveFact]
+    public async Task ScrollCapSaysScrolls()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/grid/virtual?rows=3000&viewport=60");
+        var result = await harness.RunAsync(session, Extract("#g", maxRows: 1000, timeoutMs: 120_000));
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.True(result.Data!["truncated"]!.GetValue<bool>());
+        Assert.True(result.Data["moreAvailable"]!.GetValue<bool>());
+        Assert.Equal("scrolls", result.Data["truncatedReason"]!.GetValue<string>());
+        var ids = Ids(result);
+        Assert.InRange(ids.Count, 1, 2999);
+        Assert.Equal(Enumerable.Range(1, ids.Count).ToList(), ids);
+    }
+
+    /// <summary>The page cap: a client-paged table of 35 rows (10 per page) with maxPages 2 gives 20 rows and the reason pages.</summary>
+    [LiveFact]
+    public async Task PageCapSaysPages()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/table");
+        var command = new ExtractTableCommand(SessionHarness.T("#t"), Array.Empty<string>(), 100, SessionHarness.T("#next"), 2, 30_000, LoadWait.None);
+        var result = await harness.RunAsync(session, command);
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.Equal(20, result.Data!["records"]!.AsArray().Count);
+        Assert.True(result.Data["truncated"]!.GetValue<bool>());
+        Assert.True(result.Data["moreAvailable"]!.GetValue<bool>());
+        Assert.Equal("pages", result.Data["truncatedReason"]!.GetValue<string>());
+    }
+
+    /// <summary>A width and cell bomb (header cells and body cells with colspan 1000, 600 rows): the call returns within the timeout, is truncated with a fixed reason, and the counts and names stay bounded.</summary>
+    [LiveFact]
+    public async Task ColspanBombIsCutAndReported()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/grid/bomb");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = await harness.RunAsync(session, Extract("#t", maxRows: 1000, timeoutMs: 60_000));
+        watch.Stop();
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.True(watch.ElapsedMilliseconds < 60_000);
+        Assert.True(result.Data!["truncated"]!.GetValue<bool>());
+        Assert.Contains(result.Data["truncatedReason"]!.GetValue<string>(), new[] { "cells", "columns" });
+        var records = result.Data["records"]!.AsArray();
+        Assert.InRange(records.Count, 1, 1000);
+        var names = Columns(result);
+        Assert.True(names.Count <= BrowserLimits.MaxGridColumns);
+        Assert.Equal(names.Count, names.Distinct(StringComparer.Ordinal).Count());
+        Assert.True(records.Count * names.Count <= BrowserLimits.MaxCellsPerCall);
+    }
+
+    /// <summary>The time budget: every redraw of the fixture blocks 300 ms (about 50 redraws are needed), so a 3 s budget is always hit; the result says time and the rows read are an ordered gap-free prefix.</summary>
     [LiveFact]
     public async Task TimeBudgetStopsAVirtualizedReadAndSaysSo()
     {
         await using var harness = _fixture.NewHarness();
-        var session = await harness.OpenAsync("/grid/virtual?rows=300");
-        var result = await harness.RunAsync(session, Extract("#g", maxRows: 1000, timeoutMs: 1_200));
+        var session = await harness.OpenAsync("/grid/virtual?rows=300&renderDelayMs=300");
+        var result = await harness.RunAsync(session, Extract("#g", maxRows: 1000, timeoutMs: 3_000));
         Assert.True(result.IsOk, result.ErrorCode);
         Assert.True(result.Data!["moreAvailable"]!.GetValue<bool>());
         Assert.True(result.Data["truncated"]!.GetValue<bool>());
         Assert.Equal("time", result.Data["truncatedReason"]!.GetValue<string>());
-        var count = result.Data["records"]!.AsArray().Count;
-        Assert.InRange(count, 1, 299);
+        var ids = Ids(result);
+        Assert.InRange(ids.Count, 1, 299);
+        Assert.Equal(Enumerable.Range(1, ids.Count).ToList(), ids);
     }
 
-    /// <summary>The cell cap: 500 rows by 250 columns is 125,000 cells; the read stops at the per-call cap with the reason cells, never silently.</summary>
+    /// <summary>The cell cap: 600 rows by 200 columns is 120,000 cells; the read stops at the per-call cap with the reason cells, never silently.</summary>
     [LiveFact]
     public async Task CellCapStopsAWideTableAndSaysSo()
     {
@@ -180,7 +309,23 @@ public sealed class ExtractTableGridLiveTests
         Assert.True(result.Data!["moreAvailable"]!.GetValue<bool>());
         Assert.True(result.Data["truncated"]!.GetValue<bool>());
         Assert.Equal("cells", result.Data["truncatedReason"]!.GetValue<string>());
-        Assert.Equal(BrowserLimits.MaxCellsPerCall / 250, result.Data["records"]!.AsArray().Count);
+        Assert.Equal(BrowserLimits.MaxCellsPerCall / 200, result.Data["records"]!.AsArray().Count);
+    }
+
+    /// <summary>The column cap: a table 250 columns wide keeps 200 unique columns and says truncated with the reason columns.</summary>
+    [LiveFact]
+    public async Task ColumnCapDropsTheExtraColumnsAndSaysSo()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/grid/wide?cols=250&rows=10");
+        var result = await harness.RunAsync(session, Extract("#t"));
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.True(result.Data!["truncated"]!.GetValue<bool>());
+        Assert.Equal("columns", result.Data["truncatedReason"]!.GetValue<string>());
+        Assert.Equal(10, result.Data["records"]!.AsArray().Count);
+        var names = Columns(result);
+        Assert.Equal(BrowserLimits.MaxGridColumns, names.Count);
+        Assert.Equal("c199", names[199]);
     }
 
     /// <summary>A grid inside an OPEN shadow root is read, and the source says shadow.</summary>
@@ -196,22 +341,43 @@ public sealed class ExtractTableGridLiveTests
         Assert.Equal("shadow", result.Data!["source"]!.GetValue<string>());
     }
 
-    /// <summary>A closed shadow root grid and a canvas grid cannot be read: the plain failure, and the text they hold appears in no result, error or log line.</summary>
+    /// <summary>Runs extract_table through the real runtime on a page and returns the outcome (the session stays open for the harness to close).</summary>
+    private static async Task<BrowserToolOutcome> RuntimeExtractAsync(RuntimeHarness h, string path, string selector)
+    {
+        var open = await h.Runtime.RunAsync(h.Call("open_browser", "{\"url\":\"http://allowed.test:7801" + path + "\"}"), CancellationToken.None);
+        Assert.True(open.IsOk, open.ErrorCode);
+        var outcome = await h.Runtime.RunAsync(h.Call("extract_table", "{\"target\":{\"strictSelector\":\"" + selector + "\"},\"timeoutMs\":4000}"), CancellationToken.None);
+        await h.Sessions.CloseAllAsync();
+        return outcome;
+    }
+
+    /// <summary>A closed shadow root grid and a canvas grid cannot be read: the plain failure through the real runtime, and the text they hold appears in no result, error or log line; the open-root twin of the closed page IS read, so the marker check is not vacuous.</summary>
     [LiveFact]
     public async Task ClosedShadowRootAndCanvasGridsGiveThePlainFailure()
     {
-        await using var harness = _fixture.NewHarness();
-        foreach (var (path, selector) in new[] { ("/grid/closed", "#host"), ("/grid/canvas", "#c") })
+        var h = LiveRuntime(_fixture);
+        try
         {
-            var session = await harness.OpenAsync(path);
-            var result = await harness.RunAsync(session, Extract(selector));
-            Assert.False(result.IsOk);
-            Assert.Equal(BrowserErrorCodes.ActionFailed, result.ErrorCode);
-            Assert.Null(result.Data);
-            Assert.DoesNotContain(BrowserTestSite.HiddenGridMarker, result.ErrorCode ?? string.Empty);
-        }
+            foreach (var (path, selector) in new[] { ("/grid/closed", "#host"), ("/grid/canvas", "#c") })
+            {
+                var outcome = await RuntimeExtractAsync(h, path, selector);
+                Assert.False(outcome.IsOk);
+                Assert.Equal(BrowserErrorCodes.ActionFailed, outcome.ErrorCode);
+                Assert.Null(outcome.ResultJson);
+                Assert.DoesNotContain(BrowserTestSite.HiddenGridMarker, outcome.ErrorCode ?? string.Empty);
+                Assert.DoesNotContain(BrowserTestSite.HiddenGridMarker, outcome.ErrorMessage ?? string.Empty);
+            }
 
-        Assert.DoesNotContain(BrowserTestSite.HiddenGridMarker, harness.Logs.Text);
+            Assert.DoesNotContain(BrowserTestSite.HiddenGridMarker, h.Logs.Text);
+
+            var twin = await RuntimeExtractAsync(h, "/grid/open-twin", "#host");
+            Assert.True(twin.IsOk, twin.ErrorCode);
+            Assert.Contains(BrowserTestSite.HiddenGridMarker, twin.ResultJson!);
+        }
+        finally
+        {
+            await h.Sessions.CloseAllAsync();
+        }
     }
 
     /// <summary>A prompt-injection string in a cell comes back verbatim as data inside records, the result is flagged untrusted through the real runtime, and the click it asks for never happens.</summary>
@@ -231,8 +397,13 @@ public sealed class ExtractTableGridLiveTests
             Assert.Equal("aria-grid", json["source"]!.GetValue<string>());
             Assert.Equal(before, _fixture.Site.Hits("clicked"));
 
-            var failed = await h.Runtime.RunAsync(h.Call("extract_table", "{\"target\":{\"strictSelector\":\"#nothing-here\"},\"timeoutMs\":1500}"), CancellationToken.None);
+            // A failing read of a page that really holds the injection text (closed shadow root): the plain failure, and the text appears nowhere.
+            await h.Sessions.CloseAllAsync();
+            var failed = await RuntimeExtractAsync(h, "/grid/inject-closed", "#host");
+            Assert.False(failed.IsOk);
+            Assert.Equal(BrowserErrorCodes.ActionFailed, failed.ErrorCode);
             Assert.DoesNotContain(BrowserTestSite.InjectionText, failed.ErrorCode ?? string.Empty);
+            Assert.DoesNotContain(BrowserTestSite.InjectionText, failed.ErrorMessage ?? string.Empty);
             Assert.DoesNotContain(BrowserTestSite.InjectionText, failed.ResultJson ?? string.Empty);
             Assert.DoesNotContain(BrowserTestSite.InjectionText, h.Logs.Text);
         }

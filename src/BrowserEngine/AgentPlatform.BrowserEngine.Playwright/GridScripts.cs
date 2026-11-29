@@ -1,6 +1,7 @@
 // File: GridScripts.cs
 // The constant page scripts of extract_table (HTML tables, ARIA and div grids, merged cells, virtualized grids, open shadow DOM).
-//   * Every script is a compile-time constant: no page text, selector text or caller text is ever interpolated into it. The only inputs are numbers (row limit, cell limit, scroll mode, settle time).
+//   * Every script is a compile-time constant: no page text, selector text or caller text is ever interpolated into it. The only inputs are numbers (row limit, cell limit, column limit, scroll mode, settle time).
+//   * The scripts run in the page's main world, so their output is untrusted: they bound their own work (columns, cells, rows), and the C# caller bounds it again.
 //   * The scripts pierce OPEN shadow roots (a tree walk that enters element.shadowRoot). Closed shadow roots and canvas drawings cannot be seen: the script finds no grid and answers { ok: false }.
 //   * A script never returns an error text: any failure inside it answers { ok: false } and the caller reports the plain ACTION_FAILED code (page text never reaches an error, log or span).
 //   * Cells that hold a password input or a data-ap-secure element read as '' (also inside grids and shadow DOM).
@@ -43,7 +44,8 @@ internal static class GridScripts
     /// <summary>The snapshot body: reads the header and the rows now in the DOM (a real table, or a grid), expands merged cells and answers { ok, kind, shadow, headers, rows: [{ k, c }], stop }.</summary>
     private const string SnapshotBody = """
         const lim = (n, d) => (Number.isFinite(n) && n > 0 ? n : d);
-        const rowLimit = lim(a.rowLimit, 1001), cellLimit = lim(a.cellLimit, 100000);
+        const rowLimit = lim(a.rowLimit, 1001), cellLimit = lim(a.cellLimit, 100000), maxCols = Math.min(lim(a.columnLimit, 200), 200);
+        let cut = false;
         const span = (v, max) => { const n = parseInt(v, 10); return Number.isFinite(n) && n >= 1 ? Math.min(n, max) : 1; };
         const texts = new Map();
         const textOf = c => {
@@ -64,10 +66,12 @@ internal static class GridScripts
             let col = 0;
             for (const cell of it.cells) {
               if (cell.col >= 0) col = cell.col;
-              while (used[col]) col++;
+              while (col < maxCols && used[col]) col++;
+              if (col >= maxCols) { cut = true; continue; }
               let left = cell.rowspan - 1;
-              if (cell.rowspan === 0) { left = 0; for (let k = r + 1; k < items.length && items[k].section === section; k++) left++; }
-              for (let k = 0; k < cell.colspan; k++) { line[col + k] = cell.el; used[col + k] = true; pending[col + k] = left > 0 ? { cell: cell.el, left } : undefined; }
+              if (cell.rowspan === 0) { left = 0; for (let k = r + 1; k < items.length && items[k].section === section && left < 65534; k++) left++; }
+              if (col + cell.colspan > maxCols) cut = true;
+              for (let k = 0; k < cell.colspan && col + k < maxCols; k++) { line[col + k] = cell.el; used[col + k] = true; pending[col + k] = left > 0 ? { cell: cell.el, left } : undefined; }
               col += cell.colspan;
             }
             out.push(line);
@@ -79,8 +83,9 @@ internal static class GridScripts
           const rows = []; let cells = 0, stop = '';
           for (let i = 0; i < count; i++) {
             if (rows.length >= rowLimit) { stop = 'rows'; break; }
-            if (cells >= cellLimit) { stop = 'cells'; break; }
-            const c = textLine(lineAt(i));
+            const line = lineAt(i);
+            if (cells + line.length > cellLimit) { stop = 'cells'; break; }
+            const c = textLine(line);
             rows.push({ k: keyAt(i), c });
             cells += c.length;
           }
@@ -88,7 +93,7 @@ internal static class GridScripts
         };
         if (isTable) {
           const rows = Array.from(root.rows);
-          if (rows.length === 0) return { ok: true, kind: 'table', shadow, headers: [], rows: [], stop: '' };
+          if (rows.length === 0) return { ok: true, kind: 'table', shadow, headers: [], rows: [], stop: '', cut: false };
           let headerRow = null;
           if (root.tHead && root.tHead.rows.length > 0) headerRow = root.tHead.rows[root.tHead.rows.length - 1];
           else if (rows[0].cells.length > 0 && Array.from(rows[0].cells).every(c => c.tagName === 'TH')) headerRow = rows[0];
@@ -102,7 +107,7 @@ internal static class GridScripts
             body.push(i);
           }
           const e = emit(body.length, i => lines[body[i]], () => null);
-          return { ok: true, kind: 'table', shadow, headers, rows: e.rows, stop: e.stop };
+          return { ok: true, kind: 'table', shadow, headers, rows: e.rows, stop: e.stop, cut };
         }
         const inFoot = r => { for (let p = up(r); p && p !== root; p = up(p)) if (p.tagName === 'TFOOT') return true; return false; };
         const rowEls = deepAll(root, ROW).filter(r => !r.matches('.k-filter-row,.ag-header-row-floating-filter,.ag-header-row-column-group') && !inFoot(r));
@@ -146,7 +151,7 @@ internal static class GridScripts
         const headers = headerCells.length > 0 ? textLine(place([{ section: null, cells: headerCells }])[0]) : [];
         const lines = place(groups.map(g => { g.parts.sort((p, q) => p.rank - q.rank); return { section: null, cells: g.parts.flatMap(p => p.cells.map(toCell)) }; }));
         const e = emit(groups.length, i => lines[i], i => groups[i].key);
-        return { ok: true, kind: 'grid', shadow, headers, rows: e.rows, stop: e.stop };
+        return { ok: true, kind: 'grid', shadow, headers, rows: e.rows, stop: e.stop, cut };
         """;
 
     /// <summary>The scroll body: finds the grid's scroll viewport, scrolls it to the top (mode 0) or down by 60 percent of its height (mode 1), waits for the grid to redraw and answers { has, moved, atEnd }.</summary>
@@ -164,7 +169,7 @@ internal static class GridScripts
         return { ok: true, has: true, moved: sc.scrollTop !== before, atEnd: sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 1 };
         """;
 
-    /// <summary>Reads one snapshot of the target's table or grid. Argument: { rowLimit, cellLimit } (numbers).</summary>
+    /// <summary>Reads one snapshot of the target's table or grid. Argument: { rowLimit, cellLimit, columnLimit } (numbers). The answer carries cut: true when columns beyond the column limit were dropped.</summary>
     internal const string SnapshotScript = "async (el, a) => { try { " + Prelude + SnapshotBody + " } catch (e) { return { ok: false, has: false }; } }";
 
     /// <summary>Scrolls the target grid's viewport one step. Argument: { mode, settleMs } (numbers; mode 0 scrolls to the top, 1 scrolls down).</summary>

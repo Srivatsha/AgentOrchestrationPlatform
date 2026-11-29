@@ -25,6 +25,12 @@ public static class BrowserLimits
     /// <summary>The most scroll steps extract_table takes through a virtualized grid in one call; at the cap the result is marked truncated with reason scrolls.</summary>
     public const int MaxGridScrollSteps = 400;
 
+    /// <summary>The most columns (header cells and cells of a row) extract_table reads; wider grids lose the columns beyond it and the result is marked truncated with reason columns.</summary>
+    public const int MaxGridColumns = 200;
+
+    /// <summary>The most characters one grid cell or header value keeps.</summary>
+    public const int MaxGridCellCharacters = 1000;
+
     /// <summary>The most characters one text value returns before it is cut (and marked truncated).</summary>
     public const int MaxTextCharacters = 32_768;
 

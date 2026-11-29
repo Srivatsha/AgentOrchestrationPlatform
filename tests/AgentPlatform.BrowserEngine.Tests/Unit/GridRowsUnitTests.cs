@@ -96,6 +96,89 @@ public sealed class GridRowsUnitTests
         Assert.Null(fits.Capped);
     }
 
+    /// <summary>A very wide header of identical names (100,000 duplicates) is named in linear time, every name unique under ordinal comparison.</summary>
+    [Fact]
+    public void ColumnNamesOfAHugeDuplicateHeaderAreFastAndUnique()
+    {
+        var headers = Enumerable.Repeat("dup", 100_000).ToList();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var names = GridColumns.Names(headers, 100_000);
+        watch.Stop();
+        Assert.True(watch.ElapsedMilliseconds < 2_000, "naming took " + watch.ElapsedMilliseconds + " ms");
+        Assert.Equal(100_000, names.Count);
+        Assert.Equal(100_000, names.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal("dup", names[0]);
+        Assert.Equal("dup_2", names[1]);
+        Assert.Equal("dup_3", names[2]);
+    }
+
+    /// <summary>A literal heading that looks like a generated suffix does not break uniqueness.</summary>
+    [Fact]
+    public void ColumnNamesStayUniqueWhenAHeadingLooksLikeASuffix()
+    {
+        var names = GridColumns.Names(new[] { "A", "A_2", "A", "A" }, 4);
+        Assert.Equal(4, names.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(new[] { "A", "A_2", "A_3", "A_4" }, names);
+    }
+
+    /// <summary>The cell cap is checked BEFORE a row is added, counting that row's width: a row that would pass the cap is refused, so the cells held never exceed it.</summary>
+    [Fact]
+    public void CellCapCountsTheWidthOfTheRowBeforeAddingIt()
+    {
+        var set = new GridRowSet(100, 5, 200);
+        Assert.Equal(1, set.Add(new[] { Row("0", "a", "b", "c"), Row("1", "d", "e", "f") }));
+        Assert.Equal("cells", set.Capped);
+        Assert.Equal(3, set.Cells);
+
+        var huge = new GridRowSet(100, 10, 200);
+        Assert.Equal(0, huge.Add(new[] { Row("0", Enumerable.Repeat("x", 50).ToArray()) }));
+        Assert.Equal("cells", huge.Capped);
+        Assert.Equal(0, huge.Cells);
+    }
+
+    /// <summary>Rows wider than the column cap are cut to it and the set says columns were dropped (the script's answer is not trusted).</summary>
+    [Fact]
+    public void ColumnCapIsEnforcedAgainInCSharp()
+    {
+        var set = new GridRowSet(100, 100_000, 200);
+        Assert.Equal(1, set.Add(new[] { Row("0", Enumerable.Repeat("x", 5_000).ToArray()) }));
+        Assert.True(set.ColumnsDropped);
+        Assert.Equal(200, set.Ordered()[0].Cells.Length);
+        Assert.Equal(200, set.Cells);
+
+        var narrow = new GridRowSet(100, 1000, 200);
+        narrow.Add(new[] { Row("0", "a", "b") });
+        Assert.False(narrow.ColumnsDropped);
+    }
+
+    /// <summary>Every cell is cut to 1,000 characters again in C#, without splitting a surrogate pair, and the row limit also holds for a snapshot longer than asked.</summary>
+    [Fact]
+    public void ValuesAndRowCountAreRecutInCSharp()
+    {
+        Assert.Equal(1000, GridUntrusted.Cut(new string('a', 50_000)).Length);
+        var pair = new string('a', 999) + "😀" + "tail";
+        var cut = GridUntrusted.Cut(pair);
+        Assert.Equal(999, cut.Length);
+        Assert.Equal(string.Empty, GridUntrusted.Cut(null));
+
+        var set = new GridRowSet(3, 100_000, 200);
+        var rows = Enumerable.Range(0, 50).Select(i => Row(i.ToString(), new string('z', 5_000))).ToArray();
+        Assert.Equal(3, set.Add(rows));
+        Assert.All(set.Ordered(), r => Assert.Equal(1000, r.Cells[0].Length));
+        Assert.Equal("rows", set.Capped);
+    }
+
+    /// <summary>The script's stop word is mapped to the fixed set: an unknown word gives no reason and is never copied through.</summary>
+    [Fact]
+    public void UnknownStopWordsAreNotCopiedThrough()
+    {
+        Assert.Equal("rows", GridTruncation.Known("rows"));
+        Assert.Equal("cells", GridTruncation.Known("cells"));
+        Assert.Null(GridTruncation.Known("<script>alert(1)</script>"));
+        Assert.Null(GridTruncation.Known(""));
+        Assert.Null(GridTruncation.Known(null));
+    }
+
     /// <summary>The source facts rank virtual-grid above shadow above aria-grid above table.</summary>
     [Fact]
     public void SourcePrecedence()

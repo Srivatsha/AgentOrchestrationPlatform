@@ -664,7 +664,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         var allowed = new Dictionary<string, string[]>
         {
             ["source"] = new[] { "table", "aria-grid", "virtual-grid", "shadow" },
-            ["truncatedReason"] = new[] { "rows", "cells", "time", "scrolls", "pages" },
+            ["truncatedReason"] = new[] { "rows", "cells", "time", "scrolls", "pages", "columns", "stalled" },
         };
         foreach (var (name, words) in allowed)
         {
