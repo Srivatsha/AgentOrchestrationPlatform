@@ -36,6 +36,9 @@ public static class MailHtmlSanitizer
         "template", "noscript", "frame", "frameset", "applet", "head", "title", "xml", "audio", "video", "canvas", "map", "dialog",
     };
 
+    /// <summary>Elements that have no content and no end tag: dropped on their own, so the text after them survives.</summary>
+    private static readonly HashSet<string> DropVoid = new(StringComparer.Ordinal) { "input", "link", "meta", "base", "embed", "frame" };
+
     /// <summary>Sanitises an HTML body.</summary>
     /// <param name="html">The author's HTML after bindings were inserted (encoded), or null.</param>
     /// <returns>Safe HTML built only from allow-listed tags; empty for null or empty input.</returns>
@@ -115,7 +118,7 @@ public static class MailHtmlSanitizer
             i = tagEnd;
             if (DropWithContent.Contains(name))
             {
-                if (!closing && !selfClosing)
+                if (!closing && !selfClosing && !DropVoid.Contains(name))
                 {
                     i = SkipToEndTag(html, i, name);
                 }
