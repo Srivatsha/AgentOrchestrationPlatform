@@ -8,7 +8,7 @@
     Safety (all checked before anything is read or written):
       - The database must be exactly AgentPlatformOwnerTest and the server must be local ('.', 'localhost', '(local)', 127.0.0.1, or the machine name,
         with or without an instance name). Any other database or server is refused. AgentPlatformDev is never touched. Windows authentication only.
-      - The two dev seed tenants (ids 11111111-1111-1111-1111-...) and the three fixed test tenants (ids 33333333-3333-3333-3333-..., tests/Shared/FixedTestData.sql) and everything in them are always kept; fixed test users (ids 44444444-4444-4444-4444-...) are kept too.
+      - The two dev seed tenants (ids 11111111-1111-1111-1111-...) and the three fixed test tenants (ids 33333333-3333-3333-3333-..., tests/Shared/FixedTestData.sql) and everything in them are kept, except "tst-" named published test versions older than an hour (the tst- versions pass below); fixed test users (ids 44444444-4444-4444-4444-...) are kept too.
       - Tenants younger than -MinAgeMinutes (default 60) are kept, so a test run in progress on the same database is not cut under.
         Do not run -Apply while another suite is running against OwnerTest.
       - It never creates or drops a database, and never alters a constraint or turns one off.
@@ -40,6 +40,16 @@
     appends an AuditPurged event in the same transaction; this script cannot seal a hash-chained row, so it does not, and the anchor row is the record of the purge.
 
     Dry run (default) prints, per table, how many rows would be deleted, and which schemas would be dropped. -Apply performs the deletes.
+
+    Published test versions (owner decision 2026-11-29; on unless -SkipTstVersions): the three fixed test tenants (33333333-3333-3333-3333-000000000001, ...02, ...03) are
+    otherwise kept, but tests that run in them create agents, tools, connections, connector definitions and workflows named "tst-..." and publish versions that guard
+    triggers then protect. This pass removes every such row whose NAME starts with "tst-" (case-sensitive) and is older than -TstMinAgeMinutes (default and minimum 60),
+    and the rows that hang off it by foreign key (agent, tool, workflow and connector versions and revisions, links, jobs, details, promotions, chat sessions and so on),
+    children before parents. Rows without a name are reached only through their parent. A root that a row outside the set still refers to is left in place and
+    reported with the reason. Dev Tenant, Acme Corp and every other tenant are never touched; the tenant ids are constants here and asserted again in the SQL.
+    The SQL is fixed text in scripts/dev-cleanup-tst-versions.sql, run with bound parameters (no SQL is built from data), ONE transaction per tenant: the immutability and
+    delete guards named in that file are disabled and enabled again inside the same transaction, so any error rolls the tenant back with every trigger enabled. A dry run
+    only reads (read uncommitted, rolled back) and prints per tenant, per table, the row counts and up to three names.
 .PARAMETER Server
     SQL Server instance. Default '.\SRI'. Must be local.
 .PARAMETER Database
@@ -50,6 +60,10 @@
     Rows per DELETE statement (default 2000).
 .PARAMETER MinAgeMinutes
     Keep tenants (and schemas) created less than this many minutes ago (default 60).
+.PARAMETER SkipTstVersions
+    Skip the "tst-" published-versions pass described above.
+.PARAMETER TstMinAgeMinutes
+    Keep "tst-" rows created less than this many minutes ago (default 60; values under 60 are refused).
 .PARAMETER PurgeAuditOlderThanHours
     Optional. Purge audit events older than this many hours through audit.PurgeOldEvents. Must be at least 720 (the procedure's 30-day floor). Not given = no audit purge.
 .EXAMPLE
@@ -64,7 +78,9 @@ param(
     [switch]$Apply,
     [ValidateRange(100, 20000)][int]$BatchSize = 2000,
     [ValidateRange(0, 100000)][int]$MinAgeMinutes = 60,
-    [Nullable[int]]$PurgeAuditOlderThanHours = $null
+    [Nullable[int]]$PurgeAuditOlderThanHours = $null,
+    [switch]$SkipTstVersions,
+    [ValidateRange(60, 100000)][int]$TstMinAgeMinutes = 60
 )
 
 Set-StrictMode -Version 2.0
@@ -158,6 +174,61 @@ function Test-AllTriggersEnabled {
     if ($bad.Count -eq 0) { Write-Host 'trigger check: every trigger in the database is enabled.' }
     else { foreach ($b in $bad) { Write-Warning "trigger check: DISABLED trigger $($b.Trg) on $($b.Tbl)" } }
     return $bad.Count
+}
+
+# The three fixed test tenants (tests/Shared/FixedTestData.sql). The only tenants the "tst-" published-versions pass may touch; the SQL core asserts them again.
+$script:TestTenants = @('33333333-3333-3333-3333-000000000001', '33333333-3333-3333-3333-000000000002', '33333333-3333-3333-3333-000000000003')
+
+# Removes "tst-" named test rows (and published versions, approved revisions and everything hanging off them) older than the age limit from the three test tenants.
+# Steps:
+# 1. Load scripts/dev-cleanup-tst-versions.sql (the single SQL core, also run by the Gateway test inside a rolled-back transaction).
+# 2. For each of the three hardcoded tenant ids (anything else is refused here), open ONE transaction: read uncommitted for a dry run, read committed for apply.
+# 3. Run the core with bound parameters @TenantId, @Apply and @MinAgeMinutes (no SQL text is built from data). The core pauses its guard triggers and re-enables them
+#    inside that transaction when applying.
+# 4. Dry run: roll back (only temp tables were written). Apply: commit. Any error rolls the tenant back (triggers enabled again) and is counted as a failure.
+# 5. Print, per tenant, each table with its row count (and up to three names for root tables), then the roots left in place with the reason. Returns the failure count.
+function Invoke-TstVersionsPass {
+    param([System.Data.SqlClient.SqlConnection]$Conn, [bool]$ApplyMode, [int]$MinAge)
+    $sqlPath = Join-Path $PSScriptRoot 'dev-cleanup-tst-versions.sql'
+    $core = Get-Content -LiteralPath $sqlPath -Raw
+    $failures = 0
+    Write-Host ''
+    Write-Host "tst- versions pass ($(if ($ApplyMode) { 'APPLY' } else { 'dry run' })): published and approved test rows named tst-*, older than $MinAge minutes, in the three test tenants only"
+    foreach ($tenant in $script:TestTenants) {
+        if ($script:TestTenants -notcontains $tenant) { throw "Refused: tenant $tenant is not one of the three test tenants." }
+        $level = if ($ApplyMode) { [System.Data.IsolationLevel]::ReadCommitted } else { [System.Data.IsolationLevel]::ReadUncommitted }
+        $tx = $Conn.BeginTransaction($level)
+        try {
+            $cmd = $Conn.CreateCommand(); $cmd.Transaction = $tx; $cmd.CommandTimeout = 900; $cmd.CommandText = $core
+            [void]$cmd.Parameters.Add('@TenantId', [System.Data.SqlDbType]::UniqueIdentifier); $cmd.Parameters['@TenantId'].Value = [Guid]$tenant
+            [void]$cmd.Parameters.Add('@Apply', [System.Data.SqlDbType]::Bit); $cmd.Parameters['@Apply'].Value = $ApplyMode
+            [void]$cmd.Parameters.Add('@MinAgeMinutes', [System.Data.SqlDbType]::Int); $cmd.Parameters['@MinAgeMinutes'].Value = $MinAge
+            $lines = @(); $left = @(); $total = 0L
+            $r = $cmd.ExecuteReader()
+            try {
+                while ($r.Read()) {
+                    $rows = [long]$r.GetValue(2)
+                    if ($rows -gt 0) {
+                        $total += $rows
+                        $sample = if ($r.IsDBNull(3)) { '' } else { "  e.g. $($r.GetString(3))" }
+                        $lines += "  table $($r.GetString(1))  rows $rows$sample"
+                    }
+                }
+                if ($r.NextResult()) {
+                    while ($r.Read()) { $left += "  left: $($r.GetString(0)) '$(if ($r.IsDBNull(2)) { '' } else { $r.GetString(2) })' - $($r.GetString(3))" }
+                }
+            } finally { $r.Dispose() }
+            if ($ApplyMode) { $tx.Commit() } else { $tx.Rollback() }
+            Write-Host "tst-versions tenant $tenant : $total row(s) $(if ($ApplyMode) { 'deleted' } else { 'would be deleted' })"
+            foreach ($l in $lines) { Write-Host $l }
+            foreach ($l in $left) { Write-Host $l }
+        } catch {
+            try { $tx.Rollback() } catch { }
+            $failures++
+            Write-Warning "tst-versions tenant $tenant : rolled back, nothing changed (triggers are enabled again): $($_.Exception.Message)"
+        }
+    }
+    return $failures
 }
 
 Assert-Target $Server $Database
@@ -341,6 +412,12 @@ try {
     Write-Host $(if ($Apply) { 'Rows deleted:' } else { 'Rows that would be deleted:' })
     if ($report.Count -eq 0) { Write-Host '  none' } else { $report | Sort-Object Rows -Descending | Format-Table -AutoSize | Out-String -Width 200 | Write-Host }
 
+    # --- 3b. "tst-" published versions in the three test tenants (see Invoke-TstVersionsPass) ------------------------------------------------------------
+    if (-not $SkipTstVersions) {
+        $tstFailures = Invoke-TstVersionsPass $conn ([bool]$Apply) $TstMinAgeMinutes
+        if ($tstFailures -gt 0) { Write-Warning "tst- versions pass: $tstFailures tenant(s) failed and were rolled back; see the warnings above." }
+    }
+
     # --- 4. Leftover private test schemas --------------------------------------------------------------------------------------------
     # Steps: pick schemas whose name is exactly cf+10 hex, rs+10 hex or dtt+12 hex and whose newest object is older than the age limit; on apply drop
     # foreign keys, then views, procedures, functions, tables, table types and sequences, then the schema.
@@ -400,6 +477,7 @@ try {
     Write-Host ''
     Write-Host 'Left alone: audit.AuditEvents and audit.AuditPurgeAnchors (append-only, hash-chained; rows of deleted tenants stay), reference tables, service accounts, the seed tenants, the fixed-name test schemas.'
     if (-not $Apply) { Write-Host 'This was a dry run. Run again with -Apply to delete.' }
+    if ($SkipTstVersions -eq $false -and $tstFailures -gt 0) { exit 3 }
 } finally {
     $conn.Dispose()
 }
