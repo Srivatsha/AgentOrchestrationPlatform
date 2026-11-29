@@ -635,6 +635,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
 
             output = JsonNode.Parse(json)!.AsObject();
             CopyEvidence(data, output);
+            CopyTableFacts(data, output);
         }
         else if (command is TakeScreenshotCommand screenshot && result.Binary is { } image)
         {
@@ -655,6 +656,23 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
 
         output["untrusted"] = true;
         return new BrowserToolOutcome(output.ToJsonString(), null, null, false);
+    }
+
+    /// <summary>Copies the extract_table facts the engine adds (source and truncatedReason; both are fixed words chosen by the engine, never page text) into the tool output; the shaper already wrote "truncated".</summary>
+    private static void CopyTableFacts(JsonObject? data, JsonObject output)
+    {
+        var allowed = new Dictionary<string, string[]>
+        {
+            ["source"] = new[] { "table", "aria-grid", "virtual-grid", "shadow" },
+            ["truncatedReason"] = new[] { "rows", "cells", "time", "scrolls", "pages" },
+        };
+        foreach (var (name, words) in allowed)
+        {
+            if (data is not null && data[name] is JsonValue value && value.TryGetValue<string>(out var text) && words.Contains(text) && !output.ContainsKey(name))
+            {
+                output[name] = text;
+            }
+        }
     }
 
     /// <summary>Copies the evidence ids and download outcomes (ids, sizes and fixed codes only) from an engine result into an output.</summary>
