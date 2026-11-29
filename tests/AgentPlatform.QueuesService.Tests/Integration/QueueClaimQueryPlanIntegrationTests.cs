@@ -23,8 +23,8 @@ public sealed class QueueClaimQueryPlanIntegrationTests
     [Fact]
     public async Task ClaimNextSql_RealExecutionPlan_UsesIxQueueItemsClaimable()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT QueryPlan {Guid.NewGuid():N}");
         var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Query Plan Queue {Guid.NewGuid():N}");

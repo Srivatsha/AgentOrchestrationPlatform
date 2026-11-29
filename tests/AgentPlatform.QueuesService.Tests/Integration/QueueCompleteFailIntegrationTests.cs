@@ -20,8 +20,8 @@ public sealed class QueueCompleteFailIntegrationTests
     [Fact]
     public async Task CompleteAsync_RealClaimHolder_TransitionsToSuccessful()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT CompleteHappy {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Complete Happy User");
@@ -43,8 +43,8 @@ public sealed class QueueCompleteFailIntegrationTests
     [Fact]
     public async Task CompleteAsync_WrongConsumer_Rejected_RealSecondConsumerTest_ItemUnaffected()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT CompleteWrongConsumer {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Complete Wrong Consumer User");
@@ -75,8 +75,8 @@ public sealed class QueueCompleteFailIntegrationTests
     [Fact]
     public async Task FailAsync_WrongConsumer_Rejected_RealSecondConsumerTest()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT FailWrongConsumer {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Fail Wrong Consumer User");
@@ -99,8 +99,8 @@ public sealed class QueueCompleteFailIntegrationTests
     [Fact]
     public async Task CompleteAsync_NonexistentItemId_ThrowsQueueItemNotFoundException()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT CompleteNotFound {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Complete Not Found User");
@@ -115,8 +115,8 @@ public sealed class QueueCompleteFailIntegrationTests
     [Fact]
     public async Task FailAsync_UnderMaxRetries_RequeuesToNew_AndIncrementsRetryCount()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT FailUnderMax {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Fail Under Max User");
@@ -140,8 +140,8 @@ public sealed class QueueCompleteFailIntegrationTests
     [Fact]
     public async Task FailAsync_AtMaxRetries_MovesToFailed_Terminal()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT FailAtMax {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Fail At Max User");

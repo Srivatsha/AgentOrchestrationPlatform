@@ -40,8 +40,8 @@ public sealed class QueueClaimConcurrencyIntegrationTests
         const int ItemCount = 5;
         const int ConsumerCount = 12; // > ItemCount, so some consumers must observe null.
 
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT ClaimRace {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Claim Race User");
@@ -96,8 +96,8 @@ public sealed class QueueClaimConcurrencyIntegrationTests
     [Fact]
     public async Task ClaimNextAsync_EmptyQueue_ReturnsNull_NeverThrows()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT EmptyClaim {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Empty Claim User");
@@ -114,8 +114,8 @@ public sealed class QueueClaimConcurrencyIntegrationTests
     [Fact]
     public async Task ClaimNextAsync_OrdersByPriorityDescThenCreatedAtAsc()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT ClaimOrder {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Claim Order User");
