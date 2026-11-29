@@ -65,14 +65,63 @@ internal static class PromotionReadiness
             ? await db.ActiveWorkflowDefinitions.AsNoTracking().Where(d => d.WorkflowId == id).Select(d => d.ProjectId).SingleOrDefaultAsync().ConfigureAwait(false)
             : null;
 
-        var issues = PromotionGraphValidator.Validate(graph, allowed.Select(s => (s.TargetType, s.ScopeName)).ToList(), pins, toolkitNodes, toolRunPins, workflowProjectId);
-        var scopes = CredentialScopeDeriver.Derive(graph, pins, toolRunPins)
+        var mailboxPairs = await ResolveMailboxPairsAsync(db, graph, tenantId).ConfigureAwait(false);
+
+        var issues = PromotionGraphValidator.Validate(graph, allowed.Select(s => (s.TargetType, s.ScopeName)).ToList(), pins, toolkitNodes, toolRunPins, workflowProjectId, mailboxPairs);
+        var scopes = CredentialScopeDeriver.Derive(graph, pins, toolRunPins, mailboxPairs)
             .OrderBy(s => s.TargetType, StringComparer.Ordinal)
             .ThenBy(s => s.ScopeName, StringComparer.Ordinal)
             .Select(s => new CredentialScopeUse(s.TargetType, s.ScopeName))
             .ToList();
 
         return new PromotionCheck(issues, scopes);
+    }
+
+    /// <summary>
+    /// Reads the Active credential pair of each mailbox connection the graph's email.send nodes name (build-send-email-step), for the workflow's own tenant only.
+    /// </summary>
+    /// <param name="db">The Registry database context (its connection reads the platform database).</param>
+    /// <param name="graph">The graph whose nodes are inspected.</param>
+    /// <param name="tenantId">The workflow's tenant, from the validated tenant context; a connection of another tenant is simply absent.</param>
+    /// <returns>The pairs keyed by connection id; null when the graph has no email.send node.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Return null when there is no email.send node. Collect the literal GUIDs of the nodes' ConnectionId properties.
+    /// 2. For each id, one parameterised read-only query: the non-archived connection of the tenant, its Active revision's credential pair. The registry context does not map the connectors schema, so
+    ///    raw SQL is used exactly as for security.TenantCredentialScopes above; the pair travels as one scalar column split on '|'.
+    /// </remarks>
+    private static async Task<IReadOnlyDictionary<Guid, (string TargetType, string ScopeName)>?> ResolveMailboxPairsAsync(WorkflowRegistryDbContext db, WorkflowGraphDocument graph, Guid tenantId)
+    {
+        var nodes = graph.Nodes.Where(n => n.NodeType == CredentialScopeDeriver.EmailSendNodeType).ToList();
+        if (nodes.Count == 0)
+        {
+            return null;
+        }
+
+        var pairs = new Dictionary<Guid, (string TargetType, string ScopeName)>();
+        var ids = nodes
+            .Select(n => n.Properties.TryGetValue("ConnectionId", out var text) && Guid.TryParse(text, out var id) ? id : (Guid?)null)
+            .Where(id => id is not null)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToList();
+        foreach (var connectionId in ids)
+        {
+            var rows = await db.Database
+                .SqlQuery<string>($@"SELECT r.CredentialTargetType + N'|' + r.CredentialScopeName AS [Value]
+FROM connectors.Connections c
+JOIN connectors.ConnectionRevisions r ON r.ConnectionId = c.ConnectionId AND r.TenantId = c.TenantId AND r.RevisionId = c.ActiveRevisionId AND r.Status = N'Active'
+WHERE c.TenantId = {tenantId} AND c.ConnectionId = {connectionId} AND c.ArchivedAt IS NULL AND r.CredentialTargetType IS NOT NULL AND r.CredentialScopeName IS NOT NULL")
+                .ToListAsync()
+                .ConfigureAwait(false);
+            var parts = rows.FirstOrDefault()?.Split('|', 2);
+            if (parts is { Length: 2 })
+            {
+                pairs[connectionId] = (parts[0], parts[1]);
+            }
+        }
+
+        return pairs;
     }
 
     /// <summary>

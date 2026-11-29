@@ -91,7 +91,20 @@ public static class BindingResolver
     /// <param name="result">The resolved text on success.</param>
     /// <param name="error">An author-readable message on failure.</param>
     /// <returns>True on success. Text without "{{" is returned unchanged.</returns>
-    public static bool TryResolveText(string text, BindingScope scope, out string result, out string error)
+    public static bool TryResolveText(string text, BindingScope scope, out string result, out string error) =>
+        TryResolveText(text, scope, encode: null, out result, out error);
+
+    /// <summary>
+    /// Resolves a property value to text like <see cref="TryResolveText(string, BindingScope, out string, out string)"/>, passing each INSERTED value (never the author's own literal text) through
+    /// <paramref name="encode"/> first. The Send email step uses it to HTML-encode bindings placed in an HTML body, so a value from data can never form a tag or an attribute.
+    /// </summary>
+    /// <param name="text">The raw property value.</param>
+    /// <param name="scope">What bindings may read.</param>
+    /// <param name="encode">The encoder applied to each inserted value, or null for none.</param>
+    /// <param name="result">The resolved text on success.</param>
+    /// <param name="error">An author-readable message on failure.</param>
+    /// <returns>True on success. Text without "{{" is returned unchanged.</returns>
+    public static bool TryResolveText(string text, BindingScope scope, Func<string, string>? encode, out string result, out string error)
     {
         result = text;
         error = string.Empty;
@@ -120,7 +133,8 @@ public static class BindingResolver
                 return false;
             }
 
-            builder.Append(value.ValueKind == JsonValueKind.String ? value.GetString() : value.GetRawText());
+            var inserted = value.ValueKind == JsonValueKind.String ? value.GetString() : value.GetRawText();
+            builder.Append(encode is null || inserted is null ? inserted : encode(inserted));
         }
 
         result = builder.ToString();

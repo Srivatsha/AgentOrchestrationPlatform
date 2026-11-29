@@ -2,7 +2,7 @@
 // The one server source of truth for what node types exist and how they behave: a static, deterministic list
 // of descriptors, one per node type the Runner can execute. Two kinds of type are covered:
 //   * Activity types: an INodeExecutor registered in AgentRunnerInfrastructureServiceCollectionExtensions runs them
-//     (toolkit.http, harness.turn, agent.invoke, tool.run, file.read_table, notify.webhook, decision, approval.human, terminal).
+//     (toolkit.http, harness.turn, agent.invoke, tool.run, file.read_table, email.send, notify.webhook, decision, approval.human, terminal).
 //   * Orchestration types: ControlNodeTypes lists them; the orchestrator interprets them inline because they need
 //     durable timers, fan-out or a sub-orchestration (wait.timer, parallel.fork, parallel.join, loop.foreach,
 //     workflow.call, transform.set).
@@ -34,7 +34,7 @@ public static class NodeTypeDescriptorCatalog
     /// </summary>
     private static readonly HashSet<string> ContinueOnFailureNodeTypes = new(StringComparer.Ordinal)
     {
-        "toolkit.http", "harness.turn", "agent.invoke", "tool.run", "file.read_table", "notify.webhook", "workflow.call",
+        "toolkit.http", "harness.turn", "agent.invoke", "tool.run", "file.read_table", "email.send", "notify.webhook", "workflow.call",
     };
 
     private const string ContinueOnFailureDescription =
@@ -261,6 +261,46 @@ public static class NodeTypeDescriptorCatalog
                 ["Sheet"] = "Invoices",
                 ["HeaderRow"] = "1",
                 ["ColumnTypes"] = "Amount = number\nInvoiceDate = date",
+            })),
+
+        new NodeTypeDescriptor(
+            "email.send", "Send email", "action", "Actions",
+            "Sends one email, plain text or HTML, with an optional file from this run attached, through a mailbox connection that is approved for sending and that this project is linked to with the Send email permission. The message is sent with the sign-in of the project's link, issued by the Credential Broker for this one send and only for the SMTP server the connection was approved for; the workflow never holds a login. The step is never retried, so no email is sent twice: a failed send fails the step, unless it is set to continue and record the error. To, Cc and Bcc together may hold at most 100 addresses (a technical bound, not a policy limit); there is no recipient list, domain list or daily limit.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("ConnectionId", "string", true, false, "config", "The mailbox connection to send from (Send from), saved as the connection's id and picked by name. Only a connection approved for sending and linked to this project with the Send email permission can be used. Never bindable."),
+                new NodePropertyDescriptor("To", "string", true, true, "input", "One or more email addresses separated by ';', or bindings that bring them, for example ap-team@demo.local; {{input.requesterEmail}}. Each item must be one plain address; a line break or other control character is refused. May contain bindings."),
+                new NodePropertyDescriptor("Subject", "string", true, true, "input", "The subject, at most 998 characters after binding, with no line break. May contain bindings."),
+                new NodePropertyDescriptor("Body", "string", false, true, "input", "The message. For Format plain it is sent as text. For Format html it is cleaned first: only a small set of formatting tags and http, https and mailto links are kept (no script, event handler, iframe, form, style or javascript: link), and a plain-text version is always added. A value inserted by a binding into an HTML message is HTML-encoded. May contain bindings."),
+                new NodePropertyDescriptor("Attachment", "string", false, true, "input", "Optional: the id of one file that belongs to this run, usually a binding such as {{nodes.report.output.artifacts[0].ref}}, at most 10 MB. A file that is not this run's own is reported as not found. May contain bindings."),
+                new NodePropertyDescriptor("Cc", "string", false, true, "input", "Optional Cc addresses separated by ';'. Counted in the 100-address bound. May contain bindings."),
+                new NodePropertyDescriptor("Bcc", "string", false, true, "input", "Optional Bcc addresses separated by ';'. Counted in the 100-address bound; never written into the message. May contain bindings."),
+                new NodePropertyDescriptor("ReplyTo", "string", false, true, "input", "Optional: one address replies should go to. May contain bindings."),
+                new NodePropertyDescriptor("Format", "enum", false, false, "config", "plain sends the message as text; html sends cleaned HTML together with a plain-text version.", "plain", new[] { "plain", "html" }),
+            },
+            new[]
+            {
+                new NodeOutputDescriptor("sent", "boolean", "True when the mail server accepted the message; false when the send failed and the step was set to continue."),
+                new NodeOutputDescriptor("messageId", "string", "The Message-Id of the sent message; empty when it was not sent."),
+                new NodeOutputDescriptor("recipientCount", "number", "How many addresses in To, Cc and Bcc the message went to."),
+                new NodeOutputDescriptor("error", "string", "A plain sentence saying why it was not sent; empty when it was sent. It never holds an address, a subject or a secret."),
+            },
+            new NodeBehaviourDescriptor(false, "Not retried, ever: a repeated send could deliver the same email twice, so the node offers no retry keys, ignores them if a hand-edited graph carries them, and a re-run of the step after a crash returns the recorded result instead of sending again.",
+                "A bad option or message (an address that is not one plain mailbox, a line break in a header, more than 100 addresses, a subject over 998 characters, an attachment over 10 MB or not this run's file) fails with Validation and sends nothing. A project that is not linked to the connection or whose link has no Send email permission fails with \"This project is not allowed to send from <connection name>\". A login that cannot be issued is CredentialFailure. A refusal or failure at the mail server is ToolFailure. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Recipients", "100 addresses in total", "To, Cc and Bcc together; a technical sanity bound only. There is no recipient list, domain list or daily limit."),
+                new NodeLimitDescriptor("Subject", "998 characters", "After bindings are inserted."),
+                new NodeLimitDescriptor("Attachment", "10 MB", "One file that belongs to this run."),
+            },
+            new NodeExampleDescriptor("Tell the AP team and the requester that a report is ready", new Dictionary<string, string>
+            {
+                ["ConnectionId"] = "00000000-0000-0000-0000-000000000000",
+                ["To"] = "ap-team@demo.local; {{input.requesterEmail}}",
+                ["Subject"] = "Invoice exceptions for {{input.period}}",
+                ["Body"] = "The exception report for {{input.period}} is attached.",
+                ["Format"] = "plain",
             })),
 
         new NodeTypeDescriptor(

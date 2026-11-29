@@ -44,6 +44,7 @@ using DurableTask.Core;
 using DurableTask.SqlServer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 /// <summary>Registers this component's Application/Infrastructure services and its composition of every real dependency chunk.</summary>
@@ -318,6 +319,15 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.PinnedToolLoader>();
         services.AddSingleton<INodeExecutor, ToolRunNodeExecutor>();
         services.AddSingleton<INodeExecutor, ReadTableNodeExecutor>(); // build-tabular-file-reading: file.read_table (CSV or xlsx artifact to rows)
+        // build-send-email-step: email.send. The connection's approved send facts and the send-once record are read and written over the platform connection string; the SMTP login is leased from the
+        // Broker per send (BrokerSmtpLoginSource); the sender is the MailKit adapter (SmtpMailSender) over the one fixed-protections policy the intake composition registered. The audit is the
+        // fail-closed default until AddRunnerAuditing replaces it with the platform audit writer.
+        services.AddSingleton<IMailSendConnectionReader>(_ => new SqlMailSendConnectionReader(connectionString));
+        services.AddSingleton<IEmailSendStore>(_ => new SqlEmailSendStore(connectionString));
+        services.TryAddSingleton<IEmailSendAudit, UnavailableEmailSendAudit>();
+        services.AddSingleton<ISmtpLoginSource, BrokerSmtpLoginSource>();
+        services.TryAddSingleton<AgentPlatform.EmailIntake.Application.IMailSender>(sp => new AgentPlatform.EmailIntake.MailKit.SmtpMailSender(sp.GetRequiredService<AgentPlatform.EmailIntake.Application.MailboxTargetPolicy>()));
+        services.AddSingleton<INodeExecutor, EmailSendNodeExecutor>();
         services.AddSingleton<INodeExecutor, DecisionNodeExecutor>();
         services.AddSingleton<INodeExecutor, HumanApprovalNodeExecutor>();
         services.AddSingleton<INodeExecutor, TerminalNodeExecutor>();

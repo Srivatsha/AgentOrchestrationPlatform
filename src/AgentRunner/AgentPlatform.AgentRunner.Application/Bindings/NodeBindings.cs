@@ -17,6 +17,7 @@
 //   * tool.run: Arguments                 (ToolId, ToolVersionId and MaxRecords are pinned config and NOT bindable; special: the lines are
 //                                          evaluated to ONE JSON object by TryBuildToolArguments, so the executor gets typed arguments)
 //   * file.read_table: ArtifactId          (the file to read; every other property is pinned configuration and NOT bindable)
+//   * email.send: To, Cc, Bcc, ReplyTo, Subject, Body, Attachment  (ConnectionId and Format are configuration; bindings in an HTML Body are HTML-encoded)
 //   * decision : Field                     (special: see ResolveForNode)
 //   * transform.set : Fields               (evaluated by TransformNode, not by property substitution)
 // A credential asset is rejected by BindingResolver wherever it appears, so the secret-bearing
@@ -41,6 +42,9 @@ public static class NodeBindings
 
     /// <summary>The read-table node's type id (build-tabular-file-reading; must match the Studio's registry and the executor).</summary>
     public const string ReadTableNodeType = "file.read_table";
+
+    /// <summary>The send-email node's type id (build-send-email-step; must match the Studio's registry and the executor).</summary>
+    public const string EmailSendNodeType = "email.send";
 
     /// <summary>The deterministic JSON-mapping node's type id (agent contracts, ADR 0002; must match the Studio's registry and the executor).</summary>
     public const string DataTransformNodeType = "data.transform";
@@ -76,6 +80,8 @@ public static class NodeBindings
         [ToolRunNodeType] = new[] { "Arguments" },
         // file.read_table (build-tabular-file-reading): only ArtifactId (the file). Every other property is authored configuration and is NOT bindable.
         [ReadTableNodeType] = new[] { "ArtifactId" },
+        // email.send (build-send-email-step): the message fields are per-run data; the connection and the format are authored configuration and are NOT bindable.
+        [EmailSendNodeType] = new[] { "To", "Cc", "Bcc", "ReplyTo", "Subject", "Body", "Attachment" },
         ["decision"] = new[] { "Field" },
         [TransformNodeType] = new[] { "Fields" }
     };
@@ -228,7 +234,10 @@ public static class NodeBindings
                 continue;
             }
 
-            if (!BindingResolver.TryResolveText(value, scope, out var text, out error))
+            // build-send-email-step: a binding inserted into an HTML body is HTML-encoded (the author's own template text is sanitised later by the executor), so a value can never form markup.
+            var htmlBody = nodeType == EmailSendNodeType && key == "Body"
+                && properties.TryGetValue("Format", out var format) && string.Equals(format?.Trim(), "html", StringComparison.OrdinalIgnoreCase);
+            if (!BindingResolver.TryResolveText(value, scope, htmlBody ? System.Net.WebUtility.HtmlEncode : null, out var text, out error))
             {
                 error = $"Property '{key}': {error}";
                 return false;

@@ -47,6 +47,11 @@ public static class RunnerAuditServiceCollectionExtensions
         services.RemoveAll<ITableReadAudit>();
         services.AddSingleton<ITableReadAudit, TableReadAudit>();
 
+        // build-send-email-step: the email.sent audit; the Granted record is required (written before the connection is opened), so the real writer replaces the fail-closed default.
+        services.AddSingleton<IAuditEventTypeProvider, EmailSendAuditEventTypes>();
+        services.RemoveAll<IEmailSendAudit>();
+        services.AddSingleton<IEmailSendAudit, EmailSendAudit>();
+
         // build-browser-engine: the Browser engine's audit events (BE-C56). Registered in a way that holds whichever of this call and AddBrowserEngine comes first: the engine's
         // own logging fallback is TryAdd, and any earlier registration of the seam is removed here.
         services.AddSingleton<IAuditEventTypeProvider, BrowserAuditEventTypes>();
