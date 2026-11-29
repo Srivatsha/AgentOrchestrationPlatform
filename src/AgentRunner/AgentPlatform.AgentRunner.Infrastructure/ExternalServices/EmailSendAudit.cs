@@ -127,7 +127,7 @@ public sealed class EmailSendAudit : IEmailSendAudit
     /// <summary>The outcome a reason code maps to.</summary>
     /// <param name="reasonCode">The code, or null for a granted send.</param>
     /// <returns>Granted for no code; Denied for an authority refusal; Error otherwise.</returns>
-    internal static AuditOutcome OutcomeOf(string? reasonCode) => reasonCode switch
+    public static AuditOutcome OutcomeOf(string? reasonCode) => reasonCode switch
     {
         null => AuditOutcome.Granted,
         "PROJECT_NOT_LINKED" or "SEND_NOT_ALLOWED" or "OPERATION_NOT_ALLOWED" or "CONNECTION_NOT_SENDABLE" or "LINK_LOGIN_INVALID" or "LOGIN_REFUSED" or "LOGIN_NOT_IN_VAULT" or "HOST_NOT_LISTED" or "HOST_MISMATCH" => AuditOutcome.Denied,
