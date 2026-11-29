@@ -59,7 +59,7 @@ internal static class FixedTestData
         /// <summary>Viewer.</summary>
         public const string Viewer = "Viewer";
 
-        /// <summary>Operator (migration 0078): runs and watches workflows.</summary>
+        /// <summary>Operator (migration 0080): runs and watches workflows.</summary>
         public const string Operator = "Operator";
     }
 

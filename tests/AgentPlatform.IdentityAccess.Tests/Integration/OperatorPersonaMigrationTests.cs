@@ -1,5 +1,5 @@
 // File: OperatorPersonaMigrationTests.cs
-// Proves migration 0078 (the Operator persona, build-standard-test-users): exactly one global Operator role exists, it holds exactly
+// Proves migration 0080 (the Operator persona, build-standard-test-users): exactly one global Operator role exists, it holds exactly
 // workflows.view, runs.view, runs.start, runs.cancel and queues.manage, and no authoring, approval, admin or assets code. The script
 // is also re-run to prove it is idempotent. Role and permission ids are looked up by name, never by a fixed GUID.
 
@@ -11,7 +11,7 @@ using Microsoft.Data.SqlClient;
 
 using Xunit;
 
-/// <summary>The Operator persona created by migration 0078.</summary>
+/// <summary>The Operator persona created by migration 0080.</summary>
 public sealed class OperatorPersonaMigrationTests
 {
     private static readonly string[] ExpectedCodes = { "queues.manage", "runs.cancel", "runs.start", "runs.view", "workflows.view" };
@@ -54,7 +54,7 @@ public sealed class OperatorPersonaMigrationTests
     /// <summary>Re-running the migration script changes nothing (one role, same five grants).</summary>
     /// <remarks>
     /// Steps:
-    /// 1. Find 0078 in the repository and split it on GO lines.
+    /// 1. Find 0080 in the repository and split it on GO lines.
     /// 2. Execute each batch against the test database (every statement is guarded by NOT EXISTS).
     /// 3. Assert the role count and the grants are unchanged, and the script holds no GUID literal.
     /// </remarks>
@@ -64,7 +64,7 @@ public sealed class OperatorPersonaMigrationTests
         string? script = null;
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
-            var candidate = Path.Combine(directory.FullName, "src", "DataModel", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema", "0078_Security_OperatorPersona.sql");
+            var candidate = Path.Combine(directory.FullName, "src", "DataModel", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema", "0080_Security_OperatorPersona.sql");
             if (File.Exists(candidate))
             {
                 script = File.ReadAllText(candidate);

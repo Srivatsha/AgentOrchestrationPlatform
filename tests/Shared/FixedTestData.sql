@@ -13,7 +13,7 @@
 --   seed            idempotent: inserts what is missing (MERGE), never removes anything from the tenants a test may be using.
 --   reset           strict: returns ONE mutable tenant (@TenantId, Test Settings or Test Isolation) to exactly its fixed state; run by LockAsync at acquire and release.
 --   sweep-list      lists test-prefixed projects older than 1 hour in the three test tenants (the sweep deletes them one by one, see FixedTestData.cs).
--- Personas are looked up BY NAME (tenancy.Roles.Name), never by id; a missing persona (migration 0078 not applied) stops the script with an error.
+-- Personas are looked up BY NAME (tenancy.Roles.Name), never by id; a missing persona (migration 0080 not applied) stops the script with an error.
 
 SET NOCOUNT ON;
 
@@ -115,7 +115,7 @@ EXEC @lock = sp_getapplock @Resource = N'AgentPlatform.FixedTestData.Seed', @Loc
 IF @lock < 0 THROW 50001, 'FixedTestData: could not take the seed lock.', 1;
 
 IF EXISTS (SELECT 1 FROM (SELECT DISTINCT Persona FROM @UserRoles) p WHERE NOT EXISTS (SELECT 1 FROM tenancy.Roles r WHERE r.Name = p.Persona))
-    THROW 50002, 'FixedTestData: a persona is missing from tenancy.Roles (apply the migrations, Operator is migration 0078).', 1;
+    THROW 50002, 'FixedTestData: a persona is missing from tenancy.Roles (apply the migrations, Operator is migration 0080).', 1;
 IF NOT EXISTS (SELECT 1 FROM tenancy.Tenants WHERE TenantId = '11111111-1111-1111-1111-111111111112')
     THROW 50003, 'FixedTestData: the Acme Corp seed tenant is missing from tenancy.Tenants.', 1;
 

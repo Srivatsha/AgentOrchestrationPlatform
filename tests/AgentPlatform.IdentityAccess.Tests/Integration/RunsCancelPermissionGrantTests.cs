@@ -67,7 +67,7 @@ public sealed class RunsCancelPermissionGrantTests
         Assert.Single(holders, name => name == roleName);
     }
 
-    /// <summary>The grant is exactly these roles (Operator joined in 0078): nobody else was given the ability to cancel runs.</summary>
+    /// <summary>The grant is exactly these roles (Operator joined in 0080): nobody else was given the ability to cancel runs.</summary>
     [Fact]
     public async Task RunsCancel_IsGrantedToExactlyAdminProjectOwnerAndAuthor()
     {

@@ -1,4 +1,4 @@
--- File: 0078_Security_OperatorPersona.sql
+-- File: 0080_Security_OperatorPersona.sql
 -- build-standard-test-users (queue step 16, owner decision 2026-11-29): a real "Operator" persona for people who watch and run
 -- workflows without authoring them: start, re-run (run again) and cancel runs, see run and step details, work the queues.
 -- Permissions, existing codes only: workflows.view, runs.view, runs.start, runs.cancel, queues.manage.

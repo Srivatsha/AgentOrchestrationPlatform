@@ -25,7 +25,7 @@ public sealed class PersonaSeedDataIntegrationTests
     /// Steps:
     /// 1. Resolve each of the four known role names, and Project Owner, against the real database.
     /// 2. Assert each resolves to a real id and that the five ids are distinct (no rename-plus-duplicate).
-    /// 3. Assert the role count is exactly six (the five above plus Operator, 0078).
+    /// 3. Assert the role count is exactly six (the five above plus Operator, 0080).
     /// </remarks>
     [Fact]
     public async Task TenancyRoles_FourExistingRoleIds_AreUnchanged_AndExactlyOneNewProjectOwnerRowExists()
@@ -43,7 +43,7 @@ public sealed class PersonaSeedDataIntegrationTests
         await using var countCommand = connection.CreateCommand();
         countCommand.CommandText = "SELECT COUNT(*) FROM tenancy.Roles;";
         var totalRoleCount = (int)(await countCommand.ExecuteScalarAsync())!;
-        Assert.Equal(6, totalRoleCount); // Admin, Approver, Author, Viewer, Project Owner, plus Operator (0078)
+        Assert.Equal(6, totalRoleCount); // Admin, Approver, Author, Viewer, Project Owner, plus Operator (0080)
 
         // Resolvable by name, and all five ids are real and distinct.
         var projectOwnerRoleId = await TestSupport.GetRoleIdAsync(connection, "Project Owner");
@@ -94,7 +94,7 @@ public sealed class PersonaSeedDataIntegrationTests
             "agents.view", "agents.publish", "tools.publish",
             "connectors.publish"); // 0062: an Approver approves connections (never connectors.manage)
 
-        // 0078: the Operator runs and watches workflows (start, re-run, cancel, step details, queues); no authoring, approvals or admin, and no assets.manage.
+        // 0080: the Operator runs and watches workflows (start, re-run, cancel, step details, queues); no authoring, approvals or admin, and no assets.manage.
         AssertPermissionSet(byName["Operator"].PermissionCodes,
             "workflows.view", "runs.view", "runs.start", "runs.cancel", "queues.manage");
 
