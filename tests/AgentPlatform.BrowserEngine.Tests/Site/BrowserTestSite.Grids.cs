@@ -5,7 +5,7 @@
 //   /grid/kendo       a Kendo-like grid: a header table and a separate body table inside a k-grid wrapper
 //   /grid/ag-pinned   an ag-Grid-like grid with pinned left, centre and pinned right containers (centre first in the DOM)
 //   /grid/virtual     an ag-Grid-like virtualized grid (rows, viewport query values): only a few DOM rows exist, recycled while the .ag-body-viewport scrolls
-//                     query: rows, viewport, delayMs (rows appear only after the delay), renderDelayMs (every redraw blocks that long: the time cap is always hit), nokeys=1 (no row index attributes), breakAt=N (the grid stops scrolling and drops its rows once row N is reached: a stalled read)
+//                     query: rows, viewport, delayMs (rows appear only after the delay), renderDelayMs (every redraw blocks that long: the time cap is always hit), rowcount=N (aria-rowcount on the grid root; the header row counts), nokeys=1 (no row index attributes), body data-scroll, data-renders and data-last (the viewport position, the redraw count and the epoch ms of the last redraw start), breakAt=N (the grid stops scrolling and drops its rows once row N is reached: a stalled read)
 //   /grid/lazy        a plain scrolling grid that loads the next 100 rows delayMs after the viewport reaches its end (lazy loading)
 //   /grid/bomb        a table whose header and body cells carry colspan 1000 (width and cell bomb)
 //   /grid/open-twin   the closed-shadow page with an OPEN root (proves the marker is readable when the root is open)
@@ -110,6 +110,7 @@ public sealed partial class BrowserTestSite
             const total = +(q.get('rows') || 300), rowH = 30, vh = +(q.get('viewport') || 300), POOL = Math.ceil(vh / rowH) + 2;
             const startDelay = +(q.get('delayMs') || 0), renderDelay = +(q.get('renderDelayMs') || 0), nokeys = q.get('nokeys') === '1', breakAt = +(q.get('breakAt') || 0);
             const vp = document.getElementById('vp'), box = document.getElementById('box');
+            if (q.get('rowcount')) document.querySelector('.ag-root').setAttribute('aria-rowcount', q.get('rowcount'));
             vp.style.height = vh + 'px'; box.style.height = (total * rowH) + 'px';
             const pool = [];
             for (let s = 0; s < POOL; s++) {
@@ -121,6 +122,7 @@ public sealed partial class BrowserTestSite
             let ready = startDelay === 0;
             function render() {
               if (!ready) return;
+              document.body.dataset.last = String(Date.now()); document.body.dataset.log = (document.body.dataset.log || '') + Date.now() + ','; document.body.dataset.scroll = String(vp.scrollTop); document.body.dataset.renders = String((+document.body.dataset.renders || 0) + 1);
               if (renderDelay > 0) { const t0 = performance.now(); while (performance.now() - t0 < renderDelay) { } }
               const first = Math.floor(vp.scrollTop / rowH);
               if (breakAt > 0 && first >= breakAt) { ready = false; vp.remove(); return; }

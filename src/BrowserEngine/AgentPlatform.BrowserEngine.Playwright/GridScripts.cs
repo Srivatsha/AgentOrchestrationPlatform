@@ -41,7 +41,7 @@ internal static class GridScripts
         const shadow = root.getRootNode() !== document;
         """;
 
-    /// <summary>The snapshot body: reads the header and the rows now in the DOM (a real table, or a grid), expands merged cells and answers { ok, kind, shadow, headers, rows: [{ k, c }], stop }.</summary>
+    /// <summary>The snapshot body: reads the header and the rows now in the DOM (a real table, or a grid), expands merged cells and answers { ok, kind, shadow, headers, rows: [{ k, c }], stop }; a grid also answers declared (its aria-rowcount, -1 when absent) and headerOffset (header rows seen).</summary>
     private const string SnapshotBody = """
         const lim = (n, d) => (Number.isFinite(n) && n > 0 ? n : d);
         const rowLimit = lim(a.rowLimit, 1001), cellLimit = lim(a.cellLimit, 100000), maxCols = Math.min(lim(a.columnLimit, 200), 200);
@@ -110,7 +110,9 @@ internal static class GridScripts
           return { ok: true, kind: 'table', shadow, headers, rows: e.rows, stop: e.stop, cut };
         }
         const inFoot = r => { for (let p = up(r); p && p !== root; p = up(p)) if (p.tagName === 'TFOOT') return true; return false; };
-        const rowEls = deepAll(root, ROW).filter(r => !r.matches('.k-filter-row,.ag-header-row-floating-filter,.ag-header-row-column-group') && !inFoot(r));
+        const FILTERROW = '.k-filter-row,.ag-header-row-floating-filter,.ag-header-row-column-group';
+        const allRows = deepAll(root, ROW);
+        const rowEls = allRows.filter(r => !r.matches(FILTERROW) && !inFoot(r));
         const buckets = new Map(rowEls.map(r => [r, []]));
         const rowOf = c => { for (let p = up(c); p; p = up(p)) if (p.matches(ROW)) return p; return null; };
         deepAll(root, CELL).forEach(c => { const r = rowOf(c); if (r && buckets.has(r)) buckets.get(r).push(c); });
@@ -151,12 +153,16 @@ internal static class GridScripts
         const headers = headerCells.length > 0 ? textLine(place([{ section: null, cells: headerCells }])[0]) : [];
         const lines = place(groups.map(g => { g.parts.sort((p, q) => p.rank - q.rank); return { section: null, cells: g.parts.flatMap(p => p.cells.map(toCell)) }; }));
         const e = emit(groups.length, i => lines[i], i => groups[i].key);
-        return { ok: true, kind: 'grid', shadow, headers, rows: e.rows, stop: e.stop, cut };
+        const dn = parseInt(root.getAttribute('aria-rowcount') || (deepAll(root, '[aria-rowcount]')[0] || root).getAttribute('aria-rowcount'), 10);
+        const declared = Number.isFinite(dn) && dn >= 0 ? dn : -1;
+        const headerOffset = headerRows.length + allRows.filter(r => r.matches(FILTERROW)).length;
+        return { ok: true, kind: 'grid', shadow, headers, rows: e.rows, stop: e.stop, cut, declared, headerOffset };
         """;
 
     /// <summary>The scroll body: finds the grid's scroll viewport, scrolls it to the top (mode 0) or down by 60 percent of its height (mode 1), waits for the grid to redraw and answers { has, moved, atEnd }.</summary>
     private const string ScrollBody = """
         if (isTable) return { ok: true, has: false };
+        if (Number.isFinite(a.deadline) && Date.now() > a.deadline) return { ok: true, has: false, late: true };
         const scrollable = e => { const o = getComputedStyle(e).overflowY; return (o === 'auto' || o === 'scroll' || o === 'overlay') && e.scrollHeight > e.clientHeight + 1; };
         let sc = deepAll(root, '.ag-body-viewport,.k-grid-content,.k-virtual-scrollable-wrap').find(e => e.scrollHeight > e.clientHeight + 1) || null;
         if (!sc) { let best = null; for (const e of deepAll(root, '*')) if (scrollable(e) && (!best || e.scrollHeight > best.scrollHeight)) best = e; sc = best; }
@@ -172,6 +178,6 @@ internal static class GridScripts
     /// <summary>Reads one snapshot of the target's table or grid. Argument: { rowLimit, cellLimit, columnLimit } (numbers). The answer carries cut: true when columns beyond the column limit were dropped.</summary>
     internal const string SnapshotScript = "async (el, a) => { try { " + Prelude + SnapshotBody + " } catch (e) { return { ok: false, has: false }; } }";
 
-    /// <summary>Scrolls the target grid's viewport one step. Argument: { mode, settleMs } (numbers; mode 0 scrolls to the top, 1 scrolls down).</summary>
+    /// <summary>Scrolls the target grid's viewport one step. Argument: { mode, settleMs, deadline } (numbers; mode 0 scrolls to the top, 1 scrolls down; deadline is the epoch milliseconds after which the script, when it only gets to run late because the page was busy, does nothing and does not scroll).</summary>
     internal const string ScrollScript = "async (el, a) => { try { " + Prelude + ScrollBody + " } catch (e) { return { ok: false, has: false }; } }";
 }

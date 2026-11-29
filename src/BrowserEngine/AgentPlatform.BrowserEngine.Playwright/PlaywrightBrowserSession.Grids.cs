@@ -31,7 +31,17 @@ internal sealed partial class PlaywrightBrowserSession
     private const int GridPollMilliseconds = 150;
 
     /// <summary>One snapshot answered by the snapshot script.</summary>
-    private sealed record GridSnapshot(bool Ok, bool IsGrid, bool Shadow, List<string> Headers, List<GridRow> Rows, string Stop, bool ColumnsDropped);
+    private sealed record GridSnapshot(bool Ok, bool IsGrid, bool Shadow, List<string> Headers, List<GridRow> Rows, string Stop, bool ColumnsDropped, int Declared = -1, int HeaderRows = 0);
+
+    /// <summary>The shortest timeout given to one page call when the command budget is nearly spent, in milliseconds.</summary>
+    private const int GridMinimumCallMilliseconds = 250;
+
+    /// <summary>The timeout for the next page call: what is left of the command budget, never below a small floor.</summary>
+    /// <param name="command">The command (its timeout is the budget).</param>
+    /// <param name="watch">The command's clock.</param>
+    /// <returns>The remaining budget in milliseconds, at least the floor.</returns>
+    private static int RemainingBudget(ExtractTableCommand command, Stopwatch watch) =>
+        (int)Math.Clamp(command.TimeoutMs - watch.ElapsedMilliseconds, GridMinimumCallMilliseconds, int.MaxValue);
 
     /// <summary>One table page or grid as collected (headers, rows once each, counts and why it stopped).</summary>
     private sealed record GridPage(string Source, List<string> Headers, IReadOnlyList<GridRow> Rows, int Cells, string? Capped, bool ColumnsDropped);
@@ -152,13 +162,15 @@ internal sealed partial class PlaywrightBrowserSession
     /// 2. When the target is a grid with a scrollable viewport and no cap has stopped the read: scroll one step, read a snapshot, add the new rows.
     /// 3. A step with no new rows while the scroller is still travelling just continues; a step that did not move or reached the end gets a patient wait (poll and re-scroll, bounded) before it counts as stale. At the end of the scroll with nothing new after the wait the read is complete.
     /// 4. Stop at a cap: rows, cells, time (the command budget) or scrolls (the step cap). If the read ends while the scroll has NOT reached its end (stale steps, a vanished viewport, an unreadable snapshot) the reason is stalled, never a silent finish.
-    /// 5. The source is virtual-grid when a scroll step revealed new rows, else shadow, aria-grid or table.
+    /// 5. Every page call gets the REMAINING command budget as its timeout (floor 250 ms), and a call that times out ends the read with the reason time and the rows already read. The command's cancellation token does not reach this method (the dispatcher that calls it is not ours to change); the budget bounds the read instead.
+    /// 6. When nothing else stopped the read and there is no next control, a declared aria-rowcount (untrusted, clamped, minus the header rows seen) above the rows collected says stalled.
+    /// 7. The source is virtual-grid when a scroll step revealed new rows, else shadow, aria-grid or table.
     /// </remarks>
     private static async Task<GridPage?> ReadGridPageAsync(IPage page, ExtractTableCommand command, int rowLimit, int cellLimit, Stopwatch watch)
     {
         var target = Locate(page, command.Target);
-        var top = await ScrollGridAsync(target, 0, command.TimeoutMs).ConfigureAwait(false);
-        var first = await SnapshotAsync(target, rowLimit, cellLimit, command.TimeoutMs).ConfigureAwait(false);
+        var top = await ScrollGridAsync(target, 0, RemainingBudget(command, watch)).ConfigureAwait(false);
+        var first = await SnapshotAsync(target, rowLimit, cellLimit, RemainingBudget(command, watch)).ConfigureAwait(false);
         if (first is null)
         {
             return null;
@@ -170,17 +182,19 @@ internal sealed partial class PlaywrightBrowserSession
             while (first.Rows.Count == 0 && watch.ElapsedMilliseconds < until)
             {
                 await Task.Delay(GridPollMilliseconds).ConfigureAwait(false);
-                first = await SnapshotAsync(target, rowLimit, cellLimit, command.TimeoutMs).ConfigureAwait(false) ?? first;
+                first = await SnapshotAsync(target, rowLimit, cellLimit, RemainingBudget(command, watch)).ConfigureAwait(false) ?? first;
             }
 
             if (first.Rows.Count > 0)
             {
-                top = await ScrollGridAsync(target, 0, command.TimeoutMs).ConfigureAwait(false);
+                top = await ScrollGridAsync(target, 0, RemainingBudget(command, watch)).ConfigureAwait(false);
             }
         }
 
         var set = new GridRowSet(rowLimit, cellLimit);
         set.Add(first.Rows);
+        var declared = first.Declared;
+        var headerRows = first.HeaderRows;
         var columnsDropped = first.ColumnsDropped;
         var capped = set.Capped ?? GridTruncation.Known(first.Stop);
         var scrolledNew = false;
@@ -188,96 +202,114 @@ internal sealed partial class PlaywrightBrowserSession
         {
             var steps = 0;
             var stale = 0;
-            while (true)
+            try
             {
-                if (watch.ElapsedMilliseconds > command.TimeoutMs)
+                while (true)
                 {
-                    capped = GridTruncation.Time;
-                    break;
-                }
+                    if (watch.ElapsedMilliseconds >= command.TimeoutMs)
+                    {
+                        capped = GridTruncation.Time;
+                        break;
+                    }
 
-                if (steps >= BrowserLimits.MaxGridScrollSteps)
-                {
-                    capped = GridTruncation.Scrolls;
-                    break;
-                }
+                    if (steps >= BrowserLimits.MaxGridScrollSteps)
+                    {
+                        capped = GridTruncation.Scrolls;
+                        break;
+                    }
 
-                var step = await ScrollGridAsync(target, 1, command.TimeoutMs).ConfigureAwait(false);
-                steps++;
-                if (!step.Has)
-                {
-                    capped = GridTruncation.Stalled;
-                    break;
-                }
+                    var step = await ScrollGridAsync(target, 1, RemainingBudget(command, watch)).ConfigureAwait(false);
+                    steps++;
+                    if (!step.Has)
+                    {
+                        capped = GridTruncation.Stalled;
+                        break;
+                    }
 
-                var snapshot = await SnapshotAsync(target, rowLimit, cellLimit, command.TimeoutMs).ConfigureAwait(false);
-                if (snapshot is null)
-                {
-                    capped = GridTruncation.Stalled;
-                    break;
-                }
+                    var snapshot = await SnapshotAsync(target, rowLimit, cellLimit, RemainingBudget(command, watch)).ConfigureAwait(false);
+                    if (snapshot is null)
+                    {
+                        capped = GridTruncation.Stalled;
+                        break;
+                    }
 
-                columnsDropped |= snapshot.ColumnsDropped;
-                var added = set.Add(snapshot.Rows);
-                var atEnd = step.AtEnd;
-                var timeUp = false;
-                var lost = false;
-                var travelling = step.Moved && !step.AtEnd;
-                if (added == 0 && set.Capped is null && !travelling)
-                {
-                    var patient = await WaitForMoreRowsAsync(target, command, set, rowLimit, cellLimit, watch).ConfigureAwait(false);
-                    added = patient.Added;
-                    atEnd = patient.AtEnd;
-                    timeUp = patient.TimeUp;
-                    lost = patient.Lost;
-                    columnsDropped |= patient.ColumnsDropped;
-                }
+                    if (snapshot.Declared >= 0)
+                    {
+                        declared = snapshot.Declared;
+                        headerRows = snapshot.HeaderRows;
+                    }
 
-                scrolledNew |= added > 0;
-                capped = set.Capped ?? (added == 0 ? GridTruncation.Known(snapshot.Stop) : null);
-                if (capped is not null)
-                {
-                    break;
-                }
+                    columnsDropped |= snapshot.ColumnsDropped;
+                    var added = set.Add(snapshot.Rows);
+                    var atEnd = step.AtEnd;
+                    var timeUp = false;
+                    var lost = false;
+                    var travelling = step.Moved && !step.AtEnd;
+                    if (added == 0 && set.Capped is null && !travelling)
+                    {
+                        var patient = await WaitForMoreRowsAsync(target, command, set, rowLimit, cellLimit, watch).ConfigureAwait(false);
+                        added = patient.Added;
+                        atEnd = patient.AtEnd;
+                        timeUp = patient.TimeUp;
+                        lost = patient.Lost;
+                        columnsDropped |= patient.ColumnsDropped;
+                    }
 
-                if (added > 0)
-                {
-                    stale = 0;
-                    continue;
-                }
+                    scrolledNew |= added > 0;
+                    capped = set.Capped ?? (added == 0 ? GridTruncation.Known(snapshot.Stop) : null);
+                    if (capped is not null)
+                    {
+                        break;
+                    }
 
-                if (lost)
-                {
-                    capped = GridTruncation.Stalled; // the scroll viewport vanished mid-read: rows may remain
-                    break;
-                }
+                    if (added > 0)
+                    {
+                        stale = 0;
+                        continue;
+                    }
 
-                if (timeUp)
-                {
-                    capped = GridTruncation.Time;
-                    break;
-                }
+                    if (lost)
+                    {
+                        capped = GridTruncation.Stalled; // the scroll viewport vanished mid-read: rows may remain
+                        break;
+                    }
 
-                if (travelling)
-                {
-                    continue; // the scroller is still moving towards its end: no new rows YET is not a stall (a lazy grid loads when the end is reached)
-                }
+                    if (timeUp)
+                    {
+                        capped = GridTruncation.Time;
+                        break;
+                    }
 
-                stale++;
-                if (atEnd)
-                {
-                    break;
-                }
+                    if (travelling)
+                    {
+                        continue; // the scroller is still moving towards its end: no new rows YET is not a stall (a lazy grid loads when the end is reached)
+                    }
 
-                if (stale >= GridStaleSteps)
-                {
-                    capped = GridTruncation.Stalled;
-                    break;
+                    stale++;
+                    if (atEnd)
+                    {
+                        break;
+                    }
+
+                    if (stale >= GridStaleSteps)
+                    {
+                        capped = GridTruncation.Stalled;
+                        break;
+                    }
                 }
+            }
+            catch (TimeoutException)
+            {
+                capped = GridTruncation.Time; // a page call ran past what was left of the command budget: stop here with the rows already read
             }
         }
 
-        var source = scrolledNew ? GridSources.VirtualGrid : first.Shadow ? GridSources.Shadow : first.IsGrid ? GridSources.AriaGrid : GridSources.Table;
+        if (capped is null && first.IsGrid && command.NextButton is null && GridDeclaredCount.ExpectsMore(declared, headerRows, set.Count))
+        {
+            capped = GridTruncation.Stalled; // the grid itself declares more rows than were ever rendered: the read ended early (the declared number is never copied out)
+        }
+
+        var source = scrolledNew ?GridSources.VirtualGrid : first.Shadow ? GridSources.Shadow : first.IsGrid ? GridSources.AriaGrid : GridSources.Table;
         return new GridPage(source, first.Headers, set.Ordered(), set.Cells, capped, columnsDropped || set.ColumnsDropped);
     }
 
@@ -309,14 +341,14 @@ internal sealed partial class PlaywrightBrowserSession
                 return new PatientResult(0, atEnd, watch.ElapsedMilliseconds >= command.TimeoutMs, dropped);
             }
 
-            var step = await ScrollGridAsync(target, 1, command.TimeoutMs).ConfigureAwait(false);
+            var step = await ScrollGridAsync(target, 1, RemainingBudget(command, watch)).ConfigureAwait(false);
             if (!step.Has)
             {
                 return new PatientResult(0, false, false, dropped, true);
             }
 
             atEnd = step.AtEnd;
-            var snapshot = await SnapshotAsync(target, rowLimit, cellLimit, command.TimeoutMs).ConfigureAwait(false);
+            var snapshot = await SnapshotAsync(target, rowLimit, cellLimit, RemainingBudget(command, watch)).ConfigureAwait(false);
             if (snapshot is not null)
             {
                 dropped |= snapshot.ColumnsDropped;
@@ -336,6 +368,28 @@ internal sealed partial class PlaywrightBrowserSession
         }
     }
 
+    /// <summary>Waits for a page call for at most its timeout, even when the page is busy and never answers.</summary>
+    /// <param name="call">The page call (Playwright's own timeout only covers finding the element, not a script that the busy page has not started).</param>
+    /// <param name="timeoutMs">The longest wait in milliseconds.</param>
+    /// <returns>The answer of the call.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Wait for the call or the timer, whichever comes first.
+    /// 2. On the timer, stop waiting (the call itself cannot be recalled; the scroll script refuses to scroll once its deadline has passed) and raise a Playwright timeout with a fixed message.
+    /// </remarks>
+    private static async Task<T> BoundedAsync<T>(Task<T> call, int timeoutMs)
+    {
+        try
+        {
+            return await call.WaitAsync(TimeSpan.FromMilliseconds(Math.Max(1, timeoutMs))).ConfigureAwait(false);
+        }
+        catch (System.TimeoutException)
+        {
+            _ = call.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted); // observe a late failure of the abandoned call
+            throw new TimeoutException("The grid read ran out of its time budget.");
+        }
+    }
+
     /// <summary>Runs the snapshot script on the target and parses the answer.</summary>
     /// <param name="target">The target locator.</param>
     /// <param name="rowLimit">The row limit passed to the script.</param>
@@ -344,7 +398,7 @@ internal sealed partial class PlaywrightBrowserSession
     /// <returns>The snapshot, or null when the script found no readable table or grid.</returns>
     private static async Task<GridSnapshot?> SnapshotAsync(ILocator target, int rowLimit, int cellLimit, int timeoutMs)
     {
-        var read = await target.EvaluateAsync<JsonElement>(GridScripts.SnapshotScript, new { rowLimit, cellLimit, columnLimit = BrowserLimits.MaxGridColumns }, new LocatorEvaluateOptions { Timeout = timeoutMs }).ConfigureAwait(false);
+        var read = await BoundedAsync(target.EvaluateAsync<JsonElement>(GridScripts.SnapshotScript, new { rowLimit, cellLimit, columnLimit = BrowserLimits.MaxGridColumns }, new LocatorEvaluateOptions { Timeout = timeoutMs }), timeoutMs).ConfigureAwait(false);
         if (!read.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True)
         {
             return null;
@@ -389,7 +443,9 @@ internal sealed partial class PlaywrightBrowserSession
         }
 
         var stop = GridTruncation.Known(read.TryGetProperty("stop", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString() : null) ?? string.Empty;
-        return new GridSnapshot(true, read.GetProperty("kind").GetString() == "grid", read.GetProperty("shadow").GetBoolean(), headers, rows, stop, dropped);
+        var declared = read.TryGetProperty("declared", out var dc) && dc.ValueKind == JsonValueKind.Number && dc.TryGetDouble(out var dv) ? GridDeclaredCount.Clamp(dv) : -1;
+        var headerRows = read.TryGetProperty("headerOffset", out var ho) && ho.ValueKind == JsonValueKind.Number && ho.TryGetInt32(out var hv) ? Math.Clamp(hv, 0, 1000) : 0;
+        return new GridSnapshot(true, read.GetProperty("kind").GetString() == "grid", read.GetProperty("shadow").GetBoolean(), headers, rows, stop, dropped, declared, headerRows);
     }
 
     /// <summary>Runs the scroll script on the target.</summary>
@@ -399,7 +455,8 @@ internal sealed partial class PlaywrightBrowserSession
     /// <returns>Whether a scroll viewport exists, whether it moved and whether it is at the end.</returns>
     private static async Task<(bool Has, bool Moved, bool AtEnd)> ScrollGridAsync(ILocator target, int mode, int timeoutMs)
     {
-        var read = await target.EvaluateAsync<JsonElement>(GridScripts.ScrollScript, new { mode, settleMs = GridSettleMilliseconds }, new LocatorEvaluateOptions { Timeout = timeoutMs }).ConfigureAwait(false);
+        var deadline = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + timeoutMs; // a call that times out here cannot be recalled from a busy page: the script itself refuses to scroll once this moment has passed
+        var read = await BoundedAsync(target.EvaluateAsync<JsonElement>(GridScripts.ScrollScript, new { mode, settleMs = GridSettleMilliseconds, deadline }, new LocatorEvaluateOptions { Timeout = timeoutMs }), timeoutMs).ConfigureAwait(false);
         var has = read.TryGetProperty("has", out var h) && h.ValueKind == JsonValueKind.True;
         return (has, has && read.GetProperty("moved").GetBoolean(), has && read.GetProperty("atEnd").GetBoolean());
     }

@@ -67,6 +67,48 @@ internal static class GridTruncation
     public static string? Known(string? word) => word switch { Rows => Rows, Cells => Cells, _ => null };
 }
 
+/// <summary>The row count a grid declares (aria-rowcount): an untrusted number used only to notice a read that ended before the grid's own total; it is never copied to the output.</summary>
+internal static class GridDeclaredCount
+{
+    /// <summary>The largest declared count that is believed; a larger one is clamped to it.</summary>
+    public const int Max = 10_000_000;
+
+    /// <summary>Bounds a declared count read from the page.</summary>
+    /// <param name="raw">The number the script answered (null, NaN, negative and -1 mean unknown).</param>
+    /// <returns>The count clamped to 0..Max, or -1 when unknown.</returns>
+    public static int Clamp(double? raw)
+    {
+        if (raw is not { } value || double.IsNaN(value) || value < 0)
+        {
+            return -1;
+        }
+
+        return value > Max ? Max : (int)value;
+    }
+
+    /// <summary>Tells whether the grid declares more rows than were collected.</summary>
+    /// <param name="declared">The clamped declared count (-1 unknown).</param>
+    /// <param name="headerRows">The header rows seen in the DOM (ARIA counts header rows in aria-rowcount).</param>
+    /// <param name="collected">The body rows collected.</param>
+    /// <returns>True when the declared total minus the header rows is greater than the rows collected.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. An unknown or zero count never says more.
+    /// 2. Take the header rows off the declared total (a grid that declares body rows only is then simply never behind).
+    /// 3. More declared than collected means the read ended early.
+    /// </remarks>
+    public static bool ExpectsMore(int declared, int headerRows, int collected)
+    {
+        if (declared <= 0)
+        {
+            return false;
+        }
+
+        var body = declared - Math.Max(0, headerRows);
+        return body > collected;
+    }
+}
+
 /// <summary>Treats what the page script returned as untrusted: bounded value length and bounded width.</summary>
 internal static class GridUntrusted
 {

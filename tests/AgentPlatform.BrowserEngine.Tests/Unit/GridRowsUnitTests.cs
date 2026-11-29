@@ -12,6 +12,26 @@ public sealed class GridRowsUnitTests
 {
     private static GridRow Row(string? key, params string[] cells) => new(key, cells);
 
+    /// <summary>The declared row count: unknown or absurd values are bounded, and the header rows are taken off before the comparison, so a correct grid is never stalled.</summary>
+    [Fact]
+    public void DeclaredRowCountComparison()
+    {
+        Assert.Equal(-1, GridDeclaredCount.Clamp(null));
+        Assert.Equal(-1, GridDeclaredCount.Clamp(-1));
+        Assert.Equal(-1, GridDeclaredCount.Clamp(double.NaN));
+        Assert.Equal(GridDeclaredCount.Max, GridDeclaredCount.Clamp(1e18));
+        Assert.Equal(300, GridDeclaredCount.Clamp(300));
+
+        Assert.False(GridDeclaredCount.ExpectsMore(-1, 1, 0));
+        Assert.False(GridDeclaredCount.ExpectsMore(0, 0, 0));
+        Assert.False(GridDeclaredCount.ExpectsMore(301, 1, 300)); // header counted: complete
+        Assert.False(GridDeclaredCount.ExpectsMore(300, 1, 300)); // body-only declaration: never behind
+        Assert.False(GridDeclaredCount.ExpectsMore(302, 2, 300)); // two header rows
+        Assert.True(GridDeclaredCount.ExpectsMore(500, 1, 300));
+        Assert.True(GridDeclaredCount.ExpectsMore(302, 1, 300));
+        Assert.True(GridDeclaredCount.ExpectsMore(GridDeclaredCount.Max, 1, 300));
+    }
+
     /// <summary>Empty headings get a positional name and duplicates a numeric suffix.</summary>
     [Fact]
     public void ColumnNamesAreUnique()

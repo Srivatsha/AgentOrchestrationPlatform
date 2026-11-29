@@ -298,6 +298,82 @@ public sealed class ExtractTableGridLiveTests
         Assert.Equal(Enumerable.Range(1, ids.Count).ToList(), ids);
     }
 
+    /// <summary>A virtualized grid that declares 500 rows (aria-rowcount) but only ever renders 300: the read says stalled, never complete.</summary>
+    [LiveFact]
+    public async Task DeclaredRowCountAboveTheRenderedRowsSaysStalled()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/grid/virtual?rows=300&rowcount=500");
+        var result = await harness.RunAsync(session, Extract("#g", maxRows: 1000, timeoutMs: 120_000));
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.True(result.Data!["truncated"]!.GetValue<bool>());
+        Assert.True(result.Data["moreAvailable"]!.GetValue<bool>());
+        Assert.Equal("stalled", result.Data["truncatedReason"]!.GetValue<string>());
+        Assert.Equal(300, Ids(result).Count);
+        Assert.Equal(new[] { "moreAvailable", "pages", "records", "source", "truncated", "truncatedReason" }, result.Data.Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray()); // the declared number is never copied to the output
+    }
+
+    /// <summary>A correct grid whose aria-rowcount counts the header row (300 body rows, 301 declared) still reads complete; so does the ARIA fixture that declares 5 for a header and 4 rows.</summary>
+    [LiveFact]
+    public async Task DeclaredRowCountThatMatchesIncludingTheHeaderReadsComplete()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/grid/virtual?rows=300&rowcount=301");
+        var result = await harness.RunAsync(session, Extract("#g", maxRows: 1000, timeoutMs: 120_000));
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.False(result.Data!["truncated"]!.GetValue<bool>());
+        Assert.Equal(Enumerable.Range(1, 300).ToList(), Ids(result));
+
+        var aria = await harness.OpenAsync("/grid/aria");
+        var ariaResult = await harness.RunAsync(aria, Extract("#g"));
+        Assert.True(ariaResult.IsOk, ariaResult.ErrorCode);
+        Assert.False(ariaResult.Data!["truncated"]!.GetValue<bool>());
+    }
+
+    /// <summary>The time budget is one budget for the whole read: every redraw blocks the page for 5 s, the timeout is 2 s, and the call returns within the timeout plus a small margin (not 2 s per page call) with the reason time (or ACTION_TIMEOUT); afterwards the grid is no longer scrolled.</summary>
+    [LiveFact]
+    public async Task BlockedRedrawsEndWithinTheBudgetAndScrollingStops()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/grid/virtual?rows=300&renderDelayMs=5000");
+        var started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = await harness.RunAsync(session, Extract("#g", maxRows: 1000, timeoutMs: 2_000));
+        watch.Stop();
+
+        // The evidence capture that follows every command waits for the blocked page to finish its 5 s redraw, so the whole call is bounded by budget + one redraw + a margin (the old code gave EVERY page call the whole budget).
+        Assert.True(watch.ElapsedMilliseconds < 2_000 + 5_000 + 2_500, "took " + watch.ElapsedMilliseconds + " ms");
+        if (result.IsOk)
+        {
+            Assert.Equal("time", result.Data!["truncatedReason"]!.GetValue<string>());
+        }
+        else
+        {
+            Assert.Equal(BrowserErrorCodes.ActionTimeout, result.ErrorCode);
+        }
+
+        // The page may still be finishing the one redraw already queued; once it has, neither the scroll position nor the redraw count changes any more.
+        async Task<string> StateAsync()
+        {
+            var scroll = await harness.RunAsync(session, new GetAttributeCommand(SessionHarness.T("body"), "data-scroll", 30_000, LoadWait.None));
+            var renders = await harness.RunAsync(session, new GetAttributeCommand(SessionHarness.T("body"), "data-renders", 30_000, LoadWait.None));
+            return scroll.Data!["value"]!.GetValue<string>() + "/" + renders.Data!["value"]!.GetValue<string>();
+        }
+
+        await StateAsync();
+        await Task.Delay(1_500);
+        var a = await StateAsync();
+        await Task.Delay(1_500);
+        var b = await StateAsync();
+        Assert.Equal(a, b);
+
+        // No redraw (so no scroll step) started after the budget ran out.
+        var last = await harness.RunAsync(session, new GetAttributeCommand(SessionHarness.T("body"), "data-last", 30_000, LoadWait.None));
+        var log = await harness.RunAsync(session, new GetAttributeCommand(SessionHarness.T("body"), "data-log", 30_000, LoadWait.None));
+        var offsets = string.Join(" ", log.Data!["value"]!.GetValue<string>().Split(',', StringSplitOptions.RemoveEmptyEntries).Select(v => long.Parse(v) - started));
+        Assert.True(long.Parse(last.Data!["value"]!.GetValue<string>()) <= started + 2_000 + 500, "ran " + watch.ElapsedMilliseconds + " ms, ok=" + result.IsOk + ", redraw starts (ms from call start) " + offsets + "; a redraw started " + (long.Parse(last.Data["value"]!.GetValue<string>()) - started) + " ms after the call began; state " + b);
+    }
+
     /// <summary>The cell cap: 600 rows by 200 columns is 120,000 cells; the read stops at the per-call cap with the reason cells, never silently.</summary>
     [LiveFact]
     public async Task CellCapStopsAWideTableAndSaysSo()
