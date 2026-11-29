@@ -289,7 +289,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         var rows = await JsonOf(await owner.GetAsync($"/api/v1/projects/{s.Project}/connection-links"));
         var row = Assert.Single(rows.EnumerateArray());
         Assert.Equal(
-            new[] { "approvedRevisionId", "canChange", "canRemove", "canWithdraw", "connection", "dataScope", "linkId", "login", "operationCount", "operations", "origin", "pendingRevisionId", "project", "status", "usedBy" },
+            new[] { "allowSend", "approvedRevisionId", "canChange", "canRemove", "canWithdraw", "connection", "dataScope", "linkId", "login", "operationCount", "operations", "origin", "pendingRevisionId", "project", "status", "usedBy" },
             row.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal(("WaitingForApproval", "Requested", "all", 0), (row.GetProperty("status").GetString(), row.GetProperty("origin").GetString(), row.GetProperty("dataScope").GetString(), row.GetProperty("operationCount").GetInt32()));
         Assert.Equal(new[] { "assetId", "kindLabel", "name", "scope" }, row.GetProperty("login").EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
@@ -303,7 +303,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         Assert.False(entry.GetProperty("isOwnRequest").GetBoolean());
         var view = await JsonOf(await approver.GetAsync($"{Links}/revisions/{revision}"));
         Assert.Equal(
-            new[] { "alsoReaches", "approvalBlocked", "approvalBlockedCode", "approvalBlockedMessage", "canApprove", "cannotApproveReason", "changeKind", "connection", "dataScope", "destination", "linkId", "login", "loginCheck", "loginOrigin", "previousDataScope", "previousLogin", "project", "requestedAt", "requestedBy", "revisionId", "status" },
+            new[] { "allowSend", "alsoReaches", "approvalBlocked", "approvalBlockedCode", "approvalBlockedMessage", "canApprove", "cannotApproveReason", "changeKind", "connection", "dataScope", "destination", "linkId", "login", "loginCheck", "loginOrigin", "previousAllowSend", "previousDataScope", "previousLogin", "project", "requestedAt", "requestedBy", "revisionId", "status" },
             view.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal(("Create", "Pending", true, "This connection's own login"), (view.GetProperty("changeKind").GetString(), view.GetProperty("status").GetString(), view.GetProperty("canApprove").GetBoolean(), view.GetProperty("loginOrigin").GetString()));
         Assert.Equal("WebApiGateway Test User", view.GetProperty("requestedBy").GetProperty("displayName").GetString());

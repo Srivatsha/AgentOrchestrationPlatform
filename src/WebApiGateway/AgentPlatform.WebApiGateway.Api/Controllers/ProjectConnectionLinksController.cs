@@ -84,7 +84,7 @@ public sealed class ProjectConnectionLinksController : CatalogControllerBase
     public Task<IActionResult> RequestLink([FromBody] CreateLinkHttpRequest request, CancellationToken cancellationToken) => LinkRunAsync(async () =>
     {
         var created = await _service.RequestAsync(
-            new CreateLinkCommand(request.ConnectionId ?? Guid.Empty, request.ProjectId, request.CredentialAssetId, request.DataScope, request.Operations), cancellationToken).ConfigureAwait(false);
+            new CreateLinkCommand(request.ConnectionId ?? Guid.Empty, request.ProjectId, request.CredentialAssetId, request.DataScope, request.Operations, request.AllowSend), cancellationToken).ConfigureAwait(false);
         return StatusCode(StatusCodes.Status201Created, created);
     });
 
@@ -96,7 +96,7 @@ public sealed class ProjectConnectionLinksController : CatalogControllerBase
     [Audited(ProjectLinkAuditEventTypes.ChangeRequested, Required = true)]
     [HttpPut("api/v1/connection-links/{linkId:guid}")]
     public Task<IActionResult> Change(Guid linkId, [FromBody] ChangeLinkHttpRequest request, CancellationToken cancellationToken) => LinkRunAsync(async () =>
-        Ok(await _service.ChangeAsync(linkId, new ChangeLinkCommand(request.CredentialAssetId, request.DataScope, request.Operations), cancellationToken).ConfigureAwait(false)));
+        Ok(await _service.ChangeAsync(linkId, new ChangeLinkCommand(request.CredentialAssetId, request.DataScope, request.Operations, request.AllowSend), cancellationToken).ConfigureAwait(false)));
 
     /// <summary>The approval view of a revision.</summary>
     /// <param name="revisionId">The revision.</param>
@@ -234,13 +234,15 @@ public sealed class ProjectConnectionLinksController : CatalogControllerBase
 /// <param name="CredentialAssetId">The login (a Credential asset), or null for a connection without a login.</param>
 /// <param name="DataScope">all or selected.</param>
 /// <param name="Operations">The operation keys of a selected scope.</param>
-public sealed record CreateLinkHttpRequest(Guid? ConnectionId, Guid? ProjectId, Guid? CredentialAssetId, string? DataScope, List<string?>? Operations);
+/// <param name="AllowSend">build-send-email-step: also allow the project to SEND email through the connection (a mailbox connection approved for sending); omitted means false.</param>
+public sealed record CreateLinkHttpRequest(Guid? ConnectionId, Guid? ProjectId, Guid? CredentialAssetId, string? DataScope, List<string?>? Operations, bool? AllowSend = null);
 
 /// <summary>Wire request of PUT /api/v1/connection-links/{linkId}.</summary>
 /// <param name="CredentialAssetId">The login after the change (the current one when only data changes).</param>
 /// <param name="DataScope">all or selected.</param>
 /// <param name="Operations">The operation keys of a selected scope.</param>
-public sealed record ChangeLinkHttpRequest(Guid? CredentialAssetId, string? DataScope, List<string?>? Operations);
+/// <param name="AllowSend">build-send-email-step: the send permission after the change; omitted keeps the approved revision's value.</param>
+public sealed record ChangeLinkHttpRequest(Guid? CredentialAssetId, string? DataScope, List<string?>? Operations, bool? AllowSend = null);
 
 /// <summary>Wire request of approve and reject.</summary>
 /// <param name="Comment">An optional comment of 0 to 1,000 characters.</param>

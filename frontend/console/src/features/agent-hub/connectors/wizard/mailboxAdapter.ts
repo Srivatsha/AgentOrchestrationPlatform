@@ -7,8 +7,12 @@
  * checks them with the same rules as the server (MailboxDetailsRules), maps them to the save body's `mailbox` block, maps a
  * stored record back to form values, and words the Review rows. There is no user name, password or token anywhere: the login is
  * the vault's, picked by scope NAME (target type Mailbox) in the form.
+ * Updated 2026-11-29 (build-send-email-step): the adapter carries the optional "This connection can send email" block (SMTP server,
+ * Port and security, Send as): `extraSection` draws it, `validate` checks it, `toDetails` adds the `send` member only when it is on,
+ * `fromDetails` fills it, and Review says "Can send email as X through host:port". Sending is IMAP only.
  */
 import type { MailboxDetails } from '@/shared/api/IIntakeClient';
+import { MailboxSendBlock, SMTP_CHOICES, sendProblems } from './MailboxSendBlock';
 import type { ConnectionTypeAdapter } from './typeAdapters';
 import type { DetailsValues } from './wizardModel';
 
@@ -68,22 +72,30 @@ export const mailboxAdapter: ConnectionTypeAdapter<MailboxDetails> = {
     if (port !== '' && (!Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535)) problems.port = 'Port must be a whole number from 1 to 65535.';
     const security = (values.security ?? '').trim();
     if (security !== '' && security !== 'implicitTls' && security !== 'startTls') problems.security = 'Choose implicit TLS or STARTTLS. Plain connections are not allowed.';
-    return problems;
+    return { ...problems, ...sendProblems(values) };
   },
+
+  /** The "This connection can send email" block, drawn under the IMAP fields. */
+  extraSection: MailboxSendBlock,
 
   /**
    * Builds the typed details.
    * @param values The values.
-   * @returns IMAP details; the port defaults to 993 and the security to implicit TLS.
+   * @returns IMAP details; the port defaults to 993 and the security to implicit TLS. The `send` member is present only when "This connection can send email" is ticked.
    */
   toDetails(values) {
-    return {
+    const details: MailboxDetails = {
       protocol: 'imap',
       server: (values.server ?? '').trim(),
       port: Number((values.port ?? '').trim() || 993),
       security: (values.security ?? '').trim() || 'implicitTls',
       mailboxAddress: null,
     };
+    if (values.sendEnabled === 'true') {
+      const smtpPort = values.smtpPort || '587';
+      details.send = { smtpServer: (values.smtpServer ?? '').trim(), smtpPort: Number(smtpPort), smtpSecurity: values.smtpSecurity || SMTP_CHOICES.find((c) => c.port === smtpPort)?.security || 'startTls', sendAs: (values.sendAs ?? '').trim() };
+    }
+    return details;
   },
 
   /**
@@ -101,7 +113,9 @@ export const mailboxAdapter: ConnectionTypeAdapter<MailboxDetails> = {
    * @returns Text values.
    */
   fromDetails(d) {
-    return { protocol: d.protocol, server: d.server ?? '', port: String(d.port ?? 993), security: d.security ?? 'implicitTls', mailboxAddress: d.mailboxAddress ?? '' };
+    const values: DetailsValues = { protocol: d.protocol, server: d.server ?? '', port: String(d.port ?? 993), security: d.security ?? 'implicitTls', mailboxAddress: d.mailboxAddress ?? '' };
+    if (d.send) Object.assign(values, { sendEnabled: 'true', smtpServer: d.send.smtpServer, smtpPort: String(d.send.smtpPort), smtpSecurity: d.send.smtpSecurity, sendAs: d.send.sendAs });
+    return values;
   },
 
   /**
@@ -111,10 +125,12 @@ export const mailboxAdapter: ConnectionTypeAdapter<MailboxDetails> = {
    */
   reviewRows(values: DetailsValues) {
     const d = mailboxAdapter.toDetails(values);
-    return [
+    const rows: [string, string][] = [
       ['Protocol', 'IMAP over TLS'],
       ['Server', `${d.server}:${d.port}`],
       ['Security', securityText(d.security)],
     ];
+    if (d.send) rows.push(['Sending', `Can send email as ${d.send.sendAs} through ${d.send.smtpServer}:${d.send.smtpPort}`]);
+    return rows;
   },
 };

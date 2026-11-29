@@ -40,6 +40,8 @@ export class ApiError extends Error {
   public detail: string | null = null;
   /** Per-path validation problems of a 400 that carries an `errors` list (a connector manifest or import), else empty. Texts are server-worded and never hold a secret value. */
   public errors: ApiErrorItem[] = [];
+  /** The ProblemDetails `message` extension (a plain sentence the server worded, e.g. a send-test refusal) when present, else null. Safe to show as is. */
+  public problemMessage: string | null = null;
   /** The tools a refusal names (the `tools` problem extension of an agent publish 409: TOOLS_NOT_PUBLISHED / TOOLS_NOT_IN_DRAFT); ids and names only, else empty. */
   public tools: { toolId: string; name: string }[] = [];
 
@@ -79,8 +81,10 @@ export class ApiError extends Error {
     let field: string | null = null;
     let errors: ApiErrorItem[] = [];
     let tools: { toolId: string; name: string }[] = [];
+    let problemMessage: string | null = null;
     try {
-      const body = (await response.clone().json()) as { title?: string; code?: string; category?: string; field?: string; detail?: string; errors?: unknown; tools?: unknown };
+      const body = (await response.clone().json()) as { title?: string; code?: string; message?: string; category?: string; field?: string; detail?: string; errors?: unknown; tools?: unknown };
+      problemMessage = typeof body?.message === 'string' ? body.message : null;
       if (Array.isArray(body?.tools)) {
         tools = (body.tools as Array<{ toolId?: unknown; name?: unknown }>)
           .filter((t) => t && typeof t.toolId === 'string' && typeof t.name === 'string')
@@ -111,6 +115,7 @@ export class ApiError extends Error {
     error.field = field;
     error.errors = errors;
     error.tools = tools;
+    error.problemMessage = problemMessage;
     return error;
   }
 

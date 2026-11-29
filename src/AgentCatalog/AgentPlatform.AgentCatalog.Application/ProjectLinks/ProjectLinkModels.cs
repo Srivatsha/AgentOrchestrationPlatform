@@ -20,10 +20,11 @@ namespace AgentPlatform.AgentCatalog.Application.ProjectLinks;
 /// <param name="PairScopeName">The Active revision's credential scope name, or null.</param>
 /// <param name="MailboxProtocol">imap or graph for a mailbox connection (Active revision), else null.</param>
 /// <param name="Destination">The destination in plain words ("erp-sql.corp.local, database ErpMain" or the host), or null.</param>
+/// <param name="MailboxCanSend">build-send-email-step: true when the Active revision of a mailbox connection is approved for sending (SMTP details present).</param>
 /// <param name="PriorPairs">SE-A03: the credential pairs of the connection's Superseded and Discarded revisions that differ from the Active pair (a login the connection replaced); never offered or accepted for a link. Null or empty when none.</param>
 public sealed record LinkConnectionFacts(
     Guid ConnectionId, string Name, string TypeKey, bool IsArchived, bool HasActiveRevision, string? PairTargetType, string? PairScopeName, string? MailboxProtocol, string? Destination,
-    IReadOnlyList<(string TargetType, string ScopeName)>? PriorPairs = null);
+    IReadOnlyList<(string TargetType, string ScopeName)>? PriorPairs = null, bool MailboxCanSend = false);
 
 /// <summary>A Credential asset as the link rules see it: ids, names and the pair; never a value.</summary>
 /// <param name="AssetId">The asset.</param>
@@ -71,9 +72,10 @@ public sealed record ConnectionOperation(string Key, string DisplayName, string 
 /// <param name="DecidedBy">The decider, or null.</param>
 /// <param name="DecidedAt">When it was decided, or null.</param>
 /// <param name="OperationKeys">The operation keys of a Selected revision when the store loaded them (link lists load them for the Approved revision only); null when not loaded.</param>
+/// <param name="AllowSend">build-send-email-step: the revision's separate "Send email" permission (a mailbox connection only).</param>
 public sealed record LinkRevisionRecord(
     Guid RevisionId, Guid LinkId, int RevisionNumber, string ChangeKind, string Status, Guid? AssetId, string? AssetName, Guid? AssetProjectId, string? AssetKind,
-    string? TargetType, string? ScopeName, string DataScope, int OperationCount, Guid? RequestedBy, DateTime RequestedAt, Guid? DecidedBy, DateTime? DecidedAt, IReadOnlyList<string>? OperationKeys = null);
+    string? TargetType, string? ScopeName, string DataScope, int OperationCount, Guid? RequestedBy, DateTime RequestedAt, Guid? DecidedBy, DateTime? DecidedAt, IReadOnlyList<string>? OperationKeys = null, bool AllowSend = false);
 
 /// <summary>A link with its connection and project names and its Approved and Pending revisions.</summary>
 /// <param name="LinkId">The link.</param>
@@ -153,7 +155,8 @@ public sealed record LinkLoginCheckJobRead(Guid JobId, string Status, string? Ou
 /// <param name="Asset">The login, or null for a connection without a pair.</param>
 /// <param name="DataScope">All or Selected.</param>
 /// <param name="OperationKeys">The keys of a Selected revision.</param>
-public sealed record NewLinkRequest(Guid TenantId, Guid LinkId, Guid RevisionId, Guid ConnectionId, Guid? ProjectId, Guid UserId, LinkAssetFacts? Asset, string DataScope, IReadOnlyList<string> OperationKeys);
+/// <param name="AllowSend">The separate "Send email" permission of the first revision.</param>
+public sealed record NewLinkRequest(Guid TenantId, Guid LinkId, Guid RevisionId, Guid ConnectionId, Guid? ProjectId, Guid UserId, LinkAssetFacts? Asset, string DataScope, IReadOnlyList<string> OperationKeys, bool AllowSend = false);
 
 /// <summary>The data to insert for a change revision.</summary>
 /// <param name="TenantId">The tenant.</param>
@@ -165,8 +168,9 @@ public sealed record NewLinkRequest(Guid TenantId, Guid LinkId, Guid RevisionId,
 /// <param name="Asset">The login, or null.</param>
 /// <param name="DataScope">All or Selected.</param>
 /// <param name="OperationKeys">The keys of a Selected revision.</param>
+/// <param name="AllowSend">The separate "Send email" permission of the new revision.</param>
 public sealed record NewRevisionRequest(
-    Guid TenantId, Guid LinkId, Guid RevisionId, Guid UserId, string ChangeKind, Guid? ExpectedApprovedRevisionId, LinkAssetFacts? Asset, string DataScope, IReadOnlyList<string> OperationKeys);
+    Guid TenantId, Guid LinkId, Guid RevisionId, Guid UserId, string ChangeKind, Guid? ExpectedApprovedRevisionId, LinkAssetFacts? Asset, string DataScope, IReadOnlyList<string> OperationKeys, bool AllowSend = false);
 
 /// <summary>Persistence of project connection links (SQL). Every method takes the tenant explicitly and filters by it in SQL; a foreign row is a missing row.</summary>
 public interface IProjectConnectionLinkStore

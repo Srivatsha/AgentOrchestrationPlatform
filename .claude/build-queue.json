@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-29T19:14:47.034Z",
+  "updated": "2026-11-29T21:02:15.728Z",
   "steps": [
     {
       "step": 1,
@@ -138,7 +138,7 @@
       "step": 14,
       "label": "'Send email' workflow step",
       "chunks": [
-        "IN BUILD build-send-email-step (branch feat/send-email)"
+        "MERGED (da8cc043) build-send-email-step (Send email step, SMTP, send once, test email; migrations 0078-0079)"
       ],
       "note": "Owner 2026-11-26, for the workflow 'read a CSV or Excel table, For Each row: approved query with {{item.x}} bindings, portal agent makes an ERP entry and reads back, record the processed row; after the loop send an email'. Sends through an approved Mailbox connection (SMTP or Microsoft 365) with the running project's login (after project connections); to, subject and body from bindings, optional attachment from a run artifact; recipients can be limited; audited. Needs a send capability on Mailbox connections (today read-only). Owner 2026-11-29: mockup https://claude.ai/artifact/SS5drhXdJZ4tQKMyifUFTu approved with answers: no recipient restriction for now (later); SMTP first; HTML supported; never retried; agents do not send in this chunk. Builds in parallel with step 16 (owner: more parallelism, 2026-11-29); tests use the seeded tenants and users until step 16 moves them."
     },
@@ -163,7 +163,7 @@
       "step": 17,
       "label": "Capabilities (decision B)",
       "chunks": [
-        "17e MERGED (12a48f7f) assistant picks items by name; 17c BUILT awaiting merge (feat/extract-table-grids); 17a, 17b, 17d to do"
+        "17e MERGED (12a48f7f) assistant picks items by name; 17c MERGED (18eade24) extract_table grids; 17a, 17b, 17d to do"
       ],
       "note": "Owner 2026-11-25: split the capability catalog; this part BEFORE the AP milestone. Engine-standard actions (browser open/click/type/read/extract, SQL describe/read table) become platform capabilities used per approved connection (agent version declares 'may use <capability> on <connection>'; the builder picks the connection, never the model); tools remain for per-system operations. Governance unchanged. Short owner design review before the build. Follow-up (owner 2026-11-25): extract_table as a capability also reads ARIA/div grids (role=grid, ag-Grid, Kendo), merged cells (colspan/rowspan mapped to the right columns), virtualized grids (scroll and collect until no new rows) and open shadow DOM; canvas-drawn grids stay out of scope. Owner 2026-11-28: also give the Studio assistant the project's capabilities by name (work queues, agents, tools, approved connections, asset names) and resolve names to ids in the Console, so it can set pickers such as the work queue without asking for an id (seen on the step 13 side-port run). 2026-11-29: design brief for the owner review in preparation. Owner 2026-11-29: design brief (.claude/skills/build-capability-catalog-and-assistant/step17-brief.md) agreed \"for now\" with all seven recommendations: fixed connection per declaration; keep older per-connection tools (draft-only replace helper); write operations need second-person publish; secure text as a builder-fixed field only; approved queries shown by name and description only; one connection per capability per version; assistant context built in the Console. 17c starts after the browser crash retry finishes (same engine)."
     },

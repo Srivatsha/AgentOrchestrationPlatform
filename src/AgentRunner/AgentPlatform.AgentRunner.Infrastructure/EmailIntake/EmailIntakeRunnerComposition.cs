@@ -90,6 +90,12 @@ public static class EmailIntakeRunnerComposition
             sp.GetRequiredService<ICredentialHostPolicy>(),
             sp.GetRequiredService<IIntakeAudit>(),
             sp.GetRequiredService<ILogger<MailboxCredentialSource>>()));
+        // build-send-email-step: "Send a test email to me" jobs run through the same SMTP sender, compose rules and audit as the workflow step.
+        services.TryAddScoped<IMailboxSendTestRunner>(sp => new MailboxSendTestRunner(
+            sp.GetRequiredService<IIntakeCredentialSource>(),
+            sp.GetRequiredService<IMailSender>(),
+            sp.GetRequiredService<AgentPlatform.AgentRunner.Application.Interfaces.IEmailSendAudit>(),
+            sp.GetRequiredService<ILogger<MailboxSendTestRunner>>()));
         AddMailboxCatalogReport(services);
         return services;
     }

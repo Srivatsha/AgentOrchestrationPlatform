@@ -1,6 +1,6 @@
 // File: IntakesController.cs
 // HTTP entry points of email intake (build-email-intake; threat model email-intake.md 5.6, controls EI-C03, EI-C37, EI-C39). No business logic here: every action calls
-// IntakeService, and its exceptions become status codes (IntakeNotFoundException 404, IntakeValidationException 400 with codes, IntakeConflictException 409,
+// IntakeService, and its exceptions become status codes (IntakeNotFoundException 404, IntakeValidationException 400 with codes, IntakeConflictException 409, IntakeRateLimitedException 429,
 // IntakeForbiddenException 403). All routes are USER routes (a service principal is refused); the tenant and user come from the validated principal only; an
 // unreachable project, a foreign intake and a missing intake return the same 404. Routes:
 //   GET    api/v1/projects/{projectId}/intakes                                list (workflows.view)
@@ -13,7 +13,9 @@
 //   GET    api/v1/projects/{projectId}/intakes/{intakeId}/messages            recent messages: states, reason codes, sender domain, counts; never a subject or body
 //   GET    api/v1/connections/{connectionId}/revisions/{revisionId}/mailbox-details   a revision's mailbox details (agents.view)
 //   PUT    api/v1/connections/{connectionId}/draft/mailbox-details            save the Draft revision's details (connectors.manage)
-//   POST   api/v1/connections/{connectionId}/mailbox-jobs                     request a Test or Discover job { kind: "test" | "discover" } (connectors.manage), 202
+//   POST   api/v1/connections/{connectionId}/mailbox-jobs                     request a Test, Discover or SendTest job { kind: "test" | "discover" | "sendTest" } (connectors.manage), 202;
+//                                                                               sendTest (build-send-email-step) sends one fixed email to the SIGNED-IN user's own address (read from the user record, never from the
+//                                                                               request); 409 with code and message CONNECTION_NOT_APPROVED, SEND_NOT_ENABLED or USER_EMAIL_MISSING
 //   GET    api/v1/connections/{connectionId}/mailbox-jobs/{jobId}             poll a job (agents.view)
 
 using AgentPlatform.EmailIntake.Application;
@@ -27,7 +29,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
 /// <summary>The body of a mailbox job request.</summary>
-/// <param name="Kind">test or discover.</param>
+/// <param name="Kind">test, discover or sendTest.</param>
 public sealed record MailboxJobHttpRequest(string? Kind);
 
 /// <summary>Email intake routes.</summary>
@@ -113,7 +115,7 @@ public sealed class IntakesController : ControllerBase
     public Task<IActionResult> PutMailboxDetails(Guid connectionId, [FromBody] MailboxDetails request, CancellationToken cancellationToken) => RunAsync(async () =>
         Ok(await _intakes.PutDraftDetailsAsync(connectionId, request, cancellationToken).ConfigureAwait(false)));
 
-    /// <summary>Requests a mailbox Test or Discover job.</summary>
+    /// <summary>Requests a mailbox Test, Discover or SendTest job.</summary>
     [NotAudited("The email intake service writes its own audit record for this action (intake.* or connectors.* events, granted and denied); 401 and 403 are recorded by the request audit pipeline.")]
     [HttpPost("api/v1/connections/{connectionId:guid}/mailbox-jobs")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
@@ -132,7 +134,7 @@ public sealed class IntakesController : ControllerBase
     /// <summary>Maps the service's exceptions to status codes.</summary>
     /// <param name="action">The action.</param>
     /// <returns>The result.</returns>
-    /// <remarks>Steps: not found 404 (fixed text); validation 400 with code and field per problem; conflict 409 and forbidden 403 with the code; nothing else is caught.</remarks>
+    /// <remarks>Steps: not found 404 (fixed text); validation 400 with code and field per problem; conflict 409, rate limited 429 and forbidden 403 with the code (429 and the send-test 409s also carry the plain sentence as extensions.message); nothing else is caught.</remarks>
     private async Task<IActionResult> RunAsync(Func<Task<IActionResult>> action)
     {
         try
@@ -152,7 +154,23 @@ public sealed class IntakesController : ControllerBase
         {
             var conflict = new ProblemDetails { Status = 409, Title = "Conflict.", Detail = ex.Code };
             conflict.Extensions["code"] = ex.Code; // build-project-connections: PROJECT_NOT_LINKED (and every conflict) also carries the stable code member
+            if (SendTestText.For(ex.Code) is { } sentence && ex.Code is SendTestCodes.ConnectionNotApproved or SendTestCodes.SendNotEnabled or SendTestCodes.UserEmailMissing)
+            {
+                conflict.Extensions["message"] = sentence; // build-send-email-step: the plain sentence of a refused "Send a test email to me"
+            }
+
             return Conflict(conflict);
+        }
+        catch (IntakeRateLimitedException ex)
+        {
+            var limited = new ProblemDetails { Status = 429, Title = "Too many requests.", Detail = ex.Code };
+            limited.Extensions["code"] = ex.Code; // build-send-email-step (F8): a test email is already open for the connection
+            if (SendTestText.For(ex.Code) is { } sentence)
+            {
+                limited.Extensions["message"] = sentence;
+            }
+
+            return StatusCode(429, limited);
         }
         catch (IntakeForbiddenException ex)
         {

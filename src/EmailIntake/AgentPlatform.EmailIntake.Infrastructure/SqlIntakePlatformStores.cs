@@ -203,13 +203,15 @@ FROM intake.Messages WHERE TenantId = @T AND IntakeId = @C AND (@S IS NULL OR St
     {
         await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT Protocol, ServerName, Port, SecurityMode, MailboxAddress FROM connectors.MailboxConnectionDetails WHERE TenantId = @T AND ConnectionId = @C AND RevisionId = @R;";
+        command.CommandText = "SELECT Protocol, ServerName, Port, SecurityMode, MailboxAddress, SendEnabled, SmtpServer, SmtpPort, SmtpSecurity, SendAsAddress FROM connectors.MailboxConnectionDetails WHERE TenantId = @T AND ConnectionId = @C AND RevisionId = @R;";
         command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
         command.Add("@C", SqlDbType.UniqueIdentifier, connectionId);
         command.Add("@R", SqlDbType.UniqueIdentifier, revisionId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
-            ? new MailboxDetails(reader.GetString(0), reader.NullableString(1), reader.GetInt32(2), reader.NullableString(3), reader.NullableString(4))
+            ? new MailboxDetails(
+                reader.GetString(0), reader.NullableString(1), reader.GetInt32(2), reader.NullableString(3), reader.NullableString(4),
+                reader.GetBoolean(5) ? new MailboxSendDetails(reader.NullableString(6), reader.IsDBNull(7) ? null : reader.GetInt32(7), reader.NullableString(8), reader.NullableString(9)) : null)
             : null;
     }
 
@@ -233,8 +235,8 @@ DECLARE @R UNIQUEIDENTIFIER = (SELECT TOP (1) r.RevisionId FROM connectors.Conne
 IF @R IS NULL BEGIN COMMIT TRANSACTION; SELECT 0; RETURN; END
 UPDATE connectors.ConnectionRevisions SET AuthoredBy = @U, AuthoredAt = SYSUTCDATETIME() WHERE RevisionId = @R AND Status = N'Draft';
 DELETE FROM connectors.MailboxConnectionDetails WHERE TenantId = @T AND ConnectionId = @C AND RevisionId = @R;
-INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode, MailboxAddress)
-VALUES (@T, @C, @R, @Protocol, @Server, @Port, @Security, @Mailbox);
+INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode, MailboxAddress, SendEnabled, SmtpServer, SmtpPort, SmtpSecurity, SendAsAddress)
+VALUES (@T, @C, @R, @Protocol, @Server, @Port, @Security, @Mailbox, @SendEnabled, @SmtpServer, @SmtpPort, @SmtpSecurity, @SendAs);
 COMMIT TRANSACTION;
 SELECT 1;";
         command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
@@ -244,6 +246,11 @@ SELECT 1;";
         command.Add("@Port", SqlDbType.Int, details.Port);
         command.Add("@Security", SqlDbType.NVarChar, details.Security, 20);
         command.Add("@Mailbox", SqlDbType.NVarChar, details.MailboxAddress, 320);
+        command.Add("@SendEnabled", SqlDbType.Bit, details.Send is not null);
+        command.Add("@SmtpServer", SqlDbType.NVarChar, details.Send?.SmtpServer, 253);
+        command.Add("@SmtpPort", SqlDbType.Int, details.Send?.SmtpPort);
+        command.Add("@SmtpSecurity", SqlDbType.NVarChar, details.Send?.SmtpSecurity, 20);
+        command.Add("@SendAs", SqlDbType.NVarChar, details.Send?.SendAs, 320);
         command.Add("@U", SqlDbType.UniqueIdentifier, userId);
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) == 1;
     }
@@ -326,6 +333,71 @@ WHERE r.TenantId = @T AND r.ConnectionId = @C AND r.RevisionId = @R AND c.Archiv
         return new MailboxJobView(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.NullableString(3),
             reader.IsDBNull(4) ? null : reader.GetBoolean(4), reader.IsDBNull(5) ? null : reader.GetBoolean(5), folders);
     }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: one query over the tenant's non-archived Mailbox connection: its Active revision pointer and whether that revision's details have SendEnabled.</remarks>
+    public async Task<SendTestConnectionState?> FindSendTestStateAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
+    {
+        await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+SELECT c.ActiveRevisionId, CAST(ISNULL(d.SendEnabled, 0) AS BIT)
+FROM connectors.Connections c
+JOIN connectors.ConnectorDefinitions def ON def.DefinitionId = c.DefinitionId AND def.TenantId = c.TenantId AND def.EngineType = N'Mailbox'
+LEFT JOIN connectors.MailboxConnectionDetails d ON d.TenantId = c.TenantId AND d.ConnectionId = c.ConnectionId AND d.RevisionId = c.ActiveRevisionId
+WHERE c.TenantId = @T AND c.ConnectionId = @C AND c.ArchivedAt IS NULL;";
+        command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
+        command.Add("@C", SqlDbType.UniqueIdentifier, connectionId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? new SendTestConnectionState(reader.NullableGuid(0), reader.GetBoolean(1)) : null;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: the user's Email from tenancy.Users, only for a member of the tenant (TenantUsers); null otherwise.</remarks>
+    public async Task<string?> FindUserEmailAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+SELECT u.Email FROM tenancy.Users u
+JOIN tenancy.TenantUsers tu ON tu.UserId = u.UserId AND tu.TenantId = @T
+WHERE u.UserId = @U;";
+        command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
+        command.Add("@U", SqlDbType.UniqueIdentifier, userId);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps (one statement): insert the SendTest job only while the given revision is STILL the connection's Active pointer (not archived) and its details are approved for sending, copying the SMTP
+    /// server, port, security and Send as address, and the recipient, into the job's snapshot. The IMAP snapshot columns stay NULL.
+    /// </remarks>
+    public async Task<bool> InsertSendTestJobAsync(Guid tenantId, Guid connectionId, Guid revisionId, Guid jobId, Guid userId, string recipient, CancellationToken cancellationToken)
+    {
+        await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+INSERT INTO intake.MailboxJobs (JobId, TenantId, ConnectionId, RevisionId, Kind, RequestedBy, SmtpServer, SmtpPort, SmtpSecurity, SendAsAddress, RecipientAddress)
+SELECT @J, @T, @C, r.RevisionId, N'SendTest', @U, d.SmtpServer, d.SmtpPort, d.SmtpSecurity, d.SendAsAddress, @Rcpt
+FROM connectors.ConnectionRevisions r
+JOIN connectors.Connections c ON c.ConnectionId = r.ConnectionId AND c.TenantId = r.TenantId
+JOIN connectors.ConnectorDefinitions def ON def.DefinitionId = c.DefinitionId AND def.TenantId = c.TenantId AND def.EngineType = N'Mailbox'
+JOIN connectors.MailboxConnectionDetails d ON d.TenantId = r.TenantId AND d.ConnectionId = r.ConnectionId AND d.RevisionId = r.RevisionId AND d.SendEnabled = 1
+WHERE r.TenantId = @T AND r.ConnectionId = @C AND r.RevisionId = @R AND c.ArchivedAt IS NULL AND r.RevisionId = c.ActiveRevisionId AND r.Status = N'Active'
+  AND NOT EXISTS (SELECT 1 FROM intake.MailboxJobs o WHERE o.TenantId = @T AND o.ConnectionId = @C AND o.Kind = N'SendTest' AND o.Status IN (N'Pending', N'Running'));";
+        command.Add("@J", SqlDbType.UniqueIdentifier, jobId);
+        command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
+        command.Add("@C", SqlDbType.UniqueIdentifier, connectionId);
+        command.Add("@R", SqlDbType.UniqueIdentifier, revisionId);
+        command.Add("@U", SqlDbType.UniqueIdentifier, userId);
+        command.Add("@Rcpt", SqlDbType.NVarChar, recipient, 320);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: one EXISTS over intake.MailboxJobs for the tenant and connection, kind SendTest, status Pending or Running.</remarks>
+    public Task<bool> HasOpenSendTestJobAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken) =>
+        ExistsAsync("SELECT 1 WHERE EXISTS (SELECT 1 FROM intake.MailboxJobs WHERE TenantId = @T AND ConnectionId = @C AND Kind = N'SendTest' AND Status IN (N'Pending', N'Running'));", tenantId, connectionId, cancellationToken);
 
     /// <summary>Runs an EXISTS-style query with @T and @C.</summary>
     private async Task<bool> ExistsAsync(string sql, Guid tenantId, Guid id, CancellationToken cancellationToken)

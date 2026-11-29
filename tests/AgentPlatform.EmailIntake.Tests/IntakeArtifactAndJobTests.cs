@@ -85,7 +85,7 @@ public sealed class MailboxTestJobTests
 
         var columns = await IntakeHarness.ScalarAsync<string>("SELECT STRING_AGG(name, N',') WITHIN GROUP (ORDER BY name) FROM sys.columns WHERE object_id = OBJECT_ID(N'intake.MailboxJobs');");
         Assert.Equal(
-            "ClaimedAt,ClaimedBy,CompletedAt,ConnectionId,FoldersJson,JobId,KeywordsSupported,Kind,MailboxAddress,MoveSupported,Port,Protocol,RequestedAt,RequestedBy,ResultCode,RevisionId,SecurityMode,ServerName,Status,TenantId",
+            "ClaimedAt,ClaimedBy,CompletedAt,ConnectionId,FoldersJson,JobId,KeywordsSupported,Kind,MailboxAddress,MoveSupported,Port,Protocol,RecipientAddress,RequestedAt,RequestedBy,ResultCode,RevisionId,SecurityMode,SendAsAddress,ServerName,SmtpPort,SmtpSecurity,SmtpServer,Status,TenantId",
             columns);
         var row = await IntakeHarness.ScalarAsync<string>(
             "SELECT (SELECT * FROM intake.MailboxJobs WHERE JobId = @J FOR JSON PATH, INCLUDE_NULL_VALUES);", c => c.Parameters.Add("@J", SqlDbType.UniqueIdentifier).Value = job.JobId);

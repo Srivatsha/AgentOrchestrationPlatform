@@ -250,3 +250,7 @@ No chunk has received an `Escalated` verdict (a spec-level problem, not an imple
   - **S7 (code, `build-platform-dashboard` revision):** Cable's G1–G11 remain open in code. The amended §19 states the intended behavior and does not endorse those bugs.
 
 | browser crash retry (step 16 item 2) | 10 | MERGED to master 8d9b4f79 2026-11-29 (owner approval) | Opt-in retry after a browser crash even after a click; explicit non-submitting operations list; two revision cycles, Security and QA residuals recorded |
+
+| extract_table grids (step 17c) | 10 | MERGED to master 18eade24 2026-11-29 (owner approval) | Grids, merged cells, virtualization, shadow DOM; two revision cycles, Security and QA Approved |
+
+| build-send-email-step (step 14) | 10 | MERGED to master da8cc043 2026-11-29 (owner approval; migrations 0078-0079) | Send email step; Security and QA Approved after two cycles plus owner-approved F8 and null guard |

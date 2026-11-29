@@ -21,7 +21,7 @@ public class QueueStepPromotionRulesTests
         new[] { new GraphEdge("e", "q", "end", EdgeConditionType.Always) });
 
     private static IReadOnlyList<string> Codes(WorkflowGraphDocument graph, IReadOnlyCollection<Guid>? queues) =>
-        PromotionGraphValidator.Validate(graph, NoScopes, null, null, null, Guid.NewGuid(), queues).Select(i => i.Code).ToList();
+        PromotionGraphValidator.Validate(graph, NoScopes, null, null, null, Guid.NewGuid(), queuesOfWorkflowProject: queues).Select(i => i.Code).ToList();
 
     /// <summary>A queue of the workflow's own project, well formed, is accepted for both steps.</summary>
     [Theory]
@@ -67,7 +67,7 @@ public class QueueStepPromotionRulesTests
         var queue = Guid.NewGuid();
         properties.TryAdd("QueueId", queue.ToString());
         properties.TryAdd("Content", "{\"a\":\"{{item.x}}\"}");
-        all = PromotionGraphValidator.Validate(Graph(type, properties), NoScopes, null, null, null, Guid.NewGuid(), new[] { queue }).ToList();
+        all = PromotionGraphValidator.Validate(Graph(type, properties), NoScopes, null, null, null, Guid.NewGuid(), queuesOfWorkflowProject: new[] { queue }).ToList();
         return all.Select(i => i.Code).ToList();
     }
 
@@ -75,7 +75,7 @@ public class QueueStepPromotionRulesTests
     [Fact]
     public void TheNotInProjectMessage_MatchesTheStudioWarning()
     {
-        var issues = PromotionGraphValidator.Validate(Graph("queue.add_item", new Dictionary<string, string> { ["QueueId"] = Guid.NewGuid().ToString(), ["Content"] = "{}" }), NoScopes, null, null, null, Guid.NewGuid(), Array.Empty<Guid>());
+        var issues = PromotionGraphValidator.Validate(Graph("queue.add_item", new Dictionary<string, string> { ["QueueId"] = Guid.NewGuid().ToString(), ["Content"] = "{}" }), NoScopes, null, null, null, Guid.NewGuid(), queuesOfWorkflowProject: Array.Empty<Guid>());
         var issue = Assert.Single(issues, i => i.Code == "QUEUE_NOT_IN_PROJECT");
         Assert.Equal("The saved work queue isn't in this project. Choose a work queue of this project before promoting.", issue.Message);
         Assert.Equal("q", issue.NodeId);
@@ -102,7 +102,7 @@ public class QueueStepPromotionRulesTests
     {
         var queue = Guid.NewGuid();
         var properties = new Dictionary<string, string> { ["QueueId"] = queue.ToString(), ["Mode"] = "bulk", ["Rows"] = "x" };
-        var codes = PromotionGraphValidator.Validate(Graph("queue.add_item", properties), NoScopes, null, null, null, Guid.NewGuid(), new[] { queue }).Select(i => i.Code).ToList();
+        var codes = PromotionGraphValidator.Validate(Graph("queue.add_item", properties), NoScopes, null, null, null, Guid.NewGuid(), queuesOfWorkflowProject: new[] { queue }).Select(i => i.Code).ToList();
         Assert.Contains("MISSING_REQUIRED_PROPERTY", codes);
     }
 

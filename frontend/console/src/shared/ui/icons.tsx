@@ -497,6 +497,16 @@ export function IconSend(props: IconProps) {
   );
 }
 
+/** Mail: an envelope (the Send email step). */
+export function IconMail(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m3.500 7 8.500 6 8.500-6" />
+    </svg>
+  );
+}
+
 /** Fork: one path splitting into two (parallel fork). */
 export function IconFork(props: IconProps) {
   return (

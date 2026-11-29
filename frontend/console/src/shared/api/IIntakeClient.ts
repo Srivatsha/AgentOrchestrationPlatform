@@ -104,6 +104,18 @@ export interface MailboxDetails {
   security: 'implicitTls' | 'startTls' | string | null;
   /** Microsoft 365 only. */
   mailboxAddress: string | null;
+  /** build-send-email-step: the SMTP sending details when "This connection can send email" is on; null or absent when off. IMAP only. */
+  send?: MailboxSendDetails | null;
+}
+
+/** The sending half of a mailbox connection (`MailboxDetails.send`); no secret member exists, the sign-in comes from each project's link. */
+export interface MailboxSendDetails {
+  smtpServer: string;
+  smtpPort: number;
+  /** startTls, implicitTls, or none (port 25, Development only). */
+  smtpSecurity: 'startTls' | 'implicitTls' | 'none' | string;
+  /** The From address of every message sent through the connection. */
+  sendAs: string;
 }
 
 /** A mailbox Test or Discover job (`MailboxJobView`). */
@@ -117,6 +129,8 @@ export interface MailboxJob {
   moveSupported: boolean | null;
   /** Discover only: folder names (at most 200). */
   folders: string[] | null;
+  /** A SendTest job only (build-send-email-step): the plain sentence to show once finished. Never map `resultCode` yourself. */
+  message?: string | null;
 }
 
 /** The email intake server calls. */
@@ -139,8 +153,8 @@ export interface IIntakeClient {
   getMailboxDetails(connectionId: string, revisionId: string): Promise<MailboxDetails>;
   /** Saves the Draft revision's mailbox details. */
   putMailboxDetails(connectionId: string, details: MailboxDetails): Promise<MailboxDetails>;
-  /** Requests a Test or Discover job (202). 409 while one is open, 429 `TEST_RATE_LIMITED`. */
-  requestMailboxJob(connectionId: string, kind: 'test' | 'discover'): Promise<MailboxJob>;
+  /** Requests a Test, Discover or sendTest job (202; sendTest mails the signed-in user's own address). 409 while one is open (sendTest: CONNECTION_NOT_APPROVED, SEND_NOT_ENABLED, USER_EMAIL_MISSING with a `message`), 429 `TEST_RATE_LIMITED`. */
+  requestMailboxJob(connectionId: string, kind: 'test' | 'discover' | 'sendTest'): Promise<MailboxJob>;
   /** Reads a job. */
   getMailboxJob(connectionId: string, jobId: string): Promise<MailboxJob>;
 }

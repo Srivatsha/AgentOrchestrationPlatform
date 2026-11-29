@@ -62,6 +62,24 @@ public sealed class IntakeAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Text("host", 260, true),
             // build-project-connections SE-P12: for a cycle lease a project link decided, the ISSUED scope name and the link and its revision.
             AuditAttributeSpec.Text("scopeName", 100, true), AuditAttributeSpec.Identifier("linkId", true), AuditAttributeSpec.Identifier("linkRevisionId", true)),
+        // build-send-email-step: email.sent is declared HERE, not in the Runner, because two hosts write it: the Runner (every send attempt of the step and of "Send a test email to me") and the
+        // Platform API (a refused send-test request, Denied). One definition, registered by every host that composes intake. Addresses are allowed in to, cc and bcc (the audit's purpose);
+        // never a body, subject, attachment, secret, token, vault path or key id.
+        AuditEventTypeDefinition.Of(
+            IntakeAuditEvents.EmailSent,
+            IntakeAuditEvents.EmailCategory,
+            AuditAttributeSpec.Identifier("connectionId", loggable: true),
+            AuditAttributeSpec.Identifier("linkId", loggable: true),
+            AuditAttributeSpec.Identifier("linkRevisionId", loggable: true),
+            AuditAttributeSpec.Integer("recipientCount", loggable: true),
+            AuditAttributeSpec.Text("to", 2000),
+            AuditAttributeSpec.Text("cc", 2000),
+            AuditAttributeSpec.Text("bcc", 2000),
+            AuditAttributeSpec.Text("recipientListSha256", 64),
+            AuditAttributeSpec.Flag("hasAttachment", loggable: true),
+            AuditAttributeSpec.Flag("html", loggable: true),
+            AuditAttributeSpec.Flag("test", loggable: true),
+            AuditAttributeSpec.Identifier("callerUserId", loggable: true)),
         AuditEventTypeDefinition.Of(
             IntakeAuditEvents.MailboxDetailsSaved,
             IntakeAuditEvents.ConnectorsCategory,
@@ -143,6 +161,7 @@ public sealed class IntakeAuditWriter : IIntakeAudit
     {
         Category = record.EventType == IntakeAuditEvents.CredentialDelivered ? IntakeAuditEventTypes.CredentialsCategory
             : record.EventType is IntakeAuditEvents.TestRequested or IntakeAuditEvents.MailboxDetailsSaved ? IntakeAuditEvents.ConnectorsCategory
+            : record.EventType == IntakeAuditEvents.EmailSent ? IntakeAuditEvents.EmailCategory
             : IntakeAuditEvents.Category,
         EventType = record.EventType,
         Outcome = record.Outcome switch

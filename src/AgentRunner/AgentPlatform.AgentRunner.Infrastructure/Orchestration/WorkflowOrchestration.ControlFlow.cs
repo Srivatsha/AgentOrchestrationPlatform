@@ -140,7 +140,9 @@ public sealed partial class WorkflowOrchestration
     {
         DecisionNodeExecutor.NodeType,
         TerminalNodeExecutor.NodeType,
-        HumanApprovalNodeExecutor.NodeType
+        HumanApprovalNodeExecutor.NodeType,
+        // build-send-email-step: a send is NEVER retried by the platform (no duplicate emails); the node offers no retry keys and ignores them if a hand-edited graph carries them.
+        EmailSendNodeExecutor.NodeType,
     };
 
     /// <summary>Everything about one run that every walker (main walk, fork branches, loop bodies) shares.</summary>

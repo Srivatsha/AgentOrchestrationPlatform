@@ -1061,6 +1061,15 @@ public static class RevisionDiffBuilder
             Add("port", activeMailbox?.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), mailbox.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
             Add("security", activeMailbox?.Security, mailbox.Security);
             Add("mailboxAddress", activeMailbox?.MailboxAddress, mailbox.MailboxAddress);
+            if (mailbox.Send is not null || activeMailbox?.Send is not null)
+            {
+                // build-send-email-step: the approver sees whether sending is switched on and every SMTP detail that changes (the SMTP host and port are the destination the send login is issued for).
+                Add("canSendEmail", activeMailbox?.Send is null ? "no" : "yes", mailbox.Send is null ? "no" : "yes");
+                Add("smtpServer", activeMailbox?.Send?.SmtpServer, mailbox.Send?.SmtpServer);
+                Add("smtpPort", activeMailbox?.Send?.SmtpPort.ToString(System.Globalization.CultureInfo.InvariantCulture), mailbox.Send?.SmtpPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                Add("smtpSecurity", activeMailbox?.Send?.SmtpSecurity, mailbox.Send?.SmtpSecurity);
+                Add("sendAs", activeMailbox?.Send?.SendAs, mailbox.Send?.SendAs);
+            }
         }
 
         return changes;

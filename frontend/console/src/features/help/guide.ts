@@ -32,6 +32,7 @@ import connectDatabase from './content/connect-a-database.md?raw';
 import emailIntake from './content/start-a-workflow-from-an-email-inbox.md?raw';
 import readDocument from './content/read-a-document.md?raw';
 import readTable from './content/read-a-table.md?raw';
+import sendEmail from './content/send-an-email.md?raw';
 import runTool from './content/run-a-tool-as-a-step.md?raw';
 import agentContracts from './content/agent-contracts.md?raw';
 import startFromTemplate from './content/start-from-a-template.md?raw';
@@ -72,6 +73,7 @@ const PAGE_DEFS: ReadonlyArray<{ slug: string; group: string; markdown: string }
   { slug: 'start-a-workflow-from-an-email-inbox', group: 'Build', markdown: emailIntake },
   { slug: 'read-a-document', group: 'Build', markdown: readDocument },
   { slug: 'read-a-table', group: 'Build', markdown: readTable },
+  { slug: 'send-an-email', group: 'Build', markdown: sendEmail },
   { slug: 'run-a-tool-as-a-step', group: 'Build', markdown: runTool },
   { slug: 'agent-contracts', group: 'Build', markdown: agentContracts },
   { slug: 'start-from-a-template', group: 'Build', markdown: startFromTemplate },

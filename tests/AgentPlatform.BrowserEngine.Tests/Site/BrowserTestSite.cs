@@ -23,7 +23,7 @@ using Microsoft.Extensions.Logging;
 namespace AgentPlatform.BrowserEngine.Tests.Site;
 
 /// <summary>The local website the live tests browse.</summary>
-public sealed class BrowserTestSite : IAsyncDisposable
+public sealed partial class BrowserTestSite : IAsyncDisposable
 {
     /// <summary>The port of the site (78xx range, owned by the browser chunk).</summary>
     public const int Port = 7801;
@@ -174,6 +174,7 @@ document.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 's') { do
         app.MapGet("/table", () => Html(TableWithClientPaging(), "Table"));
         app.MapGet("/bigtable", () => Html(BigTable(1200), "Big"));
         app.MapGet("/pagedtable", (int? page) => Html(PagedTable(page ?? 1), "Paged"));
+        MapGridPages(app); // grid fixtures for extract_table (BrowserTestSite.Grids.cs)
 
         app.MapGet("/dialogs", () => Html(@"
 <button id=""alert"" onclick=""alert('hello')"">alert</button>

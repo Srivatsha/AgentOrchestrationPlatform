@@ -35,6 +35,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\SendEmailSeed.cs" Link="TestSupport\SendEmailSeed.cs" />
     <Compile Include="..\Shared\ConnectorCatalogTestSeed.cs" Link="TestSupport\ConnectorCatalogTestSeed.cs" />
     <Compile Include="..\Shared\ApContractFixtures.cs" Link="TestSupport\ApContractFixtures.cs" />
     <Compile Include="../AgentPlatform.AgentHarness.Tests/Fakes/ScriptedLlmClient.cs" Link="TestSupport/Harness/ScriptedLlmClient.cs" />

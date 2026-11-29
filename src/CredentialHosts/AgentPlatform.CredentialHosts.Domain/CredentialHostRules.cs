@@ -118,6 +118,22 @@ public static class CredentialHostRules
             return CredentialHostDecision.Refuse(CredentialHostRefusal.ScopeInvalid);
         }
 
+        if (query.Purpose == CredentialHostPurpose.MailboxSend)
+        {
+            // build-send-email-step: a send is decided on the revision's SMTP destination only. A Draft never sends (nothing approved it); the IMAP destination never matches.
+            if (isDraft)
+            {
+                return CredentialHostDecision.Refuse(CredentialHostRefusal.RevisionNotUsable);
+            }
+
+            if (binding.SendDestination is null)
+            {
+                return CredentialHostDecision.Refuse(CredentialHostRefusal.SendNotApproved);
+            }
+
+            return binding.SendDestination.SameDestination(query.Host) ? CredentialHostDecision.Allowed : CredentialHostDecision.Refuse(CredentialHostRefusal.DestinationMismatch);
+        }
+
         if (binding.Destination is null)
         {
             return CredentialHostDecision.Refuse(CredentialHostRefusal.HostInvalid);

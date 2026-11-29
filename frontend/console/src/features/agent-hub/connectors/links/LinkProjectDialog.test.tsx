@@ -204,7 +204,7 @@ describe('Link a project: step 2 (data it can read)', () => {
     expect(screen.getByTestId('no-data-step')).toHaveTextContent('This connection has no separate data to pick; the project can use all of it.');
     fireEvent.change(screen.getByLabelText('Credential asset'), { target: { value: LINK_ASSET_SHARED } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit for approval' }));
-    await waitFor(() => expect(links.request).toHaveBeenCalledWith({ connectionId: LINK_CONN.id, projectId: LINK_PROJECT_ME.id, credentialAssetId: LINK_ASSET_SHARED, dataScope: 'all', operations: [] }));
+    await waitFor(() => expect(links.request).toHaveBeenCalledWith({ connectionId: LINK_CONN.id, projectId: LINK_PROJECT_ME.id, credentialAssetId: LINK_ASSET_SHARED, dataScope: 'all', operations: [], allowSend: false }));
     expect(onSubmitted).toHaveBeenCalled();
   });
 
