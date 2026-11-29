@@ -216,11 +216,11 @@ public sealed class QueueConsumerHostTests : IClassFixture<QueueConsumerHostTest
     }
 
     /// <summary>Writes the end of a run exactly like the Runner's guarded recorder does (status, CompletedAt, first output wins).</summary>
-    private static Task FinishRunAsync(Guid runId, string status, string? outputJson) => ExecAsync(@"
+    private static Task FinishRunAsync(Guid runId, string status, string? outputJson, string? errorDetail = null) => ExecAsync(@"
         UPDATE execution.RunHistory SET Status = @S, StartedAt = COALESCE(StartedAt, SYSUTCDATETIME()), CompletedAt = COALESCE(CompletedAt, SYSUTCDATETIME())
         WHERE RunId = @R AND Status NOT IN ('Completed', 'Failed', 'Cancelled');
-        IF @O IS NOT NULL AND NOT EXISTS (SELECT 1 FROM execution.RunOutputs WHERE RunId = @R) INSERT INTO execution.RunOutputs (RunId, OutputPayloadJson) VALUES (@R, @O);",
-        ("@R", runId), ("@S", status), ("@O", outputJson));
+        IF (@O IS NOT NULL OR @D IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM execution.RunOutputs WHERE RunId = @R) INSERT INTO execution.RunOutputs (RunId, OutputPayloadJson, ErrorCategory, ErrorDetail) VALUES (@R, @O, CASE WHEN @D IS NULL THEN NULL ELSE 'ToolFailure' END, @D);",
+        ("@R", runId), ("@S", status), ("@O", outputJson), ("@D", errorDetail));
 
     private static Task<int> AuditCountAsync(Guid tenantId, string eventType) =>
         ScalarAsync<int>("SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = @E;", ("@T", tenantId), ("@E", eventType));
@@ -347,7 +347,7 @@ public sealed class QueueConsumerHostTests : IClassFixture<QueueConsumerHostTest
         Assert.Contains(_host.Logs.Lines, l => l.Contains("queue-consumer", StringComparison.Ordinal) && l.Contains("started run", StringComparison.Ordinal));
     }
 
-    /// <summary>A failing run is retried as a NEW run (attempt 2); after the limit the item stays Failed with the error and the last run id, readable through the queue management read.</summary>
+    /// <summary>A failing (System) run is retried as a NEW run (attempt 2); after the limit the item stays Failed with the error and the last run id, readable through the queue management read.</summary>
     [Fact]
     public async Task RetryLimit_EndsFailed_WithTheErrorAndRunIdVisibleThroughTheItemRead()
     {
@@ -355,18 +355,17 @@ public sealed class QueueConsumerHostTests : IClassFixture<QueueConsumerHostTest
         var queueId = await CreateQueueAsync(w.TenantId, w.ProjectId, maxRetries: 2);
         var itemId = await AddItemAsync(queueId, "{\"x\":1}");
         await CreateQueueTriggerAsync(w, queueId);
-        const string failing = "{\"FinalNodeId\":\"reject\",\"Succeeded\":false,\"OutputSummary\":\"Total mismatch Password=hunter2hunter2\"}";
 
         await CycleAsync();
         var firstRun = Assert.Single(await RunsOfItemAsync(itemId));
-        await FinishRunAsync(firstRun, "Completed", failing);
+        await FinishRunAsync(firstRun, "Failed", null, "Total mismatch Password=hunter2hunter2");
         await CycleAsync();   // fails the item (retry 1, back to New) and, in the same cycle, claims it again with a new run
 
         var runs = await RunsOfItemAsync(itemId);
         Assert.Equal(2, runs.Count);
         Assert.NotEqual(runs[0], runs[1]);
         Assert.Equal(1, (await ItemAsync(itemId)).Retries);
-        await FinishRunAsync(runs[1], "Completed", failing);
+        await FinishRunAsync(runs[1], "Failed", null, "Total mismatch Password=hunter2hunter2");
         await CycleAsync();
 
         var (status, retries, error) = await ItemAsync(itemId);

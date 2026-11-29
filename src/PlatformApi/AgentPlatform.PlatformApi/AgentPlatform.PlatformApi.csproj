@@ -51,6 +51,10 @@
     <!-- build-queue-consumer: the queue worker (Application for the ports the host implements; Infrastructure is composition-only, Program.cs). -->
     <ProjectReference Include="..\..\QueueConsumer\AgentPlatform.QueueConsumer.Application\AgentPlatform.QueueConsumer.Application.csproj" />
     <ProjectReference Include="..\..\QueueConsumer\AgentPlatform.QueueConsumer.Infrastructure\AgentPlatform.QueueConsumer.Infrastructure.csproj" />
+    <!-- build-queue-dispatch: the dispatch service ports and rules (Application, Domain); Infrastructure is composition-only, Program.cs. -->
+    <ProjectReference Include="..\..\QueuesService\AgentPlatform.QueuesService.Domain\AgentPlatform.QueuesService.Domain.csproj" />
+    <ProjectReference Include="..\..\QueuesService\AgentPlatform.QueuesService.Application\AgentPlatform.QueuesService.Application.csproj" />
+    <ProjectReference Include="..\..\QueuesService\AgentPlatform.QueuesService.Infrastructure\AgentPlatform.QueuesService.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Domain\AgentPlatform.Secrets.Domain.csproj" />
     <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
     <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Infrastructure\AgentPlatform.Secrets.Infrastructure.csproj" />

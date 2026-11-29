@@ -65,7 +65,7 @@ public sealed class NodeTypeDescriptorTests
 
         Assert.Empty(implemented.Except(described));
         Assert.Empty(described.Except(implemented));
-        Assert.Equal(17, described.Count);
+        Assert.Equal(19, described.Count);
     }
 
     /// <summary>A descriptor says "Orchestration" exactly for the control node types, and "Activity" for every type an executor runs.</summary>
@@ -105,6 +105,8 @@ public sealed class NodeTypeDescriptorTests
             ["tool.run"] = new[] { "ToolId", "ToolVersionId", "Arguments", "MaxRecords" },
             ["file.read_table"] = new[] { "ArtifactId", "Format", "Sheet", "HeaderRow", "Delimiter", "Encoding", "ColumnTypes", "DecimalSeparator", "DateFormat", "Columns", "MaxRows", "IfMoreRows", "OnBadRow", "SkipEmptyRows" },
             ["email.send"] = new[] { "ConnectionId", "To", "Subject", "Body", "Attachment", "Cc", "Bcc", "ReplyTo", "Format" },
+            ["queue.add_item"] = new[] { "QueueId", "Content", "Reference", "BatchId" },
+            ["queue.read_items"] = new[] { "QueueId", "Status", "BatchId", "CreatedFrom", "CreatedTo", "SinceHours", "MaxItems", "IfMoreItems", "IncludeContent" },
             ["notify.webhook"] = new[] { "WebhookUrl", "Message", "Title" },
             ["decision"] = new[] { "Field", "Operator", "ExpectedValue" },
             ["approval.human"] = new[] { "AssigneeRule", "SlaWindowMinutes" },
@@ -115,7 +117,7 @@ public sealed class NodeTypeDescriptorTests
             ["workflow.call"] = new[] { "TargetWorkflowId" },
             ["transform.set"] = new[] { "Fields", "Mode" },
             ["data.transform"] = new[] { "Mapping", "OutputSchemaJson" },
-            ["terminal"] = new[] { "Outcome" },
+            ["terminal"] = new[] { "Outcome", "Result" },
         };
         Assert.Equal(expected.Keys.OrderBy(k => k, StringComparer.Ordinal), NodeTypeDescriptorCatalog.All().Select(d => d.Key).OrderBy(k => k, StringComparer.Ordinal));
         foreach (var (key, names) in expected)

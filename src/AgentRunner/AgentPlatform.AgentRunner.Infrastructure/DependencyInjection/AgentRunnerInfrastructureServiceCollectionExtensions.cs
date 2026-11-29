@@ -238,6 +238,15 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
             .AddHttpMessageHandler<ServiceTokenHandler>()
             .AddPolicyHandler(Polly.Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(15)))
             .AddTransientHttpErrorPolicy(b => b.CircuitBreakerAsync(5, TimeSpan.FromSeconds(30)));
+        // build-queue-dispatch: the Add to queue and Read queue items steps reach a queue ONLY through the Platform API (service token, hard timeout, circuit breaker, no automatic retry:
+        // the server's insert is idempotent per run, node and iteration, so the executors may retry the one transient code safely). The Runner never writes queues.* tables.
+        services.AddHttpClient<IQueueDispatchClient, HttpQueueDispatchClient>(client =>
+            {
+                client.BaseAddress = new Uri(platformApiBaseAddress);
+            })
+            .AddHttpMessageHandler<ServiceTokenHandler>()
+            .AddPolicyHandler(Polly.Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(15)))
+            .AddTransientHttpErrorPolicy(b => b.CircuitBreakerAsync(5, TimeSpan.FromSeconds(30)));
         services.AddSingleton<IWorkflowEventPublisher, DurableTaskWorkflowEventPublisher>();
 
         // ToolkitActionNodeExecutor is registered as its own concrete type AND as an INodeExecutor
@@ -318,6 +327,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         // the loader is new (one tool version, with the project scope rule).
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.PinnedToolLoader>();
         services.AddSingleton<INodeExecutor, ToolRunNodeExecutor>();
+        services.AddSingleton<INodeExecutor, AddToQueueNodeExecutor>(); // build-queue-dispatch: queue.add_item (one item per row, own project's queue only)
+        services.AddSingleton<INodeExecutor, ReadQueueItemsNodeExecutor>(); // build-queue-dispatch: queue.read_items (read only)
         services.AddSingleton<INodeExecutor, ReadTableNodeExecutor>(); // build-tabular-file-reading: file.read_table (CSV or xlsx artifact to rows)
         // build-send-email-step: email.send. The connection's approved send facts and the send-once record are read and written over the platform connection string; the SMTP login is leased from the
         // Broker per send (BrokerSmtpLoginSource); the sender is the MailKit adapter (SmtpMailSender) over the one fixed-protections policy the intake composition registered. The audit is the

@@ -67,7 +67,10 @@ internal static class PromotionReadiness
 
         var mailboxPairs = await ResolveMailboxPairsAsync(db, graph, tenantId).ConfigureAwait(false);
 
-        var issues = PromotionGraphValidator.Validate(graph, allowed.Select(s => (s.TargetType, s.ScopeName)).ToList(), pins, toolkitNodes, toolRunPins, workflowProjectId, mailboxPairs);
+        // build-queue-dispatch (QD-A10): the queues the graph's queue steps name that exist in the workflow's OWN tenant and project (parameterised read; the registry context does not map the queues schema).
+        var queuesOfProject = await ResolveProjectQueuesAsync(db, graph, tenantId, workflowId).ConfigureAwait(false);
+
+        var issues = PromotionGraphValidator.Validate(graph, allowed.Select(s => (s.TargetType, s.ScopeName)).ToList(), pins, toolkitNodes, toolRunPins, workflowProjectId, mailboxPairs, queuesOfProject);
         var scopes = CredentialScopeDeriver.Derive(graph, pins, toolRunPins, mailboxPairs)
             .OrderBy(s => s.TargetType, StringComparer.Ordinal)
             .ThenBy(s => s.ScopeName, StringComparer.Ordinal)
@@ -75,6 +78,52 @@ internal static class PromotionReadiness
             .ToList();
 
         return new PromotionCheck(issues, scopes);
+    }
+
+    /// <summary>Finds which of the queues named by the graph's queue steps exist in the workflow's own tenant and project.</summary>
+    /// <param name="db">The registry context (its connection also reaches the queues schema).</param>
+    /// <param name="graph">The graph about to be promoted.</param>
+    /// <param name="tenantId">The workflow's tenant.</param>
+    /// <param name="workflowId">The workflow (its project decides which queues count).</param>
+    /// <returns>The queue ids found; an empty list when the graph names none, the workflow has no project, or none exist.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Collect the well-formed QueueId GUIDs of queue.add_item and queue.read_items nodes; none means nothing to look up.
+    /// 2. Read the workflow's project; a workflow without one has no queues.
+    /// 3. Select, one parameterised query per id, the queues of that tenant AND project.
+    /// </remarks>
+    private static async Task<IReadOnlyCollection<Guid>> ResolveProjectQueuesAsync(WorkflowRegistryDbContext db, WorkflowGraphDocument graph, Guid tenantId, Guid? workflowId)
+    {
+        var ids = graph.Nodes
+            .Where(n => n.NodeType is "queue.add_item" or "queue.read_items")
+            .Select(n => n.Properties.TryGetValue("QueueId", out var text) && Guid.TryParseExact(text?.Trim(), "D", out var id) ? id : (Guid?)null)
+            .Where(id => id is not null)
+            .Select(id => id!.Value)
+            .Distinct()
+            .Take(50)
+            .ToList();
+        if (ids.Count == 0 || workflowId is not { } wid)
+        {
+            return Array.Empty<Guid>();
+        }
+
+        var projectId = await db.ActiveWorkflowDefinitions.AsNoTracking().Where(d => d.WorkflowId == wid).Select(d => d.ProjectId).SingleOrDefaultAsync().ConfigureAwait(false);
+        if (projectId is not { } project)
+        {
+            return Array.Empty<Guid>();
+        }
+
+        var found = new List<Guid>();
+        foreach (var queueId in ids)
+        {
+            var hit = await db.Database
+                .SqlQuery<Guid>($"SELECT QueueId AS [Value] FROM queues.WorkQueues WHERE QueueId = {queueId} AND TenantId = {tenantId} AND ProjectId = {project}")
+                .ToListAsync()
+                .ConfigureAwait(false);
+            found.AddRange(hit);
+        }
+
+        return found;
     }
 
     /// <summary>

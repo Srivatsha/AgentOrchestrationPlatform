@@ -19,6 +19,18 @@ public static class BrowserLimits
     /// <summary>The most table pages extract_table follows.</summary>
     public const int MaxTablePages = 50;
 
+    /// <summary>The most cells (values read from the page, before the column filter) one extract_table call reads; a grid or table that needs more is cut and marked truncated with reason cells.</summary>
+    public const int MaxCellsPerCall = 100_000;
+
+    /// <summary>The most scroll steps extract_table takes through a virtualized grid in one call; at the cap the result is marked truncated with reason scrolls.</summary>
+    public const int MaxGridScrollSteps = 400;
+
+    /// <summary>The most columns (header cells and cells of a row) extract_table reads; wider grids lose the columns beyond it and the result is marked truncated with reason columns.</summary>
+    public const int MaxGridColumns = 200;
+
+    /// <summary>The most characters one grid cell or header value keeps.</summary>
+    public const int MaxGridCellCharacters = 1000;
+
     /// <summary>The most characters one text value returns before it is cut (and marked truncated).</summary>
     public const int MaxTextCharacters = 32_768;
 

@@ -18,6 +18,10 @@
 //                                          evaluated to ONE JSON object by TryBuildToolArguments, so the executor gets typed arguments)
 //   * file.read_table: ArtifactId          (the file to read; every other property is pinned configuration and NOT bindable)
 //   * email.send: To, Cc, Bcc, ReplyTo, Subject, Body, Attachment  (ConnectionId and Format are configuration; bindings in an HTML Body are HTML-encoded)
+//   * queue.add_item : Content, Reference, BatchId, Rows, ReportingFields   (build-queue-dispatch; Content is a JSON mapping like agent.invoke InputBindings; QueueId is pinned and NOT bindable;
+//                                          Rows and, in bulk mode, Content/Reference/ReportingFields are evaluated per row by QueueBulkBinding; ReportingFields is a JSON list whose "value" members are bindings)
+//   * queue.read_items : BatchId, CreatedFrom, CreatedTo   (QueueId is pinned and NOT bindable)
+//   * terminal : Result, ErrorMessage, ReportingFields   (build-queue-dispatch; Result is a JSON mapping, the End step's declared work queue item result; ErrorMessage is text; ReportingFields as above)
 //   * decision : Field                     (special: see ResolveForNode)
 //   * transform.set : Fields               (evaluated by TransformNode, not by property substitution)
 // A credential asset is rejected by BindingResolver wherever it appears, so the secret-bearing
@@ -48,6 +52,15 @@ public static class NodeBindings
 
     /// <summary>The deterministic JSON-mapping node's type id (agent contracts, ADR 0002; must match the Studio's registry and the executor).</summary>
     public const string DataTransformNodeType = "data.transform";
+
+    /// <summary>The Add to queue node type (build-queue-dispatch).</summary>
+    public const string QueueAddNodeType = "queue.add_item";
+
+    /// <summary>The Read queue items node type (build-queue-dispatch).</summary>
+    public const string QueueReadNodeType = "queue.read_items";
+
+    /// <summary>The terminal (End) node type.</summary>
+    public const string TerminalNodeType = "terminal";
 
     /// <summary>The agent.invoke property holding the typed input as a JSON mapping of field name to binding or literal (agent contracts).</summary>
     public const string InputBindingsKey = "InputBindings";
@@ -82,6 +95,11 @@ public static class NodeBindings
         [ReadTableNodeType] = new[] { "ArtifactId" },
         // email.send (build-send-email-step): the message fields are per-run data; the connection and the format are authored configuration and are NOT bindable.
         [EmailSendNodeType] = new[] { "To", "Cc", "Bcc", "ReplyTo", "Subject", "Body", "Attachment" },
+        // build-queue-dispatch: QueueId is pinned configuration and deliberately NOT bindable, so a binding can never redirect items to another queue (the server also checks the run's own graph).
+        [QueueAddNodeType] = new[] { "Content", "Reference", "BatchId", QueueBulkBinding.RowsKey, QueueBulkBinding.ReportingFieldsKey },
+        [QueueReadNodeType] = new[] { "BatchId", "CreatedFrom", "CreatedTo" },
+        // The End step's declared result for a queue performer (a JSON mapping).
+        [TerminalNodeType] = new[] { "Result", "ErrorMessage", QueueBulkBinding.ReportingFieldsKey },
         ["decision"] = new[] { "Field" },
         [TransformNodeType] = new[] { "Fields" }
     };
@@ -90,7 +108,8 @@ public static class NodeBindings
     /// <param name="nodeType">The node type id.</param>
     /// <param name="key">The property key.</param>
     public static bool IsMappingProperty(string nodeType, string key) =>
-        (nodeType == "agent.invoke" && key == InputBindingsKey) || (nodeType == DataTransformNodeType && key == MappingKey);
+        (nodeType == "agent.invoke" && key == InputBindingsKey) || (nodeType == DataTransformNodeType && key == MappingKey)
+        || (nodeType == QueueAddNodeType && key == "Content") || (nodeType == TerminalNodeType && key == "Result");
 
     /// <summary>The property keys of <paramref name="nodeType"/> that accept bindings (empty for most types).</summary>
     /// <param name="nodeType">The node type id.</param>
@@ -124,7 +143,9 @@ public static class NodeBindings
                 }
 
                 // A JSON mapping holds its bindings in string leaves, so they are found by walking the JSON, not by parsing the whole text as one template.
-                var references = IsMappingProperty(nodeType, key) ? MappingEvaluator.FindReferences(value) : BindingResolver.FindReferences(value);
+                var references = IsMappingProperty(nodeType, key) ? MappingEvaluator.FindReferences(value)
+                    : key == QueueBulkBinding.ReportingFieldsKey ? QueueBulkBinding.FindFieldReferences(value)
+                    : BindingResolver.FindReferences(value);
                 foreach (var reference in references)
                 {
                     if (reference.Root == BindingRoot.Node)
@@ -165,8 +186,35 @@ public static class NodeBindings
 
         Dictionary<string, string>? copy = null;
 
+        var bulk = nodeType == QueueAddNodeType && QueueBulkBinding.IsBulk(properties);
         foreach (var key in BindableKeys(nodeType))
         {
+            if (bulk && (key is "Content" or "Reference" or QueueBulkBinding.RowsKey or QueueBulkBinding.ReportingFieldsKey))
+            {
+                // Bulk mode: these are evaluated once per row below, with that row bound as {{item.X}}.
+                continue;
+            }
+
+            if (key == QueueBulkBinding.ReportingFieldsKey && (nodeType == QueueAddNodeType || nodeType == TerminalNodeType))
+            {
+                // The reporting fields list: a JSON list whose value members hold the bindings; the resolved list is stored beside the authored text.
+                if (properties.TryGetValue(key, out var fieldList) && BindingTemplate.ContainsBinding(fieldList))
+                {
+                    if (!QueueBulkBinding.TryResolveFields(fieldList, scope, out var fieldsJson, out var failedField))
+                    {
+                        error = failedField is null
+                            ? "Property 'ReportingFields': the list is not valid."
+                            : $"Property 'ReportingFields': the value of field \"{failedField}\" could not be resolved.";
+                        return false;
+                    }
+
+                    copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
+                    copy[key + ResolvedSuffix] = fieldsJson;
+                }
+
+                continue;
+            }
+
             if (nodeType == ToolRunNodeType)
             {
                 // Arguments is ALWAYS evaluated (a literal line has to become a JSON member too), so the executor receives one JSON object.
@@ -258,6 +306,13 @@ public static class NodeBindings
 
             copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
             copy[key] = text;
+        }
+
+        if (bulk)
+        {
+            // Every row is evaluated here (pure, replay-safe); a refusal is recorded as data so the step fails with a stable code instead of a free-text binding error.
+            copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
+            copy[QueueBulkBinding.BulkResolvedKey] = QueueBulkBinding.Resolve(properties, scope);
         }
 
         if (copy is not null)

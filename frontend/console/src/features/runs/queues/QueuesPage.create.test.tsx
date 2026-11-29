@@ -45,11 +45,11 @@ describe('QueuesPage create and scope', () => {
   it('creates with the trimmed name, the retry count and the URL project scope', async () => {
     const client = new FakeQueueClient([QUEUE]);
     renderPage(client, '/queues?projectId=p-9');
-    fireEvent.click(await screen.findByRole('button', { name: /new queue/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /new work queue/i }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText(/name/i), { target: { value: '  claims  ' } });
     fireEvent.change(within(dialog).getByLabelText(/retries/i), { target: { value: '5' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create queue' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create work queue' }));
     await waitFor(() => expect(client.argsOf('createQueue')).toEqual([['claims', 5, 'p-9']]));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
@@ -58,10 +58,10 @@ describe('QueuesPage create and scope', () => {
     const client = new FakeQueueClient([QUEUE]);
     client.failOn.createQueue = new ApiError('A queue with that name already exists.', 400, 'validation');
     renderPage(client);
-    fireEvent.click(await screen.findByRole('button', { name: /new queue/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /new work queue/i }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText(/name/i), { target: { value: 'invoices' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create queue' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create work queue' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('already exists');
   });
 

@@ -16,6 +16,9 @@
 // lines to its owner node. The canvas knows nothing about what a frame means; frame areas take no pointer events, so nodes, ports and
 // lines inside one behave exactly as before. `moveWith` lets the host drag extra nodes with one, `onDragEnd` reports where a drag ended.
 //
+// Updated 2026-11-29 (run page loop frame fix): a frame is drawn in two passes, its tinted area under the lines and its header over
+// them (below the nodes), so a line that crosses a header disappears behind the words; an edge may carry a `bypass` lane to run around an area.
+//
 // Zoom is owned by the host (it sizes the SVG here); wheel and pinch zoom live in `useWheelZoom`,
 // attached to the host's scrolling viewport. Dots (`showDots`) are drawn in canvas units behind the
 // content. Read-only mode (a run being watched) drops every editing gesture; selection still works.
@@ -186,7 +189,7 @@ export function FlowCanvas({
       const to = nodesById.get(edge.to);
       if (!from || !to) continue;
       const style = edgeStyle(edge);
-      routes.set(edge.id, routeEdge({ from: { position: from.position, shape: from.shape }, to: { position: to.position, shape: to.shape }, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk }).points);
+      routes.set(edge.id, routeEdge({ from: { position: from.position, shape: from.shape }, to: { position: to.position, shape: to.shape }, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk, bypass: edge.bypass }).points);
     }
     const result = new Map<string, Point[]>();
     for (const [id, points] of routes) {
@@ -439,12 +442,12 @@ export function FlowCanvas({
         onClick={readOnly ? onClearSelection : undefined}
       />
 
-      {/* Frames sit above the empty-canvas target and below every edge and node; their area takes no pointer events. Outer frames first so inner ones draw over them. */}
+      {/* Frame areas sit above the empty-canvas target and below every edge and node; their area takes no pointer events. Outer frames first so inner ones draw over them. */}
       {[...view.frames]
         .sort((a, b) => b.memberNodeIds.length - a.memberNodeIds.length)
         .map((frame) => {
           const bounds = frameBounds.get(frame.id);
-          return bounds ? <FlowFrame key={frame.id} frame={frame} bounds={bounds} onSelectOwner={onSelectFrameOwner} onToggleCollapsed={onToggleFrame} /> : null;
+          return bounds ? <FlowFrame key={frame.id} frame={frame} bounds={bounds} part="area" onSelectOwner={onSelectFrameOwner} onToggleCollapsed={onToggleFrame} /> : null;
         })}
 
       {edges.map((edge) => {
@@ -469,6 +472,14 @@ export function FlowCanvas({
           />
         );
       })}
+
+      {/* Frame headers sit above the lines (a line into a body never strikes through the title or the progress text) and below the nodes. */}
+      {[...view.frames]
+        .sort((a, b) => b.memberNodeIds.length - a.memberNodeIds.length)
+        .map((frame) => {
+          const bounds = frameBounds.get(frame.id);
+          return bounds ? <FlowFrame key={frame.id} frame={frame} bounds={bounds} part="header" onSelectOwner={onSelectFrameOwner} onToggleCollapsed={onToggleFrame} /> : null;
+        })}
 
       {nodes.map((node) => (
         <FlowNodeFrame

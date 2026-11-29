@@ -60,7 +60,7 @@ internal sealed partial class PlaywrightBrowserSession
             case WaitForElementCommand waitFor:
                 return await WaitForElementAsync(waitFor).ConfigureAwait(false);
             case ExtractTableCommand table:
-                return await ExtractTableAsync(table, refusalsBefore).ConfigureAwait(false);
+                return await ExtractTableAsync(table, refusalsBefore, ct).ConfigureAwait(false);
             case TakeScreenshotCommand screenshot:
                 return await TakeScreenshotAsync(screenshot).ConfigureAwait(false);
             default:

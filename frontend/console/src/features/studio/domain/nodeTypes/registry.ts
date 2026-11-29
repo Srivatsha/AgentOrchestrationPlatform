@@ -17,6 +17,7 @@ import type { INodeTypeDefinition } from './INodeTypeDefinition';
 import { notifyWebhookNodeType } from './notifyWebhookNodeType';
 import { readTableNodeType } from './readTableNodeType';
 import { emailSendNodeType } from './emailSendNodeType';
+import { queueAddNodeType, queueReadNodeType } from './queueStepNodeTypes';
 import { parallelForkNodeType } from './parallelForkNodeType';
 import { parallelJoinNodeType } from './parallelJoinNodeType';
 import { subWorkflowNodeType } from './subWorkflowNodeType';
@@ -53,6 +54,8 @@ export function buildNodeTypeRegistry(catalogConnectorTypes: readonly string[], 
     toolRunNodeType,
     readTableNodeType,
     emailSendNodeType,
+    queueAddNodeType,
+    queueReadNodeType,
     notifyWebhookNodeType,
     decisionNodeType,
     approvalHumanNodeType,

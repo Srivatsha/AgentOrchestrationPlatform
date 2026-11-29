@@ -23,6 +23,14 @@ const VERTICAL_LEFT_MARGIN = 140;
 const TOP_MARGIN = 40;
 /** Gap kept between a frame and a step moved out of its area. */
 const FRAME_CLEARANCE = 24;
+/** Smallest gap, down the page, from a For Each to its first body step: the frame's padding and header band (88) plus room for the "each row" word (vertical layout). */
+const LOOP_GAP_VERTICAL = 120;
+/** Smallest gap, across the page, from a For Each to its first body step: the frame's padding plus room for the "each row" word (horizontal layout). */
+const LOOP_GAP_HORIZONTAL = 120;
+/** Room kept above the topmost frame in horizontal layout, for the exit line and its word. */
+const LOOP_TOP_ROOM = 64;
+/** Room kept left of the leftmost body step in vertical layout, for the loop-back line (36) and its word. */
+const LOOP_LEFT_ROOM = 140;
 
 /**
  * Computes a simple layered (BFS-depth) layout: the start node's depth is 0, every other
@@ -45,6 +53,9 @@ const FRAME_CLEARANCE = 24;
  * 5. Any non-member that still lands inside a frame (a branch beside the body) is moved just below the frame, along the
  *    cross axis. Hand-placed positions are applied afterwards and are never moved: a step the author drags over a frame
  *    simply stays where it was put.
+ * 6. (2026-11-29, run page loop frame fix) Before step 5, each For Each gets the gap its frame header and words need between it and
+ *    its first body step (`reserveLoopSpace`), and afterwards the layout is shifted so the frame header, the exit line and the
+ *    loop-back line stay on the canvas (`keepLoopLinesOnCanvas`). Studio and the run page both start from this layout, so they agree.
  */
 export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection = 'horizontal'): ReadonlyMap<string, NodePosition> {
   const adjacency = new Map<string, string[]>();
@@ -91,7 +102,63 @@ export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection =
     );
   }
 
-  return avoidFrames(graph, positions, direction);
+  reserveLoopSpace(graph, positions, direction);
+  return keepLoopLinesOnCanvas(graph, avoidFrames(graph, positions, direction), direction);
+}
+
+/**
+ * Opens up the space a For Each frame needs between the For Each and its first body step.
+ * @param graph The workflow graph.
+ * @param positions Positions to adjust in place (the BFS layout).
+ * @param direction Which way the flow reads.
+ * @remarks
+ * Steps:
+ * 1. For each loop that has a body, smallest body first, find the gap along the flow between the For Each and the nearest body step. The frame's padding and header band reach back beyond that step toward the For Each, and the "each row" and "after all rows" words sit in the gap, so the gap must be at least LOOP_GAP_VERTICAL (or LOOP_GAP_HORIZONTAL).
+ * 2. When it is smaller, move every step at or beyond the body entry along the flow by the shortfall. The For Each and everything before it stay, so the For Each never sits on the frame's header.
+ * 3. A loop whose body is not after the For Each along the flow (a hand-placed oddity) is left alone; hand-placed positions are applied afterwards and are never moved.
+ */
+function reserveLoopSpace(graph: WorkflowGraph, positions: Map<string, NodePosition>, direction: LayoutDirection): void {
+  const vertical = direction === 'vertical';
+  const memberships = deriveLoopMemberships(graph).sort((a, b) => a.memberIds.length - b.memberIds.length);
+  for (const m of memberships) {
+    const owner = positions.get(m.loopNodeId);
+    const bodyAt = m.memberIds.flatMap((id) => (positions.has(id) ? [positions.get(id)!] : []));
+    if (!owner || bodyAt.length === 0) continue;
+    const front = Math.min(...bodyAt.map((p) => (vertical ? p.y : p.x)));
+    const ownerStart = vertical ? owner.y : owner.x;
+    if (front < ownerStart) continue;
+    const gap = front - (ownerStart + (vertical ? NODE_HEIGHT : NODE_WIDTH));
+    const shortfall = (vertical ? LOOP_GAP_VERTICAL : LOOP_GAP_HORIZONTAL) - gap;
+    if (shortfall <= 0) continue;
+    for (const [id, p] of positions) {
+      if ((vertical ? p.y : p.x) >= front - 0.01) positions.set(id, vertical ? { x: p.x, y: p.y + shortfall } : { x: p.x + shortfall, y: p.y });
+    }
+  }
+}
+
+/**
+ * Moves the whole layout so a For Each's frame header, exit line and loop-back line (with their words) are inside the canvas.
+ * @param graph The workflow graph.
+ * @param positions Positions after the frames have been kept clear.
+ * @param direction Which way the flow reads.
+ * @returns The same positions, or a copy translated by the smallest amount that brings them in.
+ * @remarks
+ * Steps:
+ * 1. Horizontal layout: the exit line runs above the topmost frame with its word above that, so the topmost frame needs LOOP_TOP_ROOM above it.
+ * 2. Vertical layout: the loop-back line runs left of the body with its word to its left, so the leftmost body step needs LOOP_LEFT_ROOM to its left; the topmost frame needs a small margin.
+ * 3. Shift every node by the shortfall (never negative), so relative positions, and so the frames, do not change.
+ */
+function keepLoopLinesOnCanvas(graph: WorkflowGraph, positions: Map<string, NodePosition>, direction: LayoutDirection): Map<string, NodePosition> {
+  const memberships = deriveLoopMemberships(graph).filter((m) => m.memberIds.some((id) => positions.has(id)));
+  if (memberships.length === 0) return positions;
+  const frames: FlowFrameData[] = memberships.map((m) => ({ id: m.loopNodeId, variant: 'loop', ownerNodeId: m.loopNodeId, memberNodeIds: m.memberIds, collapsed: false, header: { title: '' } }));
+  const bounds = [...computeFrameBounds(frames, positions, direction).values()];
+  const topmost = Math.min(...bounds.map((b) => b.y));
+  const leftmostBody = Math.min(...memberships.flatMap((m) => m.memberIds.flatMap((id) => (positions.has(id) ? [positions.get(id)!.x] : []))));
+  const dy = Math.max(0, (direction === 'horizontal' ? LOOP_TOP_ROOM : TOP_MARGIN / 2) - topmost);
+  const dx = direction === 'vertical' ? Math.max(0, LOOP_LEFT_ROOM - leftmostBody) : 0;
+  if (dx === 0 && dy === 0) return positions;
+  return new Map([...positions].map(([id, p]) => [id, { x: p.x + dx, y: p.y + dy }]));
 }
 
 /**

@@ -241,3 +241,29 @@ describe('NodePropertyEditor: Continue if this step fails', () => {
     expect(onChange).toHaveBeenCalledWith('ContinueOnFailure', 'false');
   });
 });
+
+describe('NodePropertyEditor: Retry after a browser crash (agent step)', () => {
+  const agentDefinition = buildNodeTypeRegistry(['HttpApi']).get('agent.invoke')!;
+
+  it('renders an unchecked checkbox with the hint and stores "true" when ticked', () => {
+    const onChange = vi.fn();
+    const node: GraphNode = { nodeId: 'a1', nodeType: 'agent.invoke', properties: {} };
+    render(<NodePropertyEditor node={node} definition={agentDefinition} isStart={false} onPropertyChange={onChange} onDisplayNameChange={noop} onSetAsStart={noop} onDelete={noop} />);
+    const box = screen.getByRole('checkbox', { name: 'Retry after a browser crash, even after a click' });
+    expect(box).not.toBeChecked();
+    expect(screen.getByText(/sign-in clicks count as submitting/i)).toBeInTheDocument();
+    expect(screen.getByText(/only matters when Max attempts is above 1/i)).toBeInTheDocument();
+    fireEvent.click(box);
+    expect(onChange).toHaveBeenCalledWith('RetryAfterBrowserCrash', 'true');
+  });
+
+  it('shows the box checked when the stored value is "true" and clears it to "false"', () => {
+    const onChange = vi.fn();
+    const node: GraphNode = { nodeId: 'a1', nodeType: 'agent.invoke', properties: { RetryAfterBrowserCrash: 'true' } };
+    render(<NodePropertyEditor node={node} definition={agentDefinition} isStart={false} onPropertyChange={onChange} onDisplayNameChange={noop} onSetAsStart={noop} onDelete={noop} />);
+    const box = screen.getByRole('checkbox', { name: 'Retry after a browser crash, even after a click' });
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    expect(onChange).toHaveBeenCalledWith('RetryAfterBrowserCrash', 'false');
+  });
+});

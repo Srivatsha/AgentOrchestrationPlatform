@@ -549,7 +549,8 @@ DECLARE @Item UNIQUEIDENTIFIER = (SELECT ItemId FROM queues.QueueItems WITH (UPD
 IF @Item IS NULL
 BEGIN
     SET @Item = @NewItem;
-    INSERT INTO queues.QueueItems (ItemId, QueueId, StatusId, Priority, SpecificContent, Reference) VALUES (@Item, @Q, 1, 0, @Payload, @Ref);
+    INSERT INTO queues.QueueItems (ItemId, QueueId, StatusId, Priority, SpecificContent, Reference, InputMetadata)
+    VALUES (@Item, @Q, 1, 0, @Payload, @Ref, N'{""v"":1,""source"":""email"",""addedAt"":""' + CONVERT(NVARCHAR(30), SYSUTCDATETIME(), 126) + N'Z""}');
 END
 UPDATE intake.Messages SET State = N'Delivered', QueueItemId = @Item, DeliveredAt = SYSUTCDATETIME() WHERE MessageId = @M AND State = N'Stored';
 COMMIT TRANSACTION;

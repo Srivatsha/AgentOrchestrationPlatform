@@ -36,6 +36,14 @@ describe('agent.invoke node type', () => {
     expect(schema.TaskInput).toMatchObject({ role: 'input', bindable: true });
   });
 
+  it('offers the RetryAfterBrowserCrash checkbox exactly as the server descriptor declares it (enum true/false, default false, config, not bindable)', () => {
+    const schema = registry.get(AGENT_INVOKE_TYPE_ID)!.getPropertySchema();
+    expect(schema.RetryAfterBrowserCrash).toMatchObject({ type: 'enum', role: 'config', default: 'false', enumValues: ['true', 'false'], format: 'checkbox' });
+    expect(schema.RetryAfterBrowserCrash.required).toBeUndefined();
+    expect(schema.RetryAfterBrowserCrash.bindable).toBeUndefined();
+    expect(schema.RetryAfterBrowserCrash.description).toMatch(/sign-in clicks count as submitting/i);
+  });
+
   it('survives the SaveDraft wire round trip unchanged', () => {
     const wire = JSON.parse(JSON.stringify(toSaveDraftHttpRequest(graph, '00000000-0000-0000-0000-000000000001')));
     expect(fromSaveDraftHttpRequest(wire)).toEqual(graph);

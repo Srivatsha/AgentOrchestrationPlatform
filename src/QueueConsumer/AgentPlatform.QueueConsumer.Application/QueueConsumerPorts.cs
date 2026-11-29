@@ -5,6 +5,7 @@
 //   IQueueConsumerScope        runs queue operations as the consumer inside one tenant's scope (ambient tenant, fresh DI scope, ambient caller = the service account).
 //   IRunEngineRecovery         asks the orchestration engine about a run that has been active for a long time and records a final status the Runner never could.
 //   IQueueConsumerAudit        writes the audit rows of item events (the host implements it over IAuditWriter).
+//   IQueueRunFactsReader / IQueueItemHistoryStore  (build-queue-dispatch) the run facts and the AttemptsData writer behind the item attempts history.
 //   IQueueItemRunStartHook     optional: gives the start of one item's run a pre-dispatch contributor (the host's email attachment grant, threat note QC26 to QC31).
 // Nothing here knows ASP.NET, SQL or the audit component.
 
@@ -154,4 +155,34 @@ public interface IQueueConsumerAudit
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task that completes when the write was attempted.</returns>
     Task RecordAsync(QueueItemAuditRecord record, CancellationToken cancellationToken);
+}
+
+/// <summary>What the run store knows about a finished run, for the item's attempts history (build-queue-dispatch). Ids, times and counts only.</summary>
+/// <param name="WorkflowVersionId">The run's pinned workflow version.</param>
+/// <param name="CompletedAtUtc">When the run's row was marked complete, if it was.</param>
+/// <param name="ApprovalCount">How many approval tasks the run raised.</param>
+/// <param name="ApprovalWaitSeconds">Seconds the approvals waited (created to resolved; an unresolved one counts until the run ended).</param>
+public sealed record QueueRunFacts(Guid WorkflowVersionId, DateTime? CompletedAtUtc, int ApprovalCount, long ApprovalWaitSeconds);
+
+/// <summary>Narrow, read-only facts about a run (the version, the approvals). Every read is filtered by the run's tenant.</summary>
+public interface IQueueRunFactsReader
+{
+    /// <summary>Reads the facts of one run of a tenant.</summary>
+    /// <param name="tenantId">The queue's tenant.</param>
+    /// <param name="runId">The run.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The facts, or null when the run does not exist for the tenant.</returns>
+    Task<QueueRunFacts?> ReadAsync(Guid tenantId, Guid runId, CancellationToken cancellationToken);
+}
+
+/// <summary>Reads and writes an item's AttemptsData (the only writer of that column).</summary>
+public interface IQueueItemHistoryStore
+{
+    /// <summary>Rewrites the item's AttemptsData under a row lock: reads the current text and the item's creation time, calls <paramref name="update"/> and stores its answer.</summary>
+    /// <param name="tenantId">The queue's tenant (the item is reached through its queue, tenant-filtered).</param>
+    /// <param name="itemId">The item.</param>
+    /// <param name="update">Given the current AttemptsData (or null) and the item's CreatedAt (UTC), returns the new text.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>True when the item was found in the tenant and written.</returns>
+    Task<bool> UpdateAsync(Guid tenantId, Guid itemId, Func<string?, DateTime, string> update, CancellationToken cancellationToken);
 }

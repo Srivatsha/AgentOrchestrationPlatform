@@ -27,9 +27,30 @@ export const INPUT_BINDINGS_KEY = 'InputBindings';
 
 const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** The opt-in property key; matches the Runner's BrowserCrashPolicy.RetryAfterBrowserCrashKey. */
+export const RETRY_AFTER_BROWSER_CRASH_KEY = 'RetryAfterBrowserCrash';
+
+/**
+ * The "Retry after a browser crash, even after a click" checkbox. Matches the server descriptor exactly: enum "true"/"false", default "false",
+ * not required, config, not bindable; stored as the string the Runner reads (BrowserCrashPolicy.ReadOptIn) and rendered as a checkbox.
+ */
+const RETRY_AFTER_BROWSER_CRASH_SCHEMA: JsonSchema = {
+  [RETRY_AFTER_BROWSER_CRASH_KEY]: {
+    type: 'enum',
+    title: 'Retry after a browser crash, even after a click',
+    role: 'config',
+    default: 'false',
+    enumValues: ['true', 'false'],
+    format: 'checkbox',
+    description:
+      "Retry after a browser crash, even after a click. Only matters when Max attempts is above 1. A browser crash is retried by this step's retry settings, but a step that already clicked or submitted is not retried unless this is ticked; sign-in clicks count as submitting.",
+  },
+};
+
 const schema: JsonSchema = {
   ...RETRY_POLICY_SCHEMA,
   ...CONTINUE_ON_FAILURE_SCHEMA,
+  ...RETRY_AFTER_BROWSER_CRASH_SCHEMA,
   TaskInput: {
     type: 'string',
     title: 'Task input (optional)',

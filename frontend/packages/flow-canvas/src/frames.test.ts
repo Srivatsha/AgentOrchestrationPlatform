@@ -8,6 +8,7 @@ import {
   FRAME_EMPTY_GAP,
   FRAME_HEADER_HEIGHT,
   FRAME_HEADER_HEIGHT_WITH_PROGRESS,
+  FRAME_HEADER_TEXT_HEIGHT,
   FRAME_PADDING,
   collapseFrames,
   computeFrameBounds,
@@ -37,11 +38,21 @@ describe('computeFrameBounds', () => {
     expect(bounds.height).toBe(NODE_HEIGHT + 2 * FRAME_PADDING + FRAME_HEADER_HEIGHT);
   });
 
-  it('makes the header taller when the frame shows progress', () => {
-    const f = frame('f', 'loop', ['a'], { progress: { value: 1, max: 2, text: 'Row 1 of 2' } });
-    expect(frameHeaderHeight(f)).toBe(FRAME_HEADER_HEIGHT_WITH_PROGRESS);
-    const bounds = computeFrameBounds([f], positions, 'horizontal').get('f')!;
-    expect(bounds.height).toBe(NODE_HEIGHT + 2 * FRAME_PADDING + FRAME_HEADER_HEIGHT_WITH_PROGRESS);
+  it('gives a frame the same bounds with or without progress, so Studio and the run page draw the same frame', () => {
+    const plain = frame('f', 'loop', ['a']);
+    const watched = frame('f', 'loop', ['a'], { progress: { value: 1, max: 2, text: 'Row 1 of 2' } });
+    expect(frameHeaderHeight(watched)).toBe(FRAME_HEADER_HEIGHT_WITH_PROGRESS);
+    expect(frameHeaderHeight(plain)).toBe(frameHeaderHeight(watched));
+    expect(computeFrameBounds([watched], positions, 'horizontal').get('f')).toEqual(computeFrameBounds([plain], positions, 'horizontal').get('f'));
+  });
+
+  it('keeps the progress row below the title and subtitle block, inside the header band', () => {
+    // Title and subtitle occupy the top FRAME_HEADER_TEXT_HEIGHT units after a 6 unit inset; the progress text box (13 high) and bar (to +62) sit below it and inside the band.
+    const textBottom = 6 + FRAME_HEADER_TEXT_HEIGHT;
+    const progressTextTop = FRAME_HEADER_HEIGHT - 20;
+    const barBottom = FRAME_HEADER_HEIGHT - 6 + 4;
+    expect(progressTextTop).toBeGreaterThanOrEqual(textBottom);
+    expect(barBottom).toBeLessThanOrEqual(FRAME_HEADER_HEIGHT);
   });
 
   it('reserves an empty area beside the owner when there are no members (horizontal)', () => {

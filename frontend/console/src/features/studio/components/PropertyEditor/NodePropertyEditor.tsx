@@ -30,7 +30,11 @@ import { AgentPinPicker } from './AgentPinPicker';
 import { BindingPicker } from './BindingPicker';
 import { ConnectorOperationPicker } from './ConnectorOperationPicker';
 import { EmailSendEditor } from './EmailSendEditor';
+import { FieldsMappingEditor } from './FieldsMappingEditor';
 import { ReadTableEditor } from './ReadTableEditor';
+import { ReportingFieldsEditor } from './ReportingFieldsEditor';
+import { WorkQueuePicker } from './WorkQueuePicker';
+import type { IQueueClient } from '@/shared/api/IQueueClient';
 import { ToolArgumentsEditor } from './ToolArgumentsEditor';
 import { ToolPinPicker } from './ToolPinPicker';
 
@@ -66,6 +70,10 @@ export interface NodePropertyEditorProps {
   readonly tablePreviewClient?: ITablePreviewClient;
   /** Whether the user may author workflows (the preview route needs `workflows.author`). */
   readonly canPreviewTable?: boolean;
+  /** The work queue client for the work queue picker (Add to work queue, Read work queue items); without it the picker is a plain id box. */
+  readonly queueClient?: IQueueClient;
+  /** True when the workflow has a Queue trigger (its End step then offers a Result). Undefined means not known. */
+  readonly hasQueueTrigger?: boolean;
 }
 
 /** What the data-flow helpers (picker, credential-scope chooser) need, bundled so EditableField's props stay small. */
@@ -80,6 +88,9 @@ interface DataFlowContext {
   readonly agentContracts?: AgentContracts;
   readonly tablePreviewClient?: ITablePreviewClient;
   readonly canPreviewTable?: boolean;
+  readonly queueClient?: IQueueClient;
+  /** Whether a property is locked right now, from the node type's isPropertyDisabled. */
+  readonly isDisabled?: (node: GraphNode, key: string) => boolean;
 }
 
 /** One schema field + its key, as iterated by renderField/renderFieldGroup below. */
@@ -111,6 +122,17 @@ function EditableField({
   const textRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   // Read table's options: the whole grouped form renders once, in place of the Format property; the other option properties render nothing on their own.
   if (field.picker === 'tableOption') return null;
+  // The work queue steps' pickers and list editors, keyed on the schema hint like the others (build-queue-dispatch).
+  if (field.picker === 'workQueue' && dataFlow.queueClient) {
+    return <WorkQueuePicker node={node} projectId={dataFlow.projectId} queueClient={dataFlow.queueClient} onPropertyChange={onPropertyChange} />;
+  }
+  if (field.picker === 'fieldsMapping') {
+    const requireOne = field.required === true;
+    return <FieldsMappingEditor node={node} propertyKey={key} title={field.title} description={field.description} requireOne={requireOne} onPropertyChange={onPropertyChange} graph={dataFlow.graph} registry={dataFlow.registry} assets={dataFlow.assets} contracts={dataFlow.agentContracts} />;
+  }
+  if (field.picker === 'reportingFields') {
+    return <ReportingFieldsEditor node={node} title={field.title} description={field.description} onPropertyChange={onPropertyChange} graph={dataFlow.graph} registry={dataFlow.registry} assets={dataFlow.assets} contracts={dataFlow.agentContracts} />;
+  }
   if (field.picker === 'table') {
     return <ReadTableEditor node={node} onPropertyChange={onPropertyChange} previewClient={dataFlow.tablePreviewClient} projectId={dataFlow.projectId} canPreview={dataFlow.canPreviewTable} />;
   }
@@ -167,7 +189,22 @@ function EditableField({
     onPropertyChange(key, currentValue.slice(0, start) + text + currentValue.slice(end));
   };
 
-  const className = 'border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink';
+  const className = 'border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink disabled:opacity-50';
+  const disabled = dataFlow.isDisabled?.(node, key) ?? false;
+
+  // A true/false enum drawn as one checkbox, with its caution in a warning box.
+  if (field.type === 'enum' && field.control === 'checkbox') {
+    return (
+      <div className="flex flex-col gap-1">
+        <label htmlFor={inputId} className="flex items-center gap-2 text-sm text-ink">
+          <input id={inputId} type="checkbox" checked={currentValue === 'true'} onChange={(e: ChangeEvent<HTMLInputElement>) => onPropertyChange(key, e.target.checked ? 'true' : 'false')} />
+          {field.title}
+        </label>
+        {field.warning && <p className="text-xs px-2 py-1 rounded-sm bg-warning-tint text-warning" data-testid={`prop-${node.nodeId}-${key}-warning`}>{field.warning}</p>}
+        {field.description && <p className="text-xs text-ink-muted">{field.description}</p>}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-1">
@@ -176,11 +213,11 @@ function EditableField({
         {field.required && <span className="text-danger"> *</span>}
       </label>
       {field.type === 'enum' ? (
-        <select id={inputId} value={currentValue} className={className} onChange={(e: ChangeEvent<HTMLSelectElement>) => onPropertyChange(key, e.target.value)}>
+        <select id={inputId} value={currentValue} disabled={disabled} className={className} onChange={(e: ChangeEvent<HTMLSelectElement>) => onPropertyChange(key, e.target.value)}>
           <option value="">— choose —</option>
           {(field.enumValues ?? []).map((value) => (
             <option key={value} value={value}>
-              {value}
+              {field.enumLabels?.[value] ?? value}
             </option>
           ))}
         </select>
@@ -205,6 +242,9 @@ function EditableField({
             textRef.current = el;
           }}
           type={field.type === 'number' ? 'number' : 'text'}
+          min={field.min}
+          max={field.max}
+          disabled={disabled}
           placeholder={field.placeholder}
           onChange={(e: ChangeEvent<HTMLInputElement>) => onPropertyChange(key, e.target.value)}
         />
@@ -315,12 +355,12 @@ function bindingIssuesFor(node: GraphNode, dataFlow: DataFlowContext, definition
  * 4. Every input carries a real, associated `<label>` (via htmlFor/id) - no icon-only or
  *    unlabeled control, per this chunk's accessibility bar.
  */
-export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable }: NodePropertyEditorProps) {
-  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable };
+export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable, queueClient, hasQueueTrigger }: NodePropertyEditorProps) {
+  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable, queueClient, isDisabled: definition?.isPropertyDisabled?.bind(definition) };
   const bindingIssues = bindingIssuesFor(node, dataFlow, definition);
   const schema = definition?.getPropertySchema() ?? {};
   const outputSchema = definition?.getOutputSchema?.(node);
-  const entries = Object.entries(schema).filter(([key, field]) => field.picker !== 'connector' && field.picker !== 'connectorOperation' && (definition?.isPropertyApplicable?.(node, key, { agentContracts }) ?? true));
+  const entries = Object.entries(schema).filter(([key, field]) => field.picker !== 'connector' && field.picker !== 'connectorOperation' && (definition?.isPropertyApplicable?.(node, key, { agentContracts, hasQueueTrigger }) ?? true));
   const hasConnectorPicker = Object.values(schema).some((field) => field.picker === 'connector');
   // Send email: one grouped form (schema hint `picker: 'email'`) replaces the Input and Config sections.
   const hasEmailForm = Object.values(schema).some((field) => field.picker === 'email');
@@ -380,6 +420,7 @@ export function NodePropertyEditor({ node, definition, isStart, onPropertyChange
         <div className="flex flex-col gap-2 pt-2 border-t border-line" data-testid="node-property-output-section">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Output</h3>
           <p className="text-xs text-ink-muted">What this node produces when it runs (read-only). Later steps can use these through Insert binding.</p>
+          {definition?.outputNote && <p className="text-xs px-2 py-1 rounded-sm bg-surface-2 text-ink-soft" data-testid="node-output-note">{definition.outputNote}</p>}
           {outputEntries.map(([key, field]) => (
             <div key={key} className="flex items-baseline justify-between gap-2 text-sm">
               <span className="text-ink">{field.title}</span>
