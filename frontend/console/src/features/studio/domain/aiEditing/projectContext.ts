@@ -90,6 +90,13 @@ function looksLikeId(text: unknown): boolean {
   return canonicalId(text) !== null;
 }
 
+/** True when the text contains a GUID or a run of 12 or more hex digits (dashes, spaces and braces between digits allowed) anywhere: such a name is never echoed back or used for suggestions. */
+function containsIdLikeRun(text: string): boolean {
+  const compact = normalizeText(text);
+  if (/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(compact)) return true;
+  return /[0-9a-f](?:[-s{}()]*[0-9a-f]){11}/i.test(compact);
+}
+
 /** True when the text is made only of hex digits and id separators with at least 12 digits: never echoed back in a note. */
 function isHexLike(text: string): boolean {
   const compact = normalizeText(text);
@@ -315,7 +322,7 @@ export function resolveNamedReferences(operations: readonly AiGraphOperation[], 
         note('refused', `More than one ${label} is called "${wanted}"; rename one or pick it by hand. I left it empty.`);
       } else {
         resolvedPrimary[list] = null;
-        if (wanted === '' || isHexLike(wanted) || isHexLike(rawValue)) {
+        if (wanted === '' || isHexLike(wanted) || isHexLike(rawValue) || containsIdLikeRun(wanted) || containsIdLikeRun(rawValue)) {
           note('refused', `I couldn't find ${article(label)} ${label} with that name in this project. I left it empty.`);
         } else {
           const close = closeNames(wanted, candidates.map((c) => c.name));
@@ -384,7 +391,9 @@ export function resolveNamedReferences(operations: readonly AiGraphOperation[], 
     const hasBag = typeof rawProperties === 'object' && rawProperties !== null && !Array.isArray(rawProperties);
     if (operation.op === 'add_node') {
       const type = typeof operation.nodeType === 'string' ? operation.nodeType : null;
-      const mapping = type === null ? UNION_MAPPING : Object.hasOwn(NAMED_REFERENCE_TABLE, type) ? NAMED_REFERENCE_TABLE[type] : undefined;
+      // A type that matches the table only when case is ignored (for example "Queue.Add_Item") fails closed: every mapped key is checked.
+      const nearMiss = type !== null && !Object.hasOwn(NAMED_REFERENCE_TABLE, type) && Object.keys(NAMED_REFERENCE_TABLE).some((k) => k.toLowerCase() === type.toLowerCase());
+      const mapping = type === null || nearMiss ? UNION_MAPPING : Object.hasOwn(NAMED_REFERENCE_TABLE, type) ? NAMED_REFERENCE_TABLE[type] : undefined;
       const resolved = hasBag && mapping ? resolveProperties(rawProperties as Record<string, unknown>, mapping, {}, operationIndex, false) : rawProperties;
       if (typeof operation.nodeId === 'string' && operation.nodeId !== '' && type !== null) {
         const appliedId = tracked.has(operation.nodeId) ? generateCollisionFreeId(new Set(tracked.keys()), operation.nodeId) : operation.nodeId;

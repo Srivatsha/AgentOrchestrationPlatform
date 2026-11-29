@@ -268,6 +268,25 @@ describe('id forms are never echoed and never accepted unless they are this proj
     expect(result.notes[0].text).not.toContain('deadbeef');
   });
 
+  it('withholds a name that carries a GUID or 12+ hex digits anywhere, in the note and in suggestions', () => {
+    for (const value of [`Invoices ${FOREIGN_ID}`, 'Invoices deadbeefdeadbeefdeadbeef', 'Invoice Exceptionz dead-beef-dead-beef-dead']) {
+      const result = resolveNamedReferences([addQueue('n1', value)], data, graph);
+      expect(propsOf(result, 0)).toEqual({});
+      expect(result.notes[0].kind).toBe('refused');
+      const text = JSON.stringify(result.notes).toLowerCase();
+      expect(text).not.toContain('9999');
+      expect(text).not.toContain('dead');
+      expect(text).not.toContain('did you mean');
+    }
+  });
+
+  it('fails closed for an add_node whose type matches the table only when case is ignored', () => {
+    const op = { op: 'add_node', nodeId: 'n1', nodeType: 'Queue.Add_Item', properties: { QueueId: FOREIGN_ID } } as unknown as AiGraphOperation;
+    const result = resolveNamedReferences([op], data, graph);
+    expect(propsOf(result, 0)).toEqual({});
+    expect(result.notes[0].kind).toBe('refused');
+  });
+
   it('still echoes an ordinary unknown name', () => {
     const result = resolveNamedReferences([addQueue('n1', 'Payroll')], data, graph);
     expect(result.notes[0].text).toContain('"Payroll"');
