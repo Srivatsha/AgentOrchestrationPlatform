@@ -13,8 +13,11 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ProjectLinkTestSupport
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Integration tests for the tables, constraints, triggers, indexes and grants of migration 0069.</summary>
-public sealed class ProjectConnectionLinkSchemaTests
+public sealed class ProjectConnectionLinkSchemaTests : SettingsTenantTests
 {
+    /// <summary>The foreign-world tests need a second tenant with durable rows of its own, so the class holds Test Isolation too.</summary>
+    protected override bool WithOther => true;
+
     private const int PermissionDenied = 229;
     private const int ColumnPermissionDenied = 230;
     private const string RevTable = "connectors.ProjectConnectionLinkRevisions";
@@ -25,7 +28,7 @@ public sealed class ProjectConnectionLinkSchemaTests
     /// <remarks>Steps: (1) create the user; (2) add to roles; (3) run the body; (4) always drop memberships and the user.</remarks>
     private static async Task WithUserAsync(string[] roles, Func<string, Task> body)
     {
-        var user = "t_pcl_" + Guid.NewGuid().ToString("N")[..12];
+        var user = FixedTestData.UniqueName("t_pcl");
         await ExecAsync($"CREATE USER [{user}] WITHOUT LOGIN;");
         try
         {
@@ -70,7 +73,7 @@ public sealed class ProjectConnectionLinkSchemaTests
     /// <summary>Creates a link with its own connection and a Pending revision with no login.</summary>
     private static async Task<(LinkWorld W, Guid Connection, Guid Link, Guid Revision)> PendingLinkAsync()
     {
-        var w = await NewWorldAsync();
+        var w = await NewWorldAsync(HeldTenant);
         var c = await NewConnectionWithPairAsync(w, null, null);
         var l = await NewLinkAsync(w, c, w.ProjectA);
         var r = await NewPendingRevisionAsync(w, l);
@@ -154,8 +157,8 @@ public sealed class ProjectConnectionLinkSchemaTests
     [Fact]
     public async Task Revisions_AreImmutable_AndFollowTheStateMachine()
     {
-        var w = await NewWorldAsync();
-        var c = await NewConnectionWithPairAsync(w, "Relational", "imm-" + Guid.NewGuid().ToString("N")[..8]);
+        var w = await NewWorldAsync(HeldTenant);
+        var c = await NewConnectionWithPairAsync(w, "Relational", FixedTestData.UniqueName("imm"));
         var asset = await NewCredentialAssetAsync(w.TenantId, null, "Relational", "imm-pair");
         var l = await NewLinkAsync(w, c, w.ProjectA);
         var r = await NewPendingRevisionAsync(w, l, 1, asset, "Relational", "imm-pair");
@@ -170,7 +173,7 @@ public sealed class ProjectConnectionLinkSchemaTests
         await ApproveAsync(w, r);
         Assert.Equal(50522, (await FailsAsync($"UPDATE {RevTable} SET Status = N'Rejected' WHERE RevisionId = @R;", ("@R", r))).Number);
         Assert.Equal(50522, (await FailsAsync($"UPDATE {RevTable} SET Status = N'Pending', DecidedBy = NULL, DecidedAt = NULL WHERE RevisionId = @R;", ("@R", r))).Number);
-        Assert.Equal(50523, (await FailsAsync($"UPDATE {RevTable} SET DecidedBy = @M WHERE RevisionId = @R;", ("@R", r), ("@M", await CreateUserAsync()))).Number);
+        Assert.Equal(50523, (await FailsAsync($"UPDATE {RevTable} SET DecidedBy = @M WHERE RevisionId = @R;", ("@R", r), ("@M", HeldUser(6)))).Number);
         Assert.Equal(50523, (await FailsAsync($"UPDATE {RevTable} SET DecisionComment = N'changed my mind' WHERE RevisionId = @R;", ("@R", r))).Number);
 
         await ExecAsync($"UPDATE {RevTable} SET Status = N'Superseded' WHERE RevisionId = @R;", ("@R", r));
@@ -224,7 +227,7 @@ public sealed class ProjectConnectionLinkSchemaTests
     [Fact]
     public async Task OneLiveLinkPerKey_IncludingTheNullProjectKey_AndRemovalIsSetOnce()
     {
-        var w = await NewWorldAsync();
+        var w = await NewWorldAsync(HeldTenant);
         var c = await NewConnectionWithPairAsync(w, null, null);
         var a = await NewLinkAsync(w, c, w.ProjectA);
         var none = await NewLinkAsync(w, c, null);
@@ -252,8 +255,8 @@ public sealed class ProjectConnectionLinkSchemaTests
     [Fact]
     public async Task Link_RejectsAForeignProjectOrConnection()
     {
-        var w = await NewWorldAsync();
-        var other = await NewWorldAsync();
+        var w = await NewWorldAsync(HeldTenant);
+        var other = await NewWorldAsync(HeldOtherTenant);
         var c = await NewConnectionWithPairAsync(w, null, null);
         var foreignConnection = await NewConnectionWithPairAsync(other, null, null);
         const string insert = "INSERT INTO connectors.ProjectConnectionLinks (TenantId, ConnectionId, ProjectId, Origin, CreatedBy) VALUES (@T, @C, @P, N'Requested', @U);";
@@ -292,8 +295,8 @@ public sealed class ProjectConnectionLinkSchemaTests
     [Fact]
     public async Task Revision_ChecksTheAssetAndThePairShape()
     {
-        var w = await NewWorldAsync();
-        var other = await NewWorldAsync();
+        var w = await NewWorldAsync(HeldTenant);
+        var other = await NewWorldAsync(HeldOtherTenant);
         var c = await NewConnectionWithPairAsync(w, null, null);
         var l = await NewLinkAsync(w, c, w.ProjectA);
         var shared = await NewCredentialAssetAsync(w.TenantId, null, "Relational", "Pair-One");
@@ -327,7 +330,7 @@ public sealed class ProjectConnectionLinkSchemaTests
     [Fact]
     public async Task AnAssetNamedByARevision_CannotBeDeleted()
     {
-        var w = await NewWorldAsync();
+        var w = await NewWorldAsync(HeldTenant);
         var l = await NewLinkAsync(w, await NewConnectionWithPairAsync(w, null, null), w.ProjectA);
         var asset = await NewCredentialAssetAsync(w.TenantId, null, "Browser", "del-pair");
         await NewPendingRevisionAsync(w, l, 1, asset, "Browser", "del-pair");
@@ -338,7 +341,7 @@ public sealed class ProjectConnectionLinkSchemaTests
     [Fact]
     public async Task NewColumns_CarryTheirChecks()
     {
-        var w = await NewWorldAsync();
+        var w = await NewWorldAsync(HeldTenant);
         var asset = await NewCredentialAssetAsync(w.TenantId, null, "Mailbox", "kind-pair");
         foreach (var kind in new[] { "UsernamePassword", "Microsoft365App", "ApiCredential" })
         {
@@ -350,7 +353,7 @@ public sealed class ProjectConnectionLinkSchemaTests
         await ExecAsync("INSERT INTO assets.Assets (AssetId, TenantId, Name, AssetTypeId, TextValue) VALUES (@I, @T, @N, 1, N'v');", ("@I", text), ("@T", w.TenantId), ("@N", "text-" + text.ToString("N")));
         Assert.Equal(547, (await FailsAsync("UPDATE assets.Assets SET CredentialKind = N'UsernamePassword' WHERE AssetId = @A;", ("@A", text))).Number);
 
-        var scope = "kp" + Guid.NewGuid().ToString("N")[..10];
+        var scope = FixedTestData.UniqueName("kp");
         await ExecAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@T, N'Mailbox', @S, @U, @P);", ("@T", w.TenantId), ("@S", scope), ("@U", w.Maker), ("@P", w.ProjectA));
         Assert.Equal(547, (await FailsAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@T, N'Mailbox', @S, @U, NEWID());", ("@T", w.TenantId), ("@S", scope + "x"), ("@U", w.Maker))).Number);
     }
@@ -385,7 +388,7 @@ public sealed class ProjectConnectionLinkSchemaTests
             await DeniedAsync(user, "DELETE FROM connectors.ProjectConnectionLinkOperations WHERE RevisionId = @R;", ("@R", selected));
 
             // TenantCredentialScopes.ProjectId and CredentialKind
-            await AsUserAsync(user, "INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@T, N'Browser', @S, @U, @P);", ("@T", w.TenantId), ("@S", "g" + Guid.NewGuid().ToString("N")[..10]), ("@U", w.Maker), ("@P", w.ProjectA));
+            await AsUserAsync(user, "INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@T, N'Browser', @S, @U, @P);", ("@T", w.TenantId), ("@S", FixedTestData.UniqueName("g")), ("@U", w.Maker), ("@P", w.ProjectA));
             await DeniedAsync(user, "UPDATE security.TenantCredentialScopes SET ProjectId = NULL WHERE TenantId = @T;", ("@T", w.TenantId));
             await AsUserAsync(user, "UPDATE assets.Assets SET CredentialKind = N'UsernamePassword' WHERE AssetId = @A AND AssetTypeId = 5;", ("@A", Guid.NewGuid()));
         });
