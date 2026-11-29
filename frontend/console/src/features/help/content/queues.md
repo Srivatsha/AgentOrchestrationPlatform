@@ -93,7 +93,9 @@ The platform decides from how the run ended, never from workflow data. A workflo
 | Category | When | Reason code | Retried? |
 |---|---|---|---|
 | **Business** | The workflow stopped the item on purpose: an End step set to Failed, or a rejected approval | Set by the workflow (for example `NO_PO`), `BUSINESS_FAILED` when none is set, `APPROVAL_REJECTED` for a rejection | No |
-| **System** | Anything else: a step error with no On error path, or a lost or timed-out run | The platform's error code (for example `ERP_UNREACHABLE`, `RUN_ABANDONED`) | Yes, up to the queue's retries |
+| **System** | Anything else: a broken step, binding or End-step error with no On error path, a lost or timed-out run, or a run that completed unsuccessfully without a declared failure (`RUN_FAILED`) | The platform's error code (for example `ERP_UNREACHABLE`, `RUN_ABANDONED`) | Yes, up to the queue's retries |
+
+**Business** means the workflow decided the item cannot be processed (for example, no purchase order): retrying would give the same answer, so the item goes straight to **Failed**. **System** means something broke: the item is retried, up to the queue's **Max retries**, and the reason code is the error category. Only an End step deliberately set to Failed is Business; an error inside the End step itself is System.
 
 Filter the list by **Category** to see only one kind.
 
@@ -136,6 +138,10 @@ On a performer, the End step saves what the run found or did.
 ### Reporting fields
 
 An optional list on **Add to work queue** and the End step. Each field has a **name** (letters, numbers and underscores), a **value** (it may use bindings) and a **Type**: **Text** (up to 400 characters), **Number**, **Date** or **Yes/No**. At most 30 fields. A typed field accepts text that reads as the type: a **Number** from text such as "12.5", "-3" or "1e3" (not NaN, Infinity or empty), **Yes/No** from true/false or yes/no in any case, and a **Date** as before. A value that cannot be read fails the step with the field name, never the value. Reporting fields show in the item detail and in the CSV export.
+
+### Personal data and secrets in item data
+
+Item data (the result, reporting fields, input fields, output and the CSV export) is shown as written: **email addresses and other personal data are not masked**, and anyone who can reach the project sees them, including in the CSV export. Treat exports as personal data. **Secrets are masked** by their shape: bearer and basic credentials, tokens, API keys, secret-named values, passwords in URLs and card-like numbers. A key typed into an item without a label may stay visible, so do not put secrets in item content. The item's **Content** is never masked.
 
 ## Item detail
 

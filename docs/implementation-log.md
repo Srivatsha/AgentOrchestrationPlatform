@@ -9,6 +9,17 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-29: Queue step 13 (queue dispatch) merge prep (NOT YET MERGED; branch merge/queue-dispatch; migrations 0075, 0076, 0077)
+- **Merged with master step 15** (run failure status) on the branch.
+- **Fix B (Business vs System):** Business only for an End step deliberately set to Failed, plus APPROVAL_REJECTED. Any broken step, binding or End-step error is System with the error category as reason code and is retried up to MaxRetries; a Completed run with Succeeded=false and no declared failure is System RUN_FAILED.
+- **Redaction change:** queue item data uses a new `ISecretsOnlyRedactionFilter` and keeps email addresses. Threat note: Queue item data (the result, reporting fields and input fields, the output data, and the CSV export) keeps personal data such as email addresses exactly as written. Anyone who can reach the project (project members and tenant Admins) sees it in the item detail and in the CSV export. The item's Content field was never redacted. Secrets are masked by known shapes: bearer and basic credentials, JWTs, provider API keys, secret-named key=value assignments and URL parameters, URL passwords, and 13 to 16 digit card-like numbers. There is no general detector for long random strings, so an unlabelled key typed into an item stays visible. The owner accepted this for the demo. Security Engineer verdict: approved after fixing URL-password masking (commit 367ba4a0). Logs, telemetry, prompts, the audit trail and run detail still use the full redaction filter.
+- **Typed fields from text:** Number accepts "12.5", "-3", "1e3" (invariant culture, no NaN, Infinity or empty); Yes-No accepts true/false/yes/no in any case; Date as before.
+- **Migration 0077:** restores the write-once trigger `TR_QueueItems_InputMetadataImmutable`. Trigger tests skip until it is applied.
+- **Reporting fields select fix** in the Studio editors.
+- **Loop frame fix** on the run page and in Studio: constant header row, exit line bypass lane, labels.
+- **Help:** queues and Workflow Studio pages describe Business vs System, typed fields from text, email addresses not masked while secrets are, and performer input under `input.payload`.
+- **Follow-ups:** a per-queue "mask personal data" setting and retention before production; treat CSV exports as personal data; verify the LLM gateway masks outgoing prompt text if a workflow feeds item data into prompts; nested and empty-body loop frames are unchecked; hand-dragged layouts are never moved.
+
 ## 2026-11-28: Queue failure categories fix B: a broken step is System, only a declared Failed end is Business (branch merge/queue-dispatch)
 - **Rule:** a performer run that fails because a step is broken (binding cannot resolve, Validation/Transient/ToolFailure/CredentialFailure/Unknown, including the End step itself failing) saves the queue item as System with the error category as reason code and is retried up to MaxRetries. Business is only an End step deliberately set to Failed (with or without a reason code) and APPROVAL_REJECTED.
 - **After the step 15 merge:** a run now stops Failed at the broken step (including a failing End step), so it was already System; the gap left was a Completed run with Succeeded=false that carried no declared failure (a run started before step 15, or any other Completed-but-unsuccessful ending), which the consumer still saved as Business BUSINESS_FAILED.

@@ -103,6 +103,12 @@ Write-once `InputMetadata` is also enforced in code:
 
 The claim and sweep statements `OUTPUT ... INTO` a table variable and then `SELECT` it, which the trigger requires. Any new `UPDATE ... OUTPUT` on `queues.QueueItems` must do the same (`QueueItemInputMetadataWriteOnceSourceTests.EveryOutputOnQueueItemsFiles_UsesInto` enforces it). The database test `QueueItemInputMetadataTriggerTests` runs when the trigger exists in the connected database and is skipped with a message when it does not.
 
+## Redaction of queue item data
+
+Queue item data (the result, reporting fields and input fields, the output data, and the CSV export) keeps personal data such as email addresses exactly as written. Anyone who can reach the project (project members and tenant Admins) sees it in the item detail and in the CSV export. The item's Content field was never redacted. Secrets are masked by known shapes: bearer and basic credentials, JWTs, provider API keys, secret-named key=value assignments and URL parameters, URL passwords, and 13 to 16 digit card-like numbers. There is no general detector for long random strings, so an unlabelled key typed into an item stays visible. The owner accepted this for the demo. Security Engineer verdict: approved after fixing URL-password masking (commit 367ba4a0). Logs, telemetry, prompts, the audit trail and run detail still use the full redaction filter.
+
+Follow-ups: a per-queue "mask personal data" setting and a retention rule before production; treat CSV exports as personal data; if a workflow feeds item data into prompts, verify the LLM gateway masks outgoing prompt text.
+
 ## Node properties of the work queue steps (the Runner contract; owner decisions of 2026-11-28)
 
 User-facing names: **Add to work queue** (`queue.add_item`), **Read work queue items** (`queue.read_items`) and, on the End step (`terminal`), **Result for the work queue item** and **Reporting fields**. These are the work queues of a workflow's data, never the machine or runner queues. The property names below are exactly the keys in the node type descriptors (`NodeTypeDescriptorCatalog`), which Workflow Studio must match.
