@@ -195,7 +195,7 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
         Assert.Equal(new[] { 2, 1 }, list.Select(v => v.VersionNumber));
         Assert.True(list[0].IsHead);
         Assert.False(list[1].IsHead);
-        Assert.Equal("VH Reviewer", list[0].AuthorDisplayName);
+        Assert.Equal("Test Main Checker", list[0].AuthorDisplayName);
         Assert.False(string.IsNullOrWhiteSpace(list[1].AuthorDisplayName));
         Assert.All(list, v => Assert.Equal("Draft", v.Status));
     }
@@ -366,7 +366,7 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
         Assert.Equal("Promote", overview.History[0].Action);
         Assert.Equal(1, overview.History[0].FromVersionNumber);
         Assert.Equal(2, overview.History[0].ToVersionNumber);
-        Assert.Equal("VH Reviewer", overview.History[0].PerformedByDisplayName);
+        Assert.Equal("Test Main Checker", overview.History[0].PerformedByDisplayName);
     }
 
     /// <summary>A rollback shows up in the overview and moves the live pointer back.</summary>
