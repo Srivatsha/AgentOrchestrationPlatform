@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-29T19:48:15.184Z",
+  "updated": "2026-11-29T21:02:15.728Z",
   "steps": [
     {
       "step": 1,
@@ -138,7 +138,7 @@
       "step": 14,
       "label": "'Send email' workflow step",
       "chunks": [
-        "IN BUILD build-send-email-step (branch feat/send-email)"
+        "MERGED (da8cc043) build-send-email-step (Send email step, SMTP, send once, test email; migrations 0078-0079)"
       ],
       "note": "Owner 2026-11-26, for the workflow 'read a CSV or Excel table, For Each row: approved query with {{item.x}} bindings, portal agent makes an ERP entry and reads back, record the processed row; after the loop send an email'. Sends through an approved Mailbox connection (SMTP or Microsoft 365) with the running project's login (after project connections); to, subject and body from bindings, optional attachment from a run artifact; recipients can be limited; audited. Needs a send capability on Mailbox connections (today read-only). Owner 2026-11-29: mockup https://claude.ai/artifact/SS5drhXdJZ4tQKMyifUFTu approved with answers: no recipient restriction for now (later); SMTP first; HTML supported; never retried; agents do not send in this chunk. Builds in parallel with step 16 (owner: more parallelism, 2026-11-29); tests use the seeded tenants and users until step 16 moves them."
     },

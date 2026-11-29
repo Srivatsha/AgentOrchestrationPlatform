@@ -397,6 +397,11 @@ principal).
 Runner's activity calls `POST /internal/v1/approval-tasks`; if DTF retries that activity, a second row can be written for the same task
 id (the route itself is idempotent per run and node). Read duplicates by `taskId`.
 
+**Send email (`build-send-email-step`, merged 2026-11-29).** Event type `email.sent` (category email): written for every send attempt by the
+Send email step and for "Send a test email to me" (test=true), granted, denied or error. The granted record is required and written before the
+SMTP connection opens. It records the addresses, the recipient count and a SHA-256 of the full recipient list; never the body or attachment
+content. A refused compose records only a code; a refused attachment records the valid addresses and count.
+
 ## 6b. Required versus best effort
 
 **Required (fail closed, written before the effect; a failure answers 503 and applies nothing):** persona assignment, project membership

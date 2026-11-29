@@ -9,6 +9,12 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-29: Send email step merged (da8cc043; queue step 14; migrations 0078 and 0079)
+- A Send email workflow step over an approved SMTP mailbox connection: send once, plain or cleaned HTML, an attachment from the run, a test email to yourself, audited as `email.sent`. Owner mockup https://claude.ai/artifact/SS5drhXdJZ4tQKMyifUFTu approved with: no recipient restriction for now, SMTP first, HTML, never retried, agents do not send.
+- Review: Security and QA, two revision cycles, then an owner-approved one-off past the cap: F8 one test email at a time per connection (429 TEST_RATE_LIMITED) and a MessageId null guard.
+- Merge: 13 conflicts with step 13 resolved keeping both (19 node types); Gateway node-type count test updated. Full suites on OwnerTest: AgentRunner 1364/1367, EmailIntake 276/279, CredentialBroker 361/364 (passed alone), AgentCatalog 1090/1091 (passed alone), WorkflowRegistry 319, QueuesService 121, Audit 96, PlatformApi 130/135, WebApiGateway 1505/1509; Console build clean, vitest 2961/2961. Every lease and worker failure (ConnectionTestAndPurge, ExactlyOnce, IntakeDispatcherLease, BackgroundServiceLeaseHost, QueueConsumerHost) passed with the side-port services stopped.
+- Follow-ups: volume alert on email.sent per tenant per hour, per-run send count on the run page, Microsoft 365 sending, recipient restrictions, agent email tool, cleanup of about 43 older send-it test connections.
+
 ## 2026-11-29: extract_table grids merged (18eade24; step 17c; no migration)
 - extract_table reads ARIA and div grids, merged cells, virtualized grids and open shadow DOM, with a bounded, honest stop reason. Revision cycle 1 (Security: width and cell bomb, silent early stop; QA: five test gaps) and cycle 2 (declared row count reports stalled; time budget on every grid call), Security and QA Approved. At merge the run cancellation token was threaded in (checked before each page or grid read).
 - Merge runs on OwnerTest: AgentRunner 1254/1257 (ConnectionTestAndPurgeTests collide with the running side-port Runner; passed alone in the step 13 run with it stopped), BrowserEngine live 459/459, AgentToolkit 437, AgentCatalog 1084 (three classes passed alone), WorkflowRegistry 319; Console build clean, vitest 2921/2921.
