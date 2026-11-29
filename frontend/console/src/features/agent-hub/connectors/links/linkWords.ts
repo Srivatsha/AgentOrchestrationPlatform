@@ -159,3 +159,14 @@ export function describeLinkFailure(e: unknown, verb: string): string {
   if (e.status === 404) return 'That item was not found. It may have been removed. Refresh and try again.';
   return `Could not ${verb}. ${e.message || FALLBACK_REFUSAL}`;
 }
+
+/**
+ * Words what a mailbox link lets the project do (build-send-email-step).
+ * @param typeKey The connection's type key.
+ * @param allowSend Whether the link carries the Send email permission.
+ * @returns "May read and send email" or "May read email" for a mailbox link; null for any other connection type.
+ */
+export function mailPermissionWords(typeKey: string | null | undefined, allowSend: boolean | undefined): string | null {
+  if (typeKey !== 'mailbox') return null;
+  return allowSend ? 'May read and send email' : 'May read email';
+}

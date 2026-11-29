@@ -133,6 +133,15 @@ export const RELATIONAL_CODE_WORDS: Record<string, string> = {
   CREDENTIAL_REQUIRED: 'Pick a mailbox login before submitting. Its user name and password stay in the vault.',
 };
 
+/** Wording of the sending (SMTP) problems of a mailbox connection (build-send-email-step), keyed by code, or by `path|code` where the same code means something else for IMAP. */
+export const SEND_CODE_WORDS: Record<string, string> = {
+  SEND_AS_INVALID: 'Send as must be one plain email address.',
+  SEND_NOT_AVAILABLE: 'Sending email is not available for this connection type. Use an IMAP mailbox.',
+  '$.mailbox.send.smtpServer|SERVER_INVALID': 'The SMTP server name is not valid. Use a host name or IP address with no path, port or credentials in it.',
+  '$.mailbox.send.smtpPort|PORT_INVALID': 'Choose 587 with STARTTLS or 465 with TLS. Port 25 with no security is for Development only.',
+  '$.mailbox.send.smtpSecurity|SECURITY_INVALID': 'Choose STARTTLS (587) or TLS (465). No security (port 25) is for Development only.',
+};
+
 /**
  * Words a failed connector or connection write.
  * @param error Whatever the client rejected with.
@@ -164,7 +173,7 @@ export function describeFrameworkFailure(error: unknown, action: string, maker: 
         kind: 'validation',
         message: `The server did not accept this: ${error.errors.length} problem${error.errors.length === 1 ? '' : 's'} found. Nothing was saved.`,
         reload: false,
-        problems: error.errors.map((e) => ({ path: e.path, message: RELATIONAL_CODE_WORDS[e.code] ?? e.message })),
+        problems: error.errors.map((e) => ({ path: e.path, message: SEND_CODE_WORDS[`${e.path}|${e.code}`] ?? SEND_CODE_WORDS[e.code] ?? RELATIONAL_CODE_WORDS[e.code] ?? e.message })),
       };
     }
   }

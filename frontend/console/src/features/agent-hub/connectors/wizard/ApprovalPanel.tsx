@@ -20,6 +20,8 @@
  * Updated 2026-11-27 (build-project-connections-b, B4): a relational submission shows "Data changes" (a plain list of added, changed and removed tables, views and queries with the SQL, inputs,
  * output columns, reads-from and whether it was test-run) instead of the method and path table; the whole definition stays collapsed below. When the server says approval is blocked
  * (the login can change data, or was never checked) the panel shows its sentence and Approve is disabled; there is no tick box. A 409 WRITABLE_LOGIN_NOT_ALLOWED and a 400 OPERATION_KEY_REUSED are worded.
+ * Updated 2026-11-29 (build-send-email-step): a mailbox revision that turns sending on shows "Can send email as X through host:port", the sign-in sentence ("The sign-in comes from each linked project's own login, never from the workflow.") and the warning
+ * "Approving lets any workflow in a linked project send from this address."; the SMTP settings appear in the before-and-after table in plain words.
  */
 import { contributorLabels } from './wizardModel';
 import { useState } from 'react';
@@ -65,6 +67,11 @@ const FIELD_LABEL: Record<string, string> = {
   readIntent: 'Read from a read-only replica',
   costGuardMode: 'Query cost limit',
   costGuardLimit: 'Custom cost limit',
+  canSendEmail: 'Can send email',
+  smtpServer: 'SMTP server',
+  smtpPort: 'SMTP port',
+  smtpSecurity: 'SMTP security',
+  sendAs: 'Send as',
   browserPer: 'Browser per',
   screenshotOnFailure: 'Screenshot when a step fails',
   screenshotPerStep: 'Screenshot after every step',
@@ -81,7 +88,30 @@ function plainValue(field: string, value: string | null): string | null {
   if (field === 'trustServerCertificate' || field === 'readIntent') return /^true$/i.test(value) ? 'Yes' : 'No';
   if (YES_NO_FIELDS.has(field)) return /^(yes|true)$/i.test(value) ? 'Yes' : 'No';
   if (field === 'costGuardMode') return value === 'Off' ? 'Off (no limit)' : value === 'Custom' ? 'Custom' : 'Default';
+  if (field === 'canSendEmail') return /^yes$/i.test(value) ? 'Yes' : 'No';
+  if (field === 'smtpSecurity') return value === 'startTls' ? 'STARTTLS' : value === 'implicitTls' ? 'TLS' : value === 'none' ? 'None (Development only)' : value;
   return value;
+}
+
+/** The sentences the approver reads when a revision switches sending on (build-send-email-step). */
+export const SEND_SIGN_IN_TEXT = "The sign-in comes from each linked project's own login, never from the workflow.";
+export const SEND_APPROVE_WARNING = 'Approving lets any workflow in a linked project send from this address.';
+
+/**
+ * Builds the approver's sending summary from the revision changes.
+ * @param changes The revision's changed settings.
+ * @returns "Can send email as X through host:port" when the revision turns sending on or changes it while it stays on; otherwise null.
+ * @remarks Steps: read the After values of canSendEmail, sendAs, smtpServer and smtpPort; nothing when sending ends up off or the address and server are unknown.
+ */
+export function sendSummary(changes: readonly { field: string; before: string | null; after: string | null }[]): string | null {
+  const after = (field: string) => changes.find((c) => c.field === field)?.after ?? null;
+  const can = changes.find((c) => c.field === 'canSendEmail');
+  if (!can || /^no$/i.test(can.after ?? '')) return null;
+  const sendAs = after('sendAs');
+  const server = after('smtpServer');
+  if (!sendAs || !server) return null;
+  const port = after('smtpPort');
+  return `Can send email as ${sendAs} through ${server}${port ? `:${port}` : ''}`;
 }
 
 /**
@@ -103,6 +133,8 @@ function notableChange(c: { field: string; after: string | null }): string | nul
   if (c.field === 'costGuardMode' && c.after === 'Off') return 'The query cost limit is turned Off: the platform will no longer refuse very expensive queries on this connection.';
   if (c.field === 'costGuardMode' && c.after === 'Custom') return 'The query cost limit is set to a custom value instead of the platform default.';
   if (c.field === 'trustServerCertificate' && c.after !== null && /^true$/i.test(c.after)) return 'The server certificate is trusted without checks.';
+  if (c.field === 'canSendEmail' && /^yes$/i.test(c.after ?? '')) return 'This connection will be able to send email.';
+  if (c.field === 'smtpSecurity' && c.after === 'none') return 'Email is sent with no encryption (Development only).';
   return null;
 }
 
@@ -287,6 +319,15 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
                   return text ? [<li key={c.field}>{text}</li>] : [];
                 })}
               </ul>
+            </Alert>
+          </div>
+        )}
+        {sendSummary(view.revision) && (
+          <div data-testid="send-summary">
+            <Alert tone="warning" title="Sending email">
+              <p className="font-medium">{sendSummary(view.revision)}</p>
+              <p className="mt-1 text-sm">{SEND_SIGN_IN_TEXT}</p>
+              <p className="mt-1 text-sm font-medium">{SEND_APPROVE_WARNING}</p>
             </Alert>
           </div>
         )}

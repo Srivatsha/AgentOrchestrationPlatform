@@ -12,6 +12,8 @@
  * credential noun, the Review note and whether Review lists "what it will read"); the mailbox adapter is registered here.
  */
 import type { ConnectionTypeCard, WizardSaveInput } from '@/shared/api/IConnectionWizardClient';
+import type { ComponentType } from 'react';
+import type { DetailsExtraProps } from './MailboxSendBlock';
 import { browserAdapter } from './browserAdapter';
 import { mailboxAdapter } from './mailboxAdapter';
 import { relationalAdapter } from './relationalAdapter';
@@ -63,6 +65,8 @@ export interface ConnectionTypeAdapter<D = unknown> {
   noCredentialText?: string;
   /** True when the engine has no Discover step (Browser: decision B, no per-site tools). */
   skipsDiscover?: boolean;
+  /** An extra section drawn under the schema fields of Details and of a saved connection's Details tab (Mailbox: "This connection can send email"). */
+  extraSection?: ComponentType<DetailsExtraProps>;
 }
 
 /** An adapter whose details type is not known to the caller (the wizard's generic steps). */

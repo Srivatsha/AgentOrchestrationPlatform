@@ -104,6 +104,18 @@ export interface MailboxDetails {
   security: 'implicitTls' | 'startTls' | string | null;
   /** Microsoft 365 only. */
   mailboxAddress: string | null;
+  /** build-send-email-step: the SMTP sending details when "This connection can send email" is on; null or absent when off. IMAP only. */
+  send?: MailboxSendDetails | null;
+}
+
+/** The sending half of a mailbox connection (`MailboxDetails.send`); no secret member exists, the sign-in comes from each project's link. */
+export interface MailboxSendDetails {
+  smtpServer: string;
+  smtpPort: number;
+  /** startTls, implicitTls, or none (port 25, Development only). */
+  smtpSecurity: 'startTls' | 'implicitTls' | 'none' | string;
+  /** The From address of every message sent through the connection. */
+  sendAs: string;
 }
 
 /** A mailbox Test or Discover job (`MailboxJobView`). */

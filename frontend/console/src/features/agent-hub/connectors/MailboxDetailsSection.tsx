@@ -88,6 +88,7 @@ function Form({ connectionId, revision, canManage, details, card }: { connection
           <Field key={f.name} field={f} value={values[f.name] ?? ''} problem={showProblems ? problems[f.name] : undefined} scopes={null} disabled={!editable} onChange={(v) => setValues({ ...values, [f.name]: v })} />
         ))}
       </div>
+      {mailboxAdapter.extraSection && <mailboxAdapter.extraSection values={values} problems={showProblems ? problems : {}} onValues={setValues} disabled={!editable} />}
       <p className="text-xs text-ink-muted">Microsoft 365 is not available yet. The mailbox login (user name and password) stays in the vault and is picked by name in the wizard.</p>
       {notice && <Alert tone="success">{notice}</Alert>}
       {failure && <FailureAlert failure={failure} />}

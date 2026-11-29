@@ -15,6 +15,7 @@
  * "Store this login in your vault at <entry name>" with Copy and the fields. A link may be requested for a login that is not in the vault yet.
  * Updated 2026-11-27 (build-project-connections-b, B4; screen 9): step 2 shows each item's kind label (Table, View, Indexed view, Query...), lists items that wait for the connection's approval
  * disabled with "(waiting for approval)", adds an "In a workflow" card (how a picked query appears as a Run tool step with its @inputs bound), and says items added later are not given until the link is changed.
+ * Updated 2026-11-29 (build-send-email-step): a mailbox link's step 1 adds "This project may": Read email (always part of the link) and Send email; the request and change carry `allowSend`.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -88,6 +89,7 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
   const [justAdded, setJustAdded] = useState<AddedLogin | null>(null);
   const [dataScope, setDataScope] = useState<'all' | 'selected'>(existing?.dataScope === 'selected' ? 'selected' : 'all');
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set(existing?.operations ?? []));
+  const [allowSend, setAllowSend] = useState(existing?.allowSend === true);
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const requestSeq = useRef(0);
@@ -149,7 +151,8 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
     setSubmitting(true);
     setFailure(null);
     const operations = dataScope === 'selected' ? [...ticked] : [];
-    const body = { credentialAssetId: needsLogin ? loginId : null, dataScope, operations };
+    // The Send email permission is only part of a mailbox link's body (build-send-email-step); other connection types send the body they always did.
+    const body = { credentialAssetId: needsLogin ? loginId : null, dataScope, operations, ...(choices?.connectionTypeKey === 'mailbox' ? { allowSend } : {}) };
     try {
       if (mode === 'create') {
         await projectLinksClient.request({ ...body, connectionId: target.connectionId, projectId: target.projectId });
@@ -296,6 +299,22 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
                   </fieldset>
                 )}
                 {justAdded && <VaultEntryNotice created={justAdded} />}
+                {choices.connectionTypeKey === 'mailbox' && (
+                  <fieldset className="flex flex-col gap-2 rounded-md border border-line p-3" data-testid="link-permissions">
+                    <legend className="px-1 text-sm font-semibold text-ink">This project may</legend>
+                    <label className="flex items-center gap-2 text-sm text-ink">
+                      <input type="checkbox" checked disabled aria-describedby={`${idBase}-perm-hint`} />
+                      Read email
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-ink">
+                      <input type="checkbox" checked={allowSend} aria-describedby={`${idBase}-perm-hint`} onChange={(e) => setAllowSend(e.target.checked)} />
+                      Send email
+                    </label>
+                    <p id={`${idBase}-perm-hint`} className="text-xs text-ink-muted">
+                      Same as picking tables for a database link: the project gets only what is ticked. Reading email is part of every mailbox link. Sending also needs the connection itself to be approved for sending, and is approved with the link.
+                    </p>
+                  </fieldset>
+                )}
                 {!hasOps && mode === 'create' && (
                   <p className="text-sm text-ink-soft" data-testid="no-data-step">
                     {NO_SEPARATE_DATA_LINE}
@@ -316,6 +335,7 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
                         ? `${projectName || 'The project'} workflows can then use ${connectionLabel}, signing in as ${chosenLogin.name}.`
                         : `${projectName || 'The project'} workflows can then use ${connectionLabel}.`}
                     </li>
+                    {choices.connectionTypeKey === 'mailbox' && allowSend && <li>{`${projectName || 'The project'} workflows can also send email through ${connectionLabel}, using this project's own login.`}</li>}
                     <li>Other projects keep their own logins. Nothing changes for them.</li>
                     {mode === 'change' && <li>Until it is approved, runs keep using the current login and data.</li>}
                     <li>The same Credential asset can be linked to other connections too, for example one service account for a database and a mailbox.</li>
