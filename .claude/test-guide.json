@@ -1,6 +1,6 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
-  "updated": "2026-11-29T17:48:14.866Z",
+  "updated": "2026-11-29T19:14:47.034Z",
   "console": "http://localhost:5174 (main); branches are tested on http://localhost:5190 against the persistent database AgentPlatformOwnerTest",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
@@ -867,6 +867,19 @@
         "4. A performer End step set to Failed ends the item Failed (Business, not retried); a broken step ends it Failed (System) and it is retried.",
         "5. Typed reporting fields accept text: a number field takes \"12\", a boolean field takes true/false/yes/no.",
         "6. Export the queue items to CSV; the run page loop frame shows the entry line below the header and the \"n of m done\" pill clear of the line."
+      ]
+    },
+    {
+      "id": "browser-crash-retry",
+      "title": "Retry a browser step after a browser crash (step 16 item 2)",
+      "status": "master",
+      "where": "Main folder (master); restart services with scripts\\dev-services-up.ps1 and open the Console",
+      "as": "An author in a project with an approved browser connection",
+      "steps": [
+        "1. In Workflow Studio open a browser (agent or tool) step: the option \"Retry after a browser crash, even after a click\" is off by default.",
+        "2. With the option off, a browser crash before any click retries the step; after a click the step fails with a plain message and is not retried.",
+        "3. Tick the option and save: the same crash after a click retries the step once more.",
+        "4. A page (renderer) crash still fails with the resource-limit message and is not retried."
       ]
     }
   ]

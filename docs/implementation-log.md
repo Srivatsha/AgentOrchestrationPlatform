@@ -9,6 +9,10 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-29: Browser crash retry merged (8d9b4f79; queue step 16 item 2, split out to run in parallel; no migration)
+- A browser step is retried after a browser crash only while it has not submitted anything; an opt-in Studio option allows the retry even after a click. Renderer crashes stay BROWSER_RESOURCE_LIMIT (owner accepted the recommendation, 2026-11-29).
+- Merge runs on OwnerTest: AgentRunner 1252/1257 (BrowserCatalogRegistrationTests passed 4/4 with the Chromium path set; ConnectionTestAndPurgeTests collide with the running side-port Runner and passed alone in the step 13 run with it stopped; this branch does not touch them), BrowserEngine live 419/419 (memory-limit test included), AgentToolkit 437, AgentCatalog 1084 (one class passed alone), WorkflowRegistry 319; Console build clean, vitest 2921/2921.
+
 ## 2026-11-29: Studio assistant picks items by name merged (12a48f7f; step 17e; no migration)
 - The assistant sees the project's work queues, agents, tools, approved connections and assets by name only, and the Console resolves its choices to ids in the project's own lists or refuses; foreign-project names and ids are refused without echo. Built from existing reads, no new endpoint.
 - Review: Security Engineer and QA, two revision cycles plus an owner-approved exception (B1 ID-like text with spaces; H2 Unicode tag characters), final Security look Approved. After step 13 merged, the QueueId mapping was re-checked against the real registry (5 new tests).

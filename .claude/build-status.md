@@ -248,3 +248,5 @@ No chunk has received an `Escalated` verdict (a spec-level problem, not an imple
   - **S5 (`build-permission-enforcement`):** the `runs.cancel` seed (Admin, Project Owner, Author) still differs from `CanCancelRun` (Operator, Admin). §20 and the §22 "Authorization for now" bullet were left untouched for that chunk. **Resolved 2026-11-08 by `build-permission-enforcement`: `CanCancelRun` uses `runs.cancel`; Operator removed.**
   - **S6 (doc pass, small):** atlas §01 Architecture and the `ref.RunStatusCodes` description of `Dispatched` still say "event bus" for the Durable Task hub.
   - **S7 (code, `build-platform-dashboard` revision):** Cable's G1–G11 remain open in code. The amended §19 states the intended behavior and does not endorse those bugs.
+
+| browser crash retry (step 16 item 2) | 10 | MERGED to master 8d9b4f79 2026-11-29 (owner approval) | Opt-in retry after a browser crash even after a click; explicit non-submitting operations list; two revision cycles, Security and QA residuals recorded |
