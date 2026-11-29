@@ -238,7 +238,8 @@ describe('Node types tab', () => {
     expect(screen.getByTestId('node-type-terminal')).toBeInTheDocument();
     expect(screen.queryByTestId('node-type-toolkit.http')).not.toBeInTheDocument();
     fireEvent.click(within(group).getByRole('button', { name: /^Action/ }));
-    expect(await screen.findByTestId('node-type-toolkit.http')).toBeInTheDocument();
+    // Action now holds 11 types, so the list pages; agent.invoke sorts onto the first page.
+    expect(await screen.findByTestId('node-type-agent.invoke')).toBeInTheDocument();
     expect(screen.queryByTestId('node-type-terminal')).not.toBeInTheDocument();
   });
 
