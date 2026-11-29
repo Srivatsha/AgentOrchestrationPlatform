@@ -53,9 +53,14 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
     [GeneratedRegex(@"(?i:([?&](?:access_token|token|api[_-]?key|apikey|key|sig|signature|secret|password|code)=))[^&\s""'<>]+")]
     private static partial Regex QuerySecretPattern();
 
-    /// <summary>One sentence: the compiled pattern matching the password in a URL user part (scheme://user:password@host), group 1 keeping the scheme and user.</summary>
+    /// <summary>One sentence: the compiled pattern matching the password in a URL user part (scheme://user:password@host, the user may be empty), group 1 keeping the scheme and user.</summary>
     /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
-    [GeneratedRegex(@"(?i)\b([a-z][a-z0-9+.\-]*://[^/\s:@]+:)[^@\s/]+@")]
+    /// <remarks>
+    /// Steps: the password runs greedily (any character except whitespace, '"', '&lt;' and '&gt;') up to the LAST '@' of the
+    /// whitespace-delimited token, so a password holding '@' or '/' is masked whole. The cost is deliberate over-masking: a later '@'
+    /// in the path or query ("?email=a@b.com") pulls the host and path into the masked span. Leaking a password is worse than losing a host.
+    /// </remarks>
+    [GeneratedRegex(@"(?i)\b([a-z][a-z0-9+.\-]*://[^/\s:@]*:)[^\s""<>]+@")]
     private static partial Regex UrlCredentialPattern();
 
     /// <summary>One sentence: the compiled pattern matching 13-16 digit, credit-card-shaped digit runs.</summary>

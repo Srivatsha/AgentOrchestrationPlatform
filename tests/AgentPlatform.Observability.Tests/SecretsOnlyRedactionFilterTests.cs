@@ -61,6 +61,24 @@ public sealed class SecretsOnlyRedactionFilterTests
         Assert.Equal("https://svc:[REDACTED_SECRET]@db.example.com", result);
     }
 
+    /// <summary>URL passwords are masked whole for other schemes, an empty user, and passwords holding '@' or '/'; a later '@' in the query over-masks.</summary>
+    /// <remarks>Steps: run both filters over each URL; assert the exact output and that no password text survives.</remarks>
+    [Theory]
+    [InlineData("ftp://user:pass@host", "ftp://user:[REDACTED_SECRET]@host", "pass")]
+    [InlineData("https://svc:p@ss@db.example.com/x", "https://svc:[REDACTED_SECRET]@db.example.com/x", "p@ss")]
+    [InlineData("https://svc:ab/cd9Z@db.example.com/x", "https://svc:[REDACTED_SECRET]@db.example.com/x", "ab/cd9Z")]
+    [InlineData("redis://:pw0rd@cache.example.com:6379", "redis://:[REDACTED_SECRET]@cache.example.com:6379", "pw0rd")]
+    [InlineData("https://svc:S3cretPw@db.example.com/p?email=a@b.com", "https://svc:[REDACTED_SECRET]@b.com", "S3cretPw")]
+    public void UrlPasswords_AreMaskedWhole(string text, string expected, string password)
+    {
+        var secretsOnly = new SecretsOnlyRedactionFilter().Redact(text);
+        Assert.Equal(expected, secretsOnly);
+        Assert.DoesNotContain(password, secretsOnly, StringComparison.Ordinal);
+        var full = new DefaultRedactionFilter().Redact(text);
+        Assert.Equal(expected, full);
+        Assert.DoesNotContain(password, full, StringComparison.Ordinal);
+    }
+
     /// <summary>The full filter is unchanged: it still masks emails; null and empty pass through the secrets-only filter.</summary>
     /// <remarks>Steps: run both filters over an email; compare; run empty text.</remarks>
     [Fact]
