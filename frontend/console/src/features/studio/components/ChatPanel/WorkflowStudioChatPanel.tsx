@@ -22,17 +22,26 @@
 // The raw JSON block is always stripped from what the user reads, including on transcript restore.
 // Updated 2026-11-08 (build-console-design-system): the user bubble text uses the accent-ink token, and the props interface is exported for the author-only gate.
 
+// Updated 2026-11-29 (17e, assistant works by name): each turn also sends a bounded, sanitized project context (names of the open project's queues, agents, tools, approved connections and assets, never ids or values), and a proposal's by-name references are resolved to this project's own ids (or refused with a plain note) before the preview is built. A list that fails to load is left out; sending is never blocked.
+
 // Updated 2026-11-12 (build-llm-provider-settings): each turn sends the workflow's id (when it is a GUID) so usage and the provider key come from its project; a ProviderKeyMissing failure shows a friendly message linking to the project's AI keys tab.
 
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { IconSparkles } from '@/shared/ui/icons';
 import { HttpProjectClient } from '@/shared/api/HttpProjectClient';
+import { HttpAgentCatalogClient } from '@/shared/api/HttpAgentCatalogClient';
+import { HttpAssetClient } from '@/shared/api/HttpAssetClient';
+import { HttpProjectLinksClient } from '@/shared/api/HttpProjectLinksClient';
+import { HttpQueueClient } from '@/shared/api/HttpQueueClient';
+import { HttpToolCatalogClient } from '@/shared/api/HttpToolCatalogClient';
 import type { IProjectClient } from '@/shared/api/IProjectClient';
 import { HttpChatSessionsClient, isGuid, type ChatSessionMessage, type IChatSessionsClient } from '../../api/chatSessionsClient';
 import type { ChatMessage, IWorkflowStudioChatClient } from '../../api/workflowStudioChatClient';
 import { subscribeAiPrompts } from '../../domain/aiEditing/aiPromptBus';
 import { describeAiOperations, validateSelection } from '../../domain/aiEditing/aiEditPreview';
+import { EMPTY_PROJECT_CONTEXT_DATA, buildProjectContext, resolveNamedReferences, type ReferenceNote } from '../../domain/aiEditing/projectContext';
+import { loadProjectContextData, type ProjectContextClients } from './projectContextLoader';
 import { describeNodeTypesForPrompt, extractAiOperations, validateAiOperations, type AiGraphOperation } from '../../domain/aiEditing/aiWorkflowEditParser';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { WorkflowGraph } from '../../domain/types';
@@ -44,6 +53,13 @@ import { useChatSessions } from './useChatSessions';
 
 const defaultSessionsClient = new HttpChatSessionsClient();
 const defaultProjectClient = new HttpProjectClient();
+const defaultContextClients: ProjectContextClients = {
+  queues: new HttpQueueClient(),
+  agents: new HttpAgentCatalogClient(),
+  tools: new HttpToolCatalogClient(),
+  links: new HttpProjectLinksClient(),
+  assets: new HttpAssetClient(),
+};
 
 export interface WorkflowStudioChatPanelProps {
   /** The chat client - injected so tests can supply a fake. */
@@ -66,6 +82,8 @@ export interface WorkflowStudioChatPanelProps {
   sessionsClient?: IChatSessionsClient;
   /** Project client for share candidates. Defaults to the real HTTP client. */
   projectClient?: IProjectClient;
+  /** Read clients for the project context (queues, agents, tools, connection links, assets). Defaults to the real HTTP clients. */
+  contextClients?: ProjectContextClients;
 }
 
 /** A pending/decided set of AI-proposed changes attached to a transcript entry. */
@@ -75,6 +93,8 @@ interface ProposalState {
   readonly selected: readonly number[];
   readonly status: ProposalStatus;
   readonly appliedSummary?: string;
+  /** What the by-name resolver did: references it resolved and ones it refused (with the reason). */
+  readonly notes: readonly ReferenceNote[];
 }
 
 /** One rendered turn. `kind` distinguishes plain replies/user turns from an error or a change-proposal card, each styled differently. */
@@ -112,6 +132,7 @@ export function WorkflowStudioChatPanel({
   currentUserId,
   sessionsClient = defaultSessionsClient,
   projectClient = defaultProjectClient,
+  contextClients = defaultContextClients,
 }: WorkflowStudioChatPanelProps) {
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [draft, setDraft] = useState('');
@@ -166,10 +187,15 @@ export function WorkflowStudioChatPanel({
 
     try {
       const availableNodeTypesDescription = describeNodeTypesForPrompt(nodeTypesRef.current);
+      // The project's named things, loaded fresh for this turn. Never blocks: a failed list is just omitted.
+      const contextData = projectId ? await loadProjectContextData(contextClients, projectId).catch(() => null) : null;
+      const projectContext = contextData ? buildProjectContext(contextData) : '';
       // The workflow id is sent only when it is a real GUID (a new, unsaved workflow has none), so usage is attributed to its project.
-      const result = isGuid(workflowId)
-        ? await client.sendTurn(graphJsonRef.current, history, availableNodeTypesDescription, sessionAtSend, workflowId)
-        : await client.sendTurn(graphJsonRef.current, history, availableNodeTypesDescription, sessionAtSend);
+      const result = projectContext
+        ? await client.sendTurn(graphJsonRef.current, history, availableNodeTypesDescription, sessionAtSend, isGuid(workflowId) ? workflowId : null, projectContext)
+        : isGuid(workflowId)
+          ? await client.sendTurn(graphJsonRef.current, history, availableNodeTypesDescription, sessionAtSend, workflowId)
+          : await client.sendTurn(graphJsonRef.current, history, availableNodeTypesDescription, sessionAtSend);
       if (result.kind !== 'replied') {
         const keyMissing = result.code === 'ProviderKeyMissing';
         appendIfStillActive((prev) => [
@@ -192,7 +218,11 @@ export function WorkflowStudioChatPanel({
       if (extraction.kind === 'invalid') {
         entries.push({ role: 'assistant', content: `I proposed a graph change but it didn't check out, so nothing was applied: ${extraction.errors.join(' ')}`, kind: 'error' });
       } else if (extraction.kind === 'operations' && extraction.operations.length > 0) {
-        const validated = validateAiOperations(extraction.operations, graphRef.current, nodeTypesRef.current);
+        // Resolve by-name references against this project's own lists BEFORE validating or previewing; refused ones are dropped and noted.
+        // Fail closed: with no project, or lists that could not be built, the resolver still runs against an empty context, so any by-name or by-id property is refused.
+        const resolved = resolveNamedReferences(extraction.operations, contextData ?? EMPTY_PROJECT_CONTEXT_DATA, graphRef.current);
+        const operations = resolved.operations;
+        const validated = validateAiOperations(operations, graphRef.current, nodeTypesRef.current);
         if (validated.kind === 'invalid') {
           entries.push({ role: 'assistant', content: `I proposed a graph change but it didn't check out, so nothing was applied: ${validated.errors.join(' ')}`, kind: 'error' });
         } else {
@@ -201,10 +231,11 @@ export function WorkflowStudioChatPanel({
             content: 'Proposed changes',
             kind: 'proposal',
             proposal: {
-              operations: extraction.operations,
-              descriptions: describeAiOperations(extraction.operations, graphRef.current, nodeTypesRef.current),
-              selected: extraction.operations.map((_, i) => i),
+              operations,
+              descriptions: describeAiOperations(operations, graphRef.current, nodeTypesRef.current),
+              selected: operations.map((_, i) => i),
               status: 'pending',
+              notes: resolved.notes,
             },
           });
         }
@@ -316,6 +347,7 @@ export function WorkflowStudioChatPanel({
                 selected={selectedSet}
                 status={proposal.status}
                 appliedSummary={proposal.appliedSummary}
+                notes={proposal.notes}
                 selectionResult={validateSelection(proposal.operations, selectedSet, graph, nodeTypes)}
                 allResult={validateSelection(proposal.operations, allIndexes, graph, nodeTypes)}
                 onToggle={(changeIndex) => toggleChange(index, changeIndex)}

@@ -50,6 +50,7 @@ public sealed class EfQueueMaintenanceService : IQueueMaintenanceService, IQueue
 
     /// <summary>The single recovery statement (see this file's header). Internal so tests can read the real text.</summary>
     internal const string RecoverSql = @"
+DECLARE @recovered TABLE (ItemId UNIQUEIDENTIFIER, QueueId UNIQUEIDENTIFIER, TenantId UNIQUEIDENTIFIER, ProjectId UNIQUEIDENTIFIER, StatusId TINYINT);
 UPDATE i
 SET i.RetryCount = i.RetryCount + 1,
     i.StatusId = CASE WHEN i.RetryCount + 1 < q.MaxRetries THEN @NewStatusId ELSE @AbandonedStatusId END,
@@ -58,6 +59,7 @@ SET i.RetryCount = i.RetryCount + 1,
     i.EndedAt = CASE WHEN i.RetryCount + 1 < q.MaxRetries THEN NULL ELSE @Now END,
     i.ExceptionMessage = CASE WHEN i.RetryCount + 1 < q.MaxRetries THEN @RetriedReason ELSE @AbandonedReason END
 OUTPUT inserted.ItemId, inserted.QueueId, q.TenantId, q.ProjectId, inserted.StatusId
+INTO @recovered (ItemId, QueueId, TenantId, ProjectId, StatusId)
 FROM queues.QueueItems i
 JOIN queues.WorkQueues q ON q.QueueId = i.QueueId
 WHERE i.StatusId = @InProgressStatusId
@@ -67,7 +69,8 @@ WHERE i.StatusId = @InProgressStatusId
         SELECT 1
         FROM queues.QueueItemRuns l
         JOIN execution.RunHistory r ON r.RunId = l.RunId AND r.TenantId = q.TenantId AND r.TriggerId = l.TriggerId
-        WHERE l.ItemId = i.ItemId AND l.ClaimedAt = i.StartedAt);";
+        WHERE l.ItemId = i.ItemId AND l.ClaimedAt = i.StartedAt);
+SELECT ItemId, QueueId, TenantId, ProjectId, StatusId FROM @recovered;";
 
     private readonly QueuesDbContext _db;
     private readonly TimeProvider _timeProvider;

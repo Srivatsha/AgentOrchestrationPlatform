@@ -112,7 +112,7 @@ public sealed class RuleTests
         Assert.DoesNotContain("ACME-42", text, StringComparison.Ordinal);
     }
 
-    /// <summary>Completed with a successful output completes the item; the item output holds only the run id and attempt.</summary>
+    /// <summary>Completed with a successful output completes the item; the item output is the new OutputData shape with only v and outcome (nothing declared).</summary>
     [Fact]
     public void Outcome_CompletedAndSucceeded_IsSuccess()
     {
@@ -120,7 +120,8 @@ public sealed class RuleTests
         Assert.True(outcome.Succeeded);
         Assert.Null(outcome.FailureMessage);
         using var doc = JsonDocument.Parse(outcome.OutputJson!);
-        Assert.Equal(2, doc.RootElement.GetProperty("attempt").GetInt32());
+        Assert.Equal(1, doc.RootElement.GetProperty("v").GetInt32());
+        Assert.Equal("Successful", doc.RootElement.GetProperty("outcome").GetString());
         Assert.Equal(2, doc.RootElement.EnumerateObject().Count());
     }
 
@@ -129,14 +130,18 @@ public sealed class RuleTests
     public void Outcome_CompletedWithNoOutput_IsSuccess() =>
         Assert.True(QueueOutcomeMapper.Map(Run("Completed")).Succeeded);
 
-    /// <summary>The Runner records a run that ended on a failing terminal node as Completed with Succeeded=false: the item must fail.</summary>
+    /// <summary>The Runner records a run that ended on a failing End step as Completed with Succeeded=false and the End step's declared failure: the item must fail as a Business failure.</summary>
     [Fact]
     public void Outcome_CompletedButNotSucceeded_FailsTheItem()
     {
-        var outcome = QueueOutcomeMapper.Map(Run("Completed", "{\"FinalNodeId\":\"reject\",\"Succeeded\":false,\"OutputSummary\":\"Invoice total does not match the purchase order\"}"));
+        var outcome = QueueOutcomeMapper.Map(Run("Completed", "{\"FinalNodeId\":\"reject\",\"Succeeded\":false,\"OutputSummary\":\"Invoice total does not match the purchase order\",\"OutputPayloadJson\":\"{\\\"queueDeclared\\\":true,\\\"queueFailure\\\":{\\\"reasonCode\\\":\\\"BUSINESS_FAILED\\\"}}\"}"));
         Assert.False(outcome.Succeeded);
-        Assert.Contains("Invoice total does not match", outcome.FailureMessage, StringComparison.Ordinal);
-        Assert.Contains("node reject", outcome.FailureMessage, StringComparison.Ordinal);
+        // A failing End step is a Business failure: it is not retried, and with no message in queueFailure it carries the default code and message (not the run's summary).
+        Assert.Equal("Business", outcome.Category);
+        Assert.Equal("BUSINESS_FAILED", outcome.ReasonCode);
+        Assert.False(outcome.AllowRetry);
+        Assert.Equal(QueueOutcomeKind.Failed, outcome.Kind);
+        Assert.Contains("stopped this item on purpose", outcome.FailureMessage, StringComparison.Ordinal);
         Assert.EndsWith("[run 33333333-3333-3333-3333-333333333333]", outcome.FailureMessage, StringComparison.Ordinal);
     }
 

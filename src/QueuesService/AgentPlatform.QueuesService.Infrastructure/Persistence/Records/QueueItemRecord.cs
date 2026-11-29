@@ -63,4 +63,22 @@ public sealed class QueueItemRecord
 
     /// <summary>The most recent failure's message, once <c>FailAsync</c> is called at least once.</summary>
     public string? ExceptionMessage { get; set; }
+
+    /// <summary>The author's grouping text of one dispatch (build-queue-dispatch), or null.</summary>
+    public string? BatchId { get; set; }
+
+    /// <summary>The run whose Add to queue step created the item, or null for any other source (build-queue-dispatch).</summary>
+    public Guid? AddedByRunId { get; set; }
+
+    /// <summary>The step key of that run's step (idempotency key with the run and queue), or null.</summary>
+    public string? AddedByNodeKey { get; set; }
+
+    /// <summary>How many dispatch hops produced the item, or null when no run added it.</summary>
+    public byte? DispatchDepth { get; set; }
+
+    /// <summary>Where the item came from and its input reporting fields, as JSON written once at add (EF never updates it); null for items added before migration 0076.</summary>
+    public string? InputMetadata { get; set; }
+
+    /// <summary>The attempts history and summary, as JSON written by the queue consumer; null until the first claim.</summary>
+    public string? AttemptsData { get; set; }
 }

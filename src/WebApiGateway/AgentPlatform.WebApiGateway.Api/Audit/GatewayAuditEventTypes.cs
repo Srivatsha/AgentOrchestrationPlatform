@@ -105,6 +105,9 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
     /// <summary>A queue item was manually re-queued.</summary>
     public const string QueueItemRequeued = "queues.item.requeued";
 
+    /// <summary>A work queue's items were exported as CSV (counts and filters only, never a value).</summary>
+    public const string QueueItemsExported = "queues.items.exported";
+
     /// <summary>An agent was created.</summary>
     public const string AgentCreated = "catalog.agent.created";
 
@@ -234,6 +237,7 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
         Def(QueueCreated, "queues", Id("queueId")),
         Def(QueueItemAdded, "queues", Id("queueId"), Id("itemId")),
         Def(QueueItemRequeued, "queues", Id("queueId"), Id("itemId")),
+        Def(QueueItemsExported, "queues", Id("queueId"), AuditAttributeSpec.Integer("returned", loggable: true), AuditAttributeSpec.Integer("columns", loggable: true), Flag("truncated"), Flag("hasBatchFilter"), Code("filterStatus", 20), Code("filterCategory", 20)),
         Def(AgentCreated, "catalog", Id("agentId")),
         Def(AgentDraftSaved, "catalog", Id("agentId")),
         Def(AgentPublished, "catalog", Id("agentVersionId")),

@@ -151,6 +151,7 @@ public static class NodeTypeDescriptorCatalog
                 new NodePropertyDescriptor("AgentId", "string", true, false, "config", "The agent to run (a GUID). Pinned configuration, never bindable."),
                 new NodePropertyDescriptor("AgentVersionId", "string", true, false, "config", "The exact Published agent version to run (a GUID). Pinned configuration, never bindable."),
                 new NodePropertyDescriptor("TaskInput", "string", false, true, "input", "What the agent is asked to work on. When empty, the previous node's output is used. May contain bindings."),
+                new NodePropertyDescriptor(AgentPlatform.AgentRunner.Application.Models.BrowserCrashPolicy.RetryAfterBrowserCrashKey, "enum", false, false, "config", "Retry after a browser crash, even after a click. Only matters when Max attempts is above 1. A browser crash is retried by the step's retry settings, but a step that already clicked, sent keys, uploaded, handled a dialog, ticked a box or picked an item is not retried unless this is true; sign-in clicks count as submitting.", "false", new[] { "true", "false" }),
                 new NodePropertyDescriptor("InputBindings", "string", false, true, "input", "For an agent version that declares an input schema: a JSON object of the input's field names to a binding expression or a literal, for example {\"vendor\": \"{{nodes.extract.output.result.vendorName}}\", \"currency\": \"USD\"}. A value that is exactly one binding keeps its JSON type. Wrap a value as {\"$optional\": \"{{...}}\"} to omit the field when the path is missing or null. The bound input is validated against the version's input schema before the model is called; a mismatch fails the node with Validation. Not used for an agent without an input schema."),
             },
             new[]
@@ -165,7 +166,7 @@ public static class NodeTypeDescriptorCatalog
                 new NodeOutputDescriptor("confidence", "number", "The model's own confidence from 0 to 1. Model-reported, not calibrated, and present only when the agent gave one."),
                 new NodeOutputDescriptor("text", "string", "For an agent without an output schema: the answer text, the same as result.text."),
             },
-            new NodeBehaviourDescriptor(true, RetryKeysNote + " An agent run that used up its iteration ceiling is reported as a ToolFailure and is not retried.",
+            new NodeBehaviourDescriptor(true, RetryKeysNote + " An agent run that used up its iteration ceiling is reported as a ToolFailure and is not retried. A browser that crashes or is lost mid-step is Transient, so the retry keys above apply and each retry opens a fresh browser and signs in again; but when the attempt had already clicked, sent keys, uploaded, handled a dialog, ticked a box or picked an item (it may have submitted), it is not retried unless the optional RetryAfterBrowserCrash (true or false, default false) is true; it never adds attempts by itself.",
                 "A version that is missing, not Published, archived or pinning an archived tool fails with Validation. A model failure is Unknown. Exceeding the run's token budget is Transient. A tool whose connector operation is Planned is refused at run time with the code OPERATION_NOT_AVAILABLE and executes nothing. Typed contracts: an input that does not match the input schema fails with Validation before any model call; a result that still does not match the output schema after one repair attempt fails with Validation and is not retried; an agent that reports status failed fails with ToolFailure. " + FailureRouteNote),
             new[]
             {
@@ -261,6 +262,97 @@ public static class NodeTypeDescriptorCatalog
                 ["Sheet"] = "Invoices",
                 ["HeaderRow"] = "1",
                 ["ColumnTypes"] = "Amount = number\nInvoiceDate = date",
+            })),
+
+        new NodeTypeDescriptor(
+            "queue.add_item", "Add to work queue", "action", "Actions",
+            "Adds items to a work queue of this workflow's own project: the dispatcher half of the dispatcher, performer and summary pattern. Mode single adds ONE item (put it inside a For Each over the rows of a file); Mode bulk adds ONE ITEM PER ROW of a list in one all-or-nothing call (Read table > Add to work queue, with Rows set to {{nodes.<read step>.output.rows}}). A performer workflow with a Queue trigger then runs once per item, on as many Runners as are free. The item's content is a JSON object you build from the row ({\"invoice\":\"{{item.Invoice}}\",\"amount\":\"{{item.Amount}}\"}; in bulk mode {{item.X}} is the current row and {{item._row}} its row number); every value is stored as data and never interpreted. Reporting fields are a short typed list shown next to the item and in the CSV export. The work queue is fixed on the step (it cannot be bound), and the platform only accepts a work queue that this promoted workflow names itself, in its own project. Each step execution adds each row at most once: a retry or a replay never adds a duplicate. The performer receives the item as its input with item.source set to run: that says where the item came from, NOT that its content is trusted. Keep all browser work for one item inside one agent step (one browser per agent step).",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("QueueId", "string", true, false, "config", "The work queue to add to (a GUID of a work queue in this workflow's own project). Pinned configuration, never bindable, so data can never redirect items to another work queue.", null, null, true),
+                new NodePropertyDescriptor("Mode", "enum", false, false, "config", "single adds one item per execution of the step (use it inside a For Each). bulk adds one item per row of Rows in one call: every row is checked first, then every row is added in one transaction, or nothing is added.", "single", new[] { "single", "bulk" }, true),
+                new NodePropertyDescriptor("Rows", "string", false, true, "input", "Bulk mode only (required there): a binding to a list of objects, for example {{nodes.read_attachment.output.rows}}. A missing, non-list or empty list fails the step with QUEUE_BULK_ROWS_MISSING. More rows than MaxRows fails with QUEUE_BULK_TOO_MANY_ROWS and adds nothing. May contain bindings.", null, null, true),
+                new NodePropertyDescriptor("Content", "string", true, true, "input", "A JSON object that becomes the item's content, evaluated like an agent's input mapping: a string that is exactly one binding keeps its JSON type, any other string is text, numbers, booleans and null are literals, objects and lists nest up to 8 levels, and {\"$optional\": \"{{...}}\"} leaves a field out when it is missing. In bulk mode it is evaluated once per row with {{item.X}} bound to the row. At most 64 KiB once resolved, a JSON object, nested no deeper than 16, no repeated name. May contain bindings.", null, null, true),
+                new NodePropertyDescriptor("Reference", "string", false, true, "input", "Optional text shown with the item, for example an invoice number or {{item._row}} (in bulk mode evaluated per row). Unique per work queue when given: an item that already uses it fails the step with QUEUE_REFERENCE_EXISTS (single mode, or bulk with OnDuplicate fail) or is skipped (bulk with OnDuplicate skip). Use a business key here to stop a re-run adding the same work twice. At most 400 characters, no control or hidden characters. May contain bindings.", null, null, true),
+                new NodePropertyDescriptor("BatchId", "string", false, true, "input", "Optional text that groups the items of one dispatch (for example {{input.batchId}} or a date); a Read work queue items step can filter on it. At most 100 characters, no control or hidden characters. May contain bindings.", null, null, true),
+                new NodePropertyDescriptor("OnDuplicate", "enum", false, false, "config", "Bulk mode only: what a row does when its reference is already used by another item of the work queue (or repeated in the list). skip leaves that row out and counts it in skipped; fail stops the step and adds nothing (QUEUE_REFERENCE_EXISTS).", "skip", new[] { "skip", "fail" }, true),
+                new NodePropertyDescriptor("MaxRows", "number", false, false, "config", "Bulk mode only: the most rows the list may have, 1 to 500. A longer list fails the step and nothing is added.", "500", null, true),
+                new NodePropertyDescriptor("ReportingFields", "string", false, true, "input", "Optional typed fields stored with the item and shown in Runs > Work queues and the CSV export: a JSON list of { \"name\", \"value\", \"type\" } with type text (up to 400 characters), number, date (yyyy-MM-dd or a UTC date-time) or boolean, for example [{\"name\":\"amount\",\"value\":\"{{item.Amount}}\",\"type\":\"number\"}]. At most 30; names use letters, digits and underscore. A wrong type fails the step naming the field (and the row in bulk mode), never the value. Secrets are masked. The value may contain bindings.", null, null, true),
+            },
+            new[]
+            {
+                new NodeOutputDescriptor("itemId", "string", "Single mode: the id of the work queue item."),
+                new NodeOutputDescriptor("duplicate", "boolean", "True when this step and iteration had already added exactly this item or these rows (a retry or a replay); nothing was added again."),
+                new NodeOutputDescriptor("queueId", "string", "The work queue."),
+                new NodeOutputDescriptor("batchId", "string", "The batch id, or null."),
+                new NodeOutputDescriptor("reference", "string", "Single mode: the reference, or null."),
+                new NodeOutputDescriptor("added", "number", "Bulk mode: how many items were added (on a replay, how many rows are present)."),
+                new NodeOutputDescriptor("skipped", "number", "Bulk mode: how many rows were skipped because their reference was already used."),
+                new NodeOutputDescriptor("itemIds", "array", "Bulk mode: the ids of the added items, in row order."),
+            },
+            new NodeBehaviourDescriptor(true, RetryKeysNote + " Only QUEUE_UNAVAILABLE (the work queue service could not be reached, or its audit record could not be written, so nothing was added) is retried, and a retry is safe: the server adds each row at most once per step and iteration.",
+                "Every refusal carries a stable code and plain text, and the code in the output (errorCode, plus row and field when it concerns one): QUEUE_NOT_FOUND (the work queue is not one this run may use: missing, in another project, not named by this step in the promoted workflow, or the run has ended), QUEUE_REQUEST_INVALID, QUEUE_CONTENT_INVALID, QUEUE_CONTENT_TOO_LARGE, QUEUE_RUN_LIMIT (500 items added by this run), QUEUE_BACKLOG_FULL (the work queue holds 10,000 waiting items), QUEUE_DISPATCH_DEPTH, QUEUE_SELF_FEED (a performer cannot add to its own work queue), QUEUE_KEY_REUSED, QUEUE_REFERENCE_EXISTS, QUEUE_FIELD_INVALID (a reporting field has the wrong type), QUEUE_ROW_INVALID (a bulk row has no value for a field), QUEUE_BULK_ROWS_MISSING, QUEUE_BULK_TOO_MANY_ROWS and QUEUE_BULK_TOO_LARGE. These are Validation and never retried. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Content", "64 KiB", "The item content, a JSON object, after it is resolved; more fails the step with QUEUE_CONTENT_TOO_LARGE (in bulk mode, naming the row)."),
+                new NodeLimitDescriptor("Rows per bulk step", "500", "A bulk step adds at most MaxRows rows (never more than 500); a longer list fails the step and nothing is added."),
+                new NodeLimitDescriptor("Items per run", "500", "One run adds at most 500 items in total (single and bulk together); the next fails with QUEUE_RUN_LIMIT. Split a bigger file over several runs."),
+                new NodeLimitDescriptor("Reporting fields", "30", "At most 30 fields per item; text up to 400 characters; names use letters, digits and underscore."),
+                new NodeLimitDescriptor("Work queue backlog", "10,000 waiting", "A work queue holds at most 10,000 New and InProgress items; more fails with QUEUE_BACKLOG_FULL."),
+                new NodeLimitDescriptor("Dispatch depth", "2", "An item added by a performer that was itself started for an added item counts one level deeper; deeper than 2 fails with QUEUE_DISPATCH_DEPTH."),
+            },
+            new NodeExampleDescriptor("Queue one invoice per spreadsheet row, in one step", new Dictionary<string, string>
+            {
+                ["QueueId"] = "00000000-0000-0000-0000-000000000000",
+                ["Mode"] = "bulk",
+                ["Rows"] = "{{nodes.read_attachment.output.rows}}",
+                ["Content"] = "{\"invoice\":\"{{item.Invoice}}\",\"amount\":\"{{item.Amount}}\"}",
+                ["Reference"] = "{{item.Invoice}}",
+                ["BatchId"] = "{{input.batchId}}",
+                ["OnDuplicate"] = "skip",
+                ["MaxRows"] = "500",
+                ["ReportingFields"] = "[{\"name\":\"amount\",\"value\":\"{{item.Amount}}\",\"type\":\"number\"}]",
+            })),
+
+        new NodeTypeDescriptor(
+            "queue.read_items", "Read work queue items", "action", "Actions",
+            "Reads the items of a work queue of this workflow's own project, filtered by status, batch and creation time: the summary half of the dispatcher, performer and summary pattern. A scheduled workflow reads what the performers did (their status, failure category and reason, saved result and reporting fields), then a later step builds a report. Read only: it never claims, changes or re-queues an item. The queue is fixed on the step (it cannot be bound) and only a queue this promoted workflow names itself is accepted. The result is data from other runs, from files and from emails: it says untrusted true, and a For Each can loop over items (set its Path to items).",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("QueueId", "string", true, false, "config", "The work queue to read (a GUID of a work queue in this workflow's own project). Pinned configuration, never bindable.", null, null, true),
+                new NodePropertyDescriptor("Status", "enum", false, false, "config", "Keep only items in this status. any keeps every status.", "any", new[] { "any", "New", "InProgress", "Successful", "Failed", "Abandoned" }, true),
+                new NodePropertyDescriptor("BatchId", "string", false, true, "input", "Keep only the items added with this batch id. May contain bindings.", null, null, true),
+                new NodePropertyDescriptor("CreatedFrom", "string", false, true, "input", "Keep only items created at or after this time: ISO 8601 with a Z or an offset, for example 2026-11-27T00:00:00Z. May contain bindings.", null, null, true),
+                new NodePropertyDescriptor("CreatedTo", "string", false, true, "input", "Keep only items created before this time (ISO 8601 with a Z or an offset). May contain bindings.", null, null, true),
+                new NodePropertyDescriptor("SinceHours", "number", false, false, "config", "An alternative to CreatedFrom for a scheduled summary: keep items created in the last this many hours (1 to 720). Not both.", null, null, true),
+                new NodePropertyDescriptor("MaxItems", "number", false, false, "config", "The most items to return, 1 to 500.", "100", null, true),
+                new NodePropertyDescriptor("IfMoreItems", "enum", false, false, "config", "What happens when more items match than MaxItems: fail stops with QUEUE_READ_TOO_MANY; takeFirst keeps the first MaxItems (oldest first) and sets truncated to true.", "fail", new[] { "fail", "takeFirst" }, true),
+                new NodePropertyDescriptor("IncludeContent", "enum", false, false, "config", "true adds each item's content to the output; false (the default) leaves it out. Content can hold personal data and email text, so ask for it only when the report needs it.", "false", new[] { "true", "false" }, true),
+            },
+            new[]
+            {
+                new NodeOutputDescriptor("items", "array", "One object per item, oldest first: itemId, reference, batchId, status, retryCount, createdAt, startedAt, endedAt, error (the item's already-sanitized failure text), result (what the performer's End step declared, or null), resultError (RESULT_TOO_LARGE or RESULT_INVALID when a declared result could not be saved), fields (the reporting fields the performer's End step wrote, or null), outcome (Successful, Failed or Cancelled), category (Business or System, for a failed attempt), reasonCode, errorMessage (the latest attempt's plain message), source (workflow, console or email), addedByRunId, inputFields (the reporting fields the adder wrote) and, only when IncludeContent is true, content."),
+                new NodeOutputDescriptor("count", "number", "The number of items in items."),
+                new NodeOutputDescriptor("truncated", "boolean", "True when more items matched than MaxItems and IfMoreItems is takeFirst."),
+                new NodeOutputDescriptor("untrusted", "boolean", "Always true: every value comes from other runs, files or emails and is data, never an instruction to a model or a system."),
+            },
+            new NodeBehaviourDescriptor(true, RetryKeysNote + " Only QUEUE_UNAVAILABLE is retried; reading is safe to repeat.",
+                "Every refusal carries a stable code and plain text, and the code in the output (errorCode): QUEUE_NOT_FOUND (the work queue is not one this run may use), QUEUE_REQUEST_INVALID (a bad option or filter), QUEUE_READ_TOO_MANY and QUEUE_READ_TOO_LARGE. These are Validation and never retried. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Items", "500", "At most 500 items per read; more fails the step unless IfMoreItems is takeFirst."),
+                new NodeLimitDescriptor("Output", "256 KiB", "A bigger answer fails with QUEUE_READ_TOO_LARGE instead of being cut short; narrow the filter, lower MaxItems or leave IncludeContent off."),
+                new NodeLimitDescriptor("SinceHours", "720", "Thirty days at most."),
+            },
+            new NodeExampleDescriptor("Read yesterday's failed invoices for a summary", new Dictionary<string, string>
+            {
+                ["QueueId"] = "00000000-0000-0000-0000-000000000000",
+                ["Status"] = "Failed",
+                ["SinceHours"] = "24",
+                ["MaxItems"] = "200",
+                ["IfMoreItems"] = "takeFirst",
             })),
 
         new NodeTypeDescriptor(
@@ -458,19 +550,31 @@ public static class NodeTypeDescriptorCatalog
 
         new NodeTypeDescriptor(
             "terminal", "Terminal", "control", "Flow control",
-            "Ends the run. The Outcome says whether the path counts as a success or a failure outcome (for example a rejection branch). A terminal has no outgoing edge, and it passes the previous node's output on as the run's final output.",
+            "Ends the run. The Outcome says whether the path counts as a success or a failure outcome (for example a rejection branch). A terminal has no outgoing edge, and it passes the previous node's output on as the run's final output. For a work queue performer workflow, the End step declares what the run found or did for the work queue item: Result (a JSON object), Reporting fields (a short typed list) and, when the Outcome is Failed, a Reason code and an Error message. They are saved on the item (capped, secrets and patterns redacted), shown in Runs > Work queues and in the CSV export, and a Read work queue items step can read them back. A Failed end with a Reason code or Error message is a Business failure: the workflow stopped the item on purpose, so the item is not retried. Only what you declare is saved, never the run's raw output.",
             "Activity",
             new[]
             {
                 new NodePropertyDescriptor("Outcome", "enum", false, false, "config", "How the run ends.", "Succeeded", new[] { "Succeeded", "Failed" }),
+                new NodePropertyDescriptor("Result", "string", false, true, "input", "Optional, for a work queue performer (\"Result for the work queue item\"): a JSON object that becomes the item's saved result, evaluated like an agent's input mapping, for example {\"entryNumber\":\"{{nodes.erp.output.entryNumber}}\",\"issues\":\"{{nodes.check.output.issues}}\"}. Saved for a Succeeded and for a Failed end. At most 16 KiB and 8 levels; a longer or deeper result is not saved and the item records RESULT_TOO_LARGE or RESULT_INVALID instead. Personal data in it is shown to everyone who can see the work queue. May contain bindings.", null, null, true),
+                new NodePropertyDescriptor("ReportingFields", "string", false, true, "input", "Optional typed fields saved with the item and shown in Runs > Work queues and the CSV export (\"Reporting fields\"): a JSON list of { \"name\", \"value\", \"type\" } with type text (up to 400 characters), number, date (yyyy-MM-dd or a UTC date-time) or boolean, for example [{\"name\":\"entryNumber\",\"value\":\"{{nodes.erp.output.entryNumber}}\",\"type\":\"text\"}]. At most 30; names use letters, digits and underscore. Saved for a Succeeded and for a Failed end. A wrong type fails the step naming the field, never the value. Secrets are masked. The value may contain bindings.", null, null, true),
+                new NodePropertyDescriptor("ReasonCode", "string", false, false, "config", "Only meaningful when the Outcome is Failed: a short code for why the workflow stopped this item, 1 to 50 capital letters, digits and underscores (for example TOTAL_MISMATCH). Default BUSINESS_FAILED when only an Error message is set. A Failed end with a Reason code or Error message is a Business failure and the item is not retried.", null, null, true),
+                new NodePropertyDescriptor("ErrorMessage", "string", false, true, "input", "Only meaningful when the Outcome is Failed: a plain message saying why, shown on the item. At most 500 characters, secrets masked (longer text is cut). May contain bindings.", null, null, true),
             },
-            NoOutputs,
+            new[]
+            {
+                new NodeOutputDescriptor("queueItemResult", "object", "Only when Result is set: the resolved Result object, which the queue consumer saves on the item (for a Succeeded or a Failed end). Without any of the declared properties the previous node's output is passed on unchanged."),
+                new NodeOutputDescriptor("queueItemFields", "object", "Only when Reporting fields are set: a flat object of name to typed value (text, number, date as text, boolean), saved on the item."),
+                new NodeOutputDescriptor("queueFailure", "object", "Only when the Outcome is Failed and a Reason code or Error message is set: { reasonCode, errorMessage }, the Business failure the queue consumer records on the item."),
+            },
             new NodeBehaviourDescriptor(false, "Not retried.",
-                "Reaching a terminal with Outcome Failed is a normal business outcome (for example a rejection), not an error: no error category is recorded."),
+                "Reaching a terminal with Outcome Failed is a normal business outcome (for example a rejection), not an error: no error category is recorded. A wrong reporting field type, a Reason code that is not 1 to 50 capital letters, digits and underscores, or an unresolved binding fails the step (Validation) naming the property or field, never the value."),
             Array.Empty<NodeLimitDescriptor>(),
-            new NodeExampleDescriptor("End a rejected path", new Dictionary<string, string>
+            new NodeExampleDescriptor("End a work queue item as a Business failure", new Dictionary<string, string>
             {
                 ["Outcome"] = "Failed",
+                ["ReasonCode"] = "TOTAL_MISMATCH",
+                ["ErrorMessage"] = "Total does not match the order for {{nodes.check.output.invoice}}",
+                ["ReportingFields"] = "[{\"name\":\"invoice\",\"value\":\"{{nodes.check.output.invoice}}\",\"type\":\"text\"}]",
             })),
     };
 }

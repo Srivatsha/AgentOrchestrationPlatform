@@ -38,12 +38,19 @@ public sealed record WorkflowStudioChatMessageHttpRequest(string Role, string Co
 /// reads the project from the tenant's workflow definition, so a project id is never accepted from the client.
 /// A missing or other-tenant workflow is 404. Without it, the chat session's project (if a SessionId is given) is used.
 /// </param>
+/// <param name="ProjectContext">
+/// Optional (17e, 2026-11-29): the NAMES of the open project's work queues, agents, tools, approved connections and assets, built by the Console
+/// from lists it already loads. Treated as untrusted data: capped, its delimiter marker neutralized, and appended to the system prompt in a block
+/// that tells the model it is data only. It carries no authority, grants no access and is never stored. Absent or blank: the prompt is unchanged.
+/// </param>
+// Updated 2026-11-29 (17e): optional ProjectContext, documented on the controller's block builder (DATA ONLY: names of things in the project).
 public sealed record WorkflowStudioChatHttpRequest(
     string WorkflowGraphJson,
     IReadOnlyList<WorkflowStudioChatMessageHttpRequest> Messages,
     string? AvailableNodeTypesDescription = null,
     Guid? SessionId = null,
-    Guid? WorkflowId = null);
+    Guid? WorkflowId = null,
+    string? ProjectContext = null);
 
 /// <summary>
 /// The response body. Always HTTP 200 when the Gateway pipeline itself ran (ILlmGateway.CompleteAsync

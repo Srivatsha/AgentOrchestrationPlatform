@@ -357,7 +357,11 @@ public sealed class WorkflowReplayTests
             // forward verbatim from ApprovedDecision - {"decisionField":"...","matched":false}
             // (DecisionNodeExecutor.cs) - proving the "Approved?" decision itself evaluated the
             // real human decision correctly.
-            Assert.Contains("\"matched\":false", output.OutputPayloadJson);
+            // Since queue dispatch (step 13) an End step that ends Failed writes the queue declaration instead of carrying the previous output
+            // forward: {"queueDeclared":true,"queueFailure":{...}} (TerminalNodeExecutor). The decision itself is proven by the final node id
+            // assertion above (the Rejected terminal is reached only when "Approved?" evaluated the human decision as not matched).
+            Assert.Contains("\"queueDeclared\":true", output.OutputPayloadJson);
+            Assert.Contains("\"queueFailure\"", output.OutputPayloadJson);
         }
 
         // REVISION CYCLE 1 (Nebula §1, the blocking finding on this test's own proof): the

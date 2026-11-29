@@ -78,6 +78,7 @@ public static class PlatformTelemetryServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Singleton<DistributedContextPropagator>(propagator));
         OtelSdk.SetDefaultTextMapPropagator(new OtelTraceContextPropagator());
         services.TryAddSingleton<IRedactionFilter, DefaultRedactionFilter>();
+        services.TryAddSingleton<ISecretsOnlyRedactionFilter, SecretsOnlyRedactionFilter>(); // queue item data only (emails kept)
         services.AddSingleton<IHostedService>(sp => new TelemetryStartupDiagnostics(options, sp.GetRequiredService<ILogger<TelemetryStartupDiagnostics>>()));
         // The exporters' own HttpClients log every request header (including the OTLP api key) at Trace through Microsoft.Extensions.Http. A
         // provider-neutral AddFilter does not hold under NLog (its provider-specific rules win), so the logging handlers are REMOVED from those

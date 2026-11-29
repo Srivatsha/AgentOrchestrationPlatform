@@ -244,7 +244,8 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
             : _sessions.Registry.TryGet(bound.SessionId, binding, out var byHandle) ? byHandle : null;
         if (found is null)
         {
-            return Refused(call, BrowserErrorCodes.SessionLost);
+            // A browser that was lost (crash, process exit, disconnect) and already closed is a platform fault the node retry policy handles; any other miss is model-recoverable.
+            return _sessions.Registry.WasLost(bound.SessionId, binding) ? Failed(call, BrowserErrorCodes.SessionLost) : Refused(call, BrowserErrorCodes.SessionLost);
         }
 
         if (found.RevisionId != audit.RevisionId)

@@ -20,6 +20,8 @@ export interface FlowEdgeData {
   readonly to: string;
   /** This edge closes a loop (points back against the flow); it is routed underneath the flow. */
   readonly loop?: boolean;
+  /** Route this line around an area between its ends, along this lane (see `RouteOptions.bypass`); a For Each's exit line uses it to pass the frame. */
+  readonly bypass?: { readonly lane: number };
   /** Run view only: whether the watched run travelled this edge. Absent when no run is shown. */
   readonly runState?: 'taken' | 'untaken';
 }
@@ -30,6 +32,11 @@ export interface FlowEdgeStyle {
   readonly label?: string;
   /** Where the label sits: the middle of the line (default) or near the source. */
   readonly labelPosition?: 'middle' | 'source';
+  /**
+   * Which side of the line the label sits on. 'before' is above a horizontal run and to the left of a vertical one; 'after' is below and to the right.
+   * Default: above a horizontal run, to the right of a vertical one. A host uses it to keep a label off a frame the line runs beside.
+   */
+  readonly labelSide?: 'before' | 'after';
   /** Any CSS colour or `var(...)` for the line and arrowhead. */
   readonly color?: string;
   /** Colour of the label; defaults to the line colour. */
@@ -78,7 +85,7 @@ export interface FlowEdgeProps {
  * 5. A selected edge with `onReconnectStart` shows a handle on each end.
  */
 export function FlowEdge({ edge, from, to, direction, style, isSelected, onSelect, onReconnectStart, isBeingReconnected = false, className = '', hops }: FlowEdgeProps) {
-  const route = routeEdge({ from, to, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk, hops });
+  const route = routeEdge({ from, to, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk, hops, bypass: edge.bypass });
   const defaultColor = isSelected ? 'var(--flow-accent, #2563eb)' : 'var(--flow-edge-color, #64748b)';
   const color = style.color ?? (edge.runState === 'untaken' ? 'var(--flow-edge-muted, #94a3b8)' : defaultColor);
   const width = style.width ?? (edge.runState === 'taken' ? 3 : edge.runState === 'untaken' ? 1.25 : isSelected ? 3 : 1.5);
@@ -87,6 +94,11 @@ export function FlowEdge({ edge, from, to, direction, style, isSelected, onSelec
   const labelAtSource = style.labelPosition === 'source';
   const labelPoint = labelAtSource ? route.sourceLabelPoint : route.labelPoint;
   const labelHorizontal = labelAtSource ? route.sourceLabelHorizontal : route.labelHorizontal;
+  // Label spot: above (horizontal run) or right (vertical run) by default; `labelSide` flips it to the other side of the line.
+  const labelBelowOrLeft = style.labelSide === 'after' ? labelHorizontal : style.labelSide === 'before' ? !labelHorizontal : false;
+  const labelX = labelHorizontal ? labelPoint.x : labelBelowOrLeft ? labelPoint.x - 8 : labelPoint.x + 8;
+  const labelY = labelHorizontal ? (labelBelowOrLeft ? labelPoint.y + 16 : labelPoint.y - 6) : labelPoint.y + 4;
+  const labelAnchor = labelHorizontal ? 'middle' : labelBelowOrLeft ? 'end' : 'start';
 
   return (
     <g
@@ -111,9 +123,9 @@ export function FlowEdge({ edge, from, to, direction, style, isSelected, onSelec
       <polygon points={route.arrow.points} fill={color} stroke={color} strokeWidth={1} strokeLinejoin="round" data-testid={`edge-arrow-${edge.id}`} />
       {style.label && (
         <text
-          x={labelHorizontal ? labelPoint.x : labelPoint.x + 8}
-          y={labelHorizontal ? labelPoint.y - 6 : labelPoint.y + 4}
-          textAnchor={labelHorizontal ? 'middle' : 'start'}
+          x={labelX}
+          y={labelY}
+          textAnchor={labelAnchor}
           fill={labelColor}
           style={{ fontSize: 'var(--flow-label-size, 12px)', fontFamily: 'var(--flow-font, inherit)' }}
           data-testid={`edge-label-${edge.id}`}

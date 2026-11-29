@@ -41,6 +41,8 @@ public sealed class PlatformRouteEnumerationTests : IClassFixture<AuthAndHealthI
         ["GET api/v1/projects/{}/members"] = NoViewCode,
         ["GET api/v1/queues"] = NoViewCode,
         ["GET api/v1/queues/{}/items"] = NoViewCode,
+        ["GET api/v1/queues/{}/items/{}"] = "Same access as listing the queue's items (queue dispatch, step 13): no *.view code exists for queues; the queue's project gate and the tenant filter decide, and an unreachable item is the same 404 as a missing one.",
+        ["GET api/v1/queues/{}/items/export"] = "Same access as listing the queue's items (queue dispatch, step 13): the project gate decides, an unreachable queue is the same 404, the export is audited before any byte is written (required audit) and never carries a secret.",
         ["GET api/v1/assets"] = NoViewCode,
         ["GET api/v1/personas"] = NoViewCode,
         ["GET api/v1/personas/assigned/{}"] = NoViewCode,
