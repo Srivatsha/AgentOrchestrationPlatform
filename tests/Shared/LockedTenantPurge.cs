@@ -1,0 +1,71 @@
+// File: LockedTenantPurge.cs
+// Removes the workflow, run, approval and asset rows a test left in a LOCKED fixed tenant (Test Settings or Test Isolation), so the tenant is empty again for the next
+// holder (queue step 16, owner 2026-11-29). FixedTestData.LockAsync resets a tenant's projects, memberships, quotas, settings and persona grants, but not these rows
+// (an immutable published version cannot be deleted by anybody, so the lock cannot promise to remove everything); a test that holds the lock and creates drafts, runs
+// and approval tasks calls PurgeAsync at the end (and at the start, to clear what a crashed holder left). Each statement runs on its own and a refusal (a guard
+// trigger, an immutable version) is traced as a warning, never thrown, so the test's own result is not hidden. It only ever receives the id of a tenant the caller
+// holds the lock for; it never touches a tenant a test does not own exclusively. Shared by every test project that links it (like TestDatabase.cs); it needs only
+// Microsoft.Data.SqlClient and TestDatabase.cs.
+
+using Microsoft.Data.SqlClient;
+
+/// <summary>Deletes workflow, run, approval and asset rows of a tenant the caller holds the fixed-test-data lock for.</summary>
+internal static class LockedTenantPurge
+{
+    private static readonly string[] Statements =
+    {
+        "DELETE FROM observability.CostLedger WHERE TenantId = @T;",
+        "DELETE r FROM queues.QueueItemRuns r JOIN queues.QueueItems i ON i.ItemId = r.ItemId JOIN queues.WorkQueues q ON q.QueueId = i.QueueId WHERE q.TenantId = @T;",
+        "DELETE i FROM queues.QueueItems i JOIN queues.WorkQueues q ON q.QueueId = i.QueueId WHERE q.TenantId = @T;",
+        "DELETE FROM queues.WorkQueues WHERE TenantId = @T;",
+        "DELETE f FROM registry.TriggerFireLog f JOIN registry.Triggers t ON t.TriggerId = f.TriggerId JOIN registry.WorkflowDefinitions w ON w.WorkflowId = t.WorkflowId WHERE w.TenantId = @T;",
+        "DELETE t FROM registry.Triggers t JOIN registry.WorkflowDefinitions w ON w.WorkflowId = t.WorkflowId WHERE w.TenantId = @T;",
+        "DELETE FROM artifacts.ArtifactAccessLog WHERE TenantId = @T;",
+        "DELETE FROM artifacts.Artifacts WHERE TenantId = @T;",
+        "DELETE FROM artifacts.TenantArtifactSettings WHERE TenantId = @T;",
+        "DELETE s FROM hitl.SlaEscalations s JOIN hitl.ApprovalTasks a ON a.ApprovalTaskId = s.ApprovalTaskId JOIN execution.RunHistory r ON r.RunId = a.RunId WHERE r.TenantId = @T;",
+        "DELETE n FROM hitl.NotificationLog n JOIN hitl.ApprovalTasks a ON a.ApprovalTaskId = n.ApprovalTaskId JOIN execution.RunHistory r ON r.RunId = a.RunId WHERE r.TenantId = @T;",
+        "DELETE a FROM hitl.ApprovalTasks a JOIN execution.RunHistory r ON r.RunId = a.RunId WHERE r.TenantId = @T;",
+        "DELETE ri FROM execution.RunInputs ri JOIN execution.RunHistory r ON r.RunId = ri.RunId WHERE r.TenantId = @T;",
+        "DELETE ro FROM execution.RunOutputs ro JOIN execution.RunHistory r ON r.RunId = ro.RunId WHERE r.TenantId = @T;",
+        "DELETE rc FROM execution.RunCancellationRequests rc JOIN execution.RunHistory r ON r.RunId = rc.RunId WHERE r.TenantId = @T;",
+        "UPDATE execution.RunHistory SET RerunOfRunId = NULL WHERE TenantId = @T AND RerunOfRunId IS NOT NULL;",
+        "DELETE FROM execution.RunHistory WHERE TenantId = @T;",
+        "DELETE ph FROM registry.PromotionHistory ph JOIN registry.WorkflowDefinitions w ON w.WorkflowId = ph.WorkflowId WHERE w.TenantId = @T;",
+        "DELETE wp FROM registry.WorkflowPromotions wp JOIN registry.WorkflowDefinitions w ON w.WorkflowId = wp.WorkflowId WHERE w.TenantId = @T;",
+        "DELETE v FROM registry.WorkflowVersions v JOIN registry.WorkflowDefinitions w ON w.WorkflowId = v.WorkflowId WHERE w.TenantId = @T;",
+        "DELETE FROM registry.WorkflowDefinitions WHERE TenantId = @T;",
+        "DELETE FROM assets.Assets WHERE TenantId = @T;",
+    };
+
+    /// <summary>Runs every purge statement against one locked tenant.</summary>
+    /// <param name="tenantId">Test Settings or Test Isolation, whose lock the caller holds.</param>
+    /// <returns>A task that completes when every statement ran or was refused.</returns>
+    /// <exception cref="ArgumentException">The tenant is not one of the two lockable fixed tenants.</exception>
+    /// <remarks>Steps: 1. Refuse any tenant other than Test Settings and Test Isolation. 2. Open one connection. 3. Run each statement; a SqlException is traced as a warning and the next statement still runs.</remarks>
+    public static async Task PurgeAsync(Guid tenantId)
+    {
+        if (tenantId != FixedTestData.TestSettings && tenantId != FixedTestData.TestIsolation)
+        {
+            throw new ArgumentException("Only the Test Settings and Test Isolation tenants can be purged.", nameof(tenantId));
+        }
+
+        await using var connection = new SqlConnection(TestDatabase.ConnectionString());
+        await connection.OpenAsync().ConfigureAwait(false);
+        foreach (var statement in Statements)
+        {
+            try
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = statement;
+                command.CommandTimeout = 120;
+                command.Parameters.AddWithValue("@T", tenantId);
+                await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+            }
+            catch (SqlException ex)
+            {
+                System.Diagnostics.Trace.TraceWarning($"Locked-tenant purge statement refused (SQL error {ex.Number}): {ex.Message}");
+            }
+        }
+    }
+}
