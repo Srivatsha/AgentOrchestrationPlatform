@@ -9,6 +9,12 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-29: Studio assistant picks items by name merged (12a48f7f; step 17e; no migration)
+- The assistant sees the project's work queues, agents, tools, approved connections and assets by name only, and the Console resolves its choices to ids in the project's own lists or refuses; foreign-project names and ids are refused without echo. Built from existing reads, no new endpoint.
+- Review: Security Engineer and QA, two revision cycles plus an owner-approved exception (B1 ID-like text with spaces; H2 Unicode tag characters), final Security look Approved. After step 13 merged, the QueueId mapping was re-checked against the real registry (5 new tests).
+- Merge runs on OwnerTest: Console build clean, vitest 2917 (5 first-run failures in 4 unrelated files passed alone, 114/114); WebApiGateway 1490/1508, 14 passed alone; the 4 left (EfPlatformMetricsService x2, LinkLoginCheckHttp, CredentialLoginsHttp) are shared-data and live side-port collisions in classes 17e does not touch, the same classes that passed alone in the step 13 merge run with the side-port app stopped. AgentRunner not required (no Runner or orchestration change).
+- Residuals H1, H3, H4, S7 recorded in platform-status.
+
 ## 2026-11-29: Queue step 13 (queue dispatch) merged (49cffffd; migrations 0075-0077)
 - Merged with owner approval ("merge whichever is ready") after an owner-approved fix batch: run page loop frame entry line enters below the frame header and the "n of m done" pill sits clear of the line (geometry tests); URL password masking runs to the last `@` and covers an empty user (R1, R2, R4 tests; scheme-less forms documented as R3; over-masks a URL with a port and a later `@`, by choice); IdentityAccess expected service codes for 0075.
 - Full suites on AgentPlatformOwnerTest: AgentRunner 1224/1229, Observability 53, IdentityAccess 49/52, QueuesService 121, QueueConsumer 140, WorkflowRegistry 319, AgentCatalog 1081/1084, AgentHarness 87, AssetsService 104, BrowserEngine 317 (live skipped), CredentialBroker 338/348, EmailIntake 158/164, TabularFiles 298, Audit 96, RelationalEngine 787 (Live excluded), PlatformApi 127/135, WebApiGateway 1483/1495; Console build clean, vitest 2819/2825 with one worker crash.
