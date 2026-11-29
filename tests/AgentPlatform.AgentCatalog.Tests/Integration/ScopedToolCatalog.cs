@@ -132,8 +132,7 @@ internal sealed class ScopedToolReader : IToolCatalogReader
     /// <param name="projectId">The project filter.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The world's tools.</returns>
-    public async Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken) =>
-        (await _inner.ListAsync(tenantId, projectId, cancellationToken)).Where(t => _scope.Owns(t.ToolId)).Select(Strip).ToList();
+    public Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken) => OwnedAsync(tenantId, projectId, false, cancellationToken);
 
     /// <summary>Reads one tool of the world (a tool the world did not create is not found).</summary>
     /// <param name="tenantId">The tenant.</param>
@@ -157,8 +156,37 @@ internal sealed class ScopedToolReader : IToolCatalogReader
     /// <param name="includeArchived">True to include archived tools.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The world's tools.</returns>
-    public async Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, bool includeArchived, CancellationToken cancellationToken) =>
-        (await _inner.ListAsync(tenantId, projectId, includeArchived, cancellationToken)).Where(t => _scope.Owns(t.ToolId)).Select(Strip).ToList();
+    public Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, bool includeArchived, CancellationToken cancellationToken) => OwnedAsync(tenantId, projectId, includeArchived, cancellationToken);
+
+    /// <summary>Builds the list from the world's own tools only: one read per tool of the world, never a scan of the whole (large) shared tenant.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="projectId">The project filter: null keeps every project's tools; a project keeps tenant-wide tools and that project's.</param>
+    /// <param name="includeArchived">True to include archived tools.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The world's tools in this tenant, with the prefix removed from names.</returns>
+    /// <remarks>Steps: 1. For each tool id the world created, read the tool through the real reader (another tenant's tool reads as missing). 2. Keep it when the project and archive filters allow. 3. Order by name, as the real list does.</remarks>
+    private async Task<IReadOnlyList<ToolSummary>> OwnedAsync(Guid tenantId, Guid? projectId, bool includeArchived, CancellationToken cancellationToken)
+    {
+        var list = new List<ToolSummary>();
+        foreach (var toolId in _scope.ToolIds)
+        {
+            var detail = await _inner.GetToolAsync(tenantId, toolId, cancellationToken);
+            if (detail is null)
+            {
+                continue;
+            }
+
+            var tool = detail.Tool;
+            if ((projectId is not null && tool.ProjectId is not null && tool.ProjectId != projectId) || (!includeArchived && tool.ArchivedAt is not null))
+            {
+                continue;
+            }
+
+            list.Add(Strip(tool));
+        }
+
+        return list.OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
+    }
 
     /// <summary>A page of the whole tenant is not part of the template tests' view.</summary>
     /// <param name="tenantId">Ignored.</param>

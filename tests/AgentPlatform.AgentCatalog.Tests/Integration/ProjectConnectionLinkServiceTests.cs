@@ -169,7 +169,7 @@ public sealed class ProjectConnectionLinkServiceTests : SettingsTenantTests
 
             await ActivateRevisionAsync(revision, W.Checker);
             await SetActivePointerAsync(c);
-            return new Conn(c, d, scope ?? string.Empty, "conn-" + c.ToString("N"));
+            return new Conn(c, d, scope ?? string.Empty, await TextValueAsync("SELECT Name FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", c)));
         }
 
         /// <summary>Creates an Active SQL Server connection with a Relational pair.</summary>
