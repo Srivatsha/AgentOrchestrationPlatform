@@ -70,15 +70,18 @@ public sealed class BrowserCrashPolicyTests
     public void OptIn_BadValue_Throws(string raw)
     {
         var ex = Assert.Throws<InvalidOperationException>(() => BrowserCrashPolicy.ReadOptIn(new Dictionary<string, string> { [BrowserCrashPolicy.RetryAfterBrowserCrashKey] = raw }));
-        Assert.Equal($"Property 'RetryAfterBrowserCrash' must be true or false, but was '{raw}'.", ex.Message);
+        Assert.Equal("The node property RetryAfterBrowserCrash must be true or false.", ex.Message);
+        Assert.DoesNotContain(raw, ex.Message);
     }
 
-    /// <summary>A very long bad value is cut to 40 characters in the message.</summary>
+    /// <summary>A long bad value is never echoed: the message is the same fixed text.</summary>
     [Fact]
-    public void OptIn_LongBadValue_IsCut()
+    public void OptIn_LongBadValue_IsNotEchoed()
     {
-        var ex = Assert.Throws<InvalidOperationException>(() => BrowserCrashPolicy.ReadOptIn(new Dictionary<string, string> { [BrowserCrashPolicy.RetryAfterBrowserCrashKey] = new string('x', 100) }));
-        Assert.Equal($"Property 'RetryAfterBrowserCrash' must be true or false, but was '{new string('x', 40)}...'.", ex.Message);
+        var raw = new string('x', 100);
+        var ex = Assert.Throws<InvalidOperationException>(() => BrowserCrashPolicy.ReadOptIn(new Dictionary<string, string> { [BrowserCrashPolicy.RetryAfterBrowserCrashKey] = raw }));
+        Assert.Equal("The node property RetryAfterBrowserCrash must be true or false.", ex.Message);
+        Assert.DoesNotContain("xxx", ex.Message);
     }
 
     /// <summary>

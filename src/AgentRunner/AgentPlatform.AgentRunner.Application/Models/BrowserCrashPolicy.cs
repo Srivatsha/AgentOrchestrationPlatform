@@ -68,7 +68,7 @@ public static class BrowserCrashPolicy
     /// <param name="properties">The node's property bag.</param>
     /// <returns>True only when the key is "true" (any case); false when absent or empty.</returns>
     /// <exception cref="InvalidOperationException">The value is neither true nor false: surfaced as a Validation failure, because a typo would otherwise silently mean "do not retry".</exception>
-    /// <remarks>Steps: absent or blank is false; "true" or "false" (trimmed, any case) is that value; anything else throws naming the key and echoing the value (cut to 40 characters; it is an author-typed flag, never a secret).</remarks>
+    /// <remarks>Steps: absent or blank is false; "true" or "false" (trimmed, any case) is that value; anything else throws naming the key and the allowed values only; the bad value is never echoed.</remarks>
     public static bool ReadOptIn(IReadOnlyDictionary<string, string> properties)
     {
         if (!properties.TryGetValue(RetryAfterBrowserCrashKey, out var raw) || string.IsNullOrWhiteSpace(raw))
@@ -81,7 +81,7 @@ public static class BrowserCrashPolicy
             return value;
         }
 
-        throw new InvalidOperationException($"Property '{RetryAfterBrowserCrashKey}' must be true or false, but was '{(raw.Length > 40 ? raw[..40] + "..." : raw)}'.");
+        throw new InvalidOperationException($"The node property {RetryAfterBrowserCrashKey} must be true or false.");
     }
 
     /// <summary>The sentence added to the last-attempt message when the attempt had already submitted.</summary>
