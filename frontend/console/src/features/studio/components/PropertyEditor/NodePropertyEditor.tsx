@@ -29,6 +29,7 @@ import { AgentInputEditor } from './AgentInputEditor';
 import { AgentPinPicker } from './AgentPinPicker';
 import { BindingPicker } from './BindingPicker';
 import { ConnectorOperationPicker } from './ConnectorOperationPicker';
+import { EmailSendEditor } from './EmailSendEditor';
 import { ReadTableEditor } from './ReadTableEditor';
 import { ToolArgumentsEditor } from './ToolArgumentsEditor';
 import { ToolPinPicker } from './ToolPinPicker';
@@ -321,8 +322,10 @@ export function NodePropertyEditor({ node, definition, isStart, onPropertyChange
   const outputSchema = definition?.getOutputSchema?.(node);
   const entries = Object.entries(schema).filter(([key, field]) => field.picker !== 'connector' && field.picker !== 'connectorOperation' && (definition?.isPropertyApplicable?.(node, key, { agentContracts }) ?? true));
   const hasConnectorPicker = Object.values(schema).some((field) => field.picker === 'connector');
-  const inputFields = entries.filter(([, field]) => field.role === 'input');
-  const configFields = entries.filter(([, field]) => field.role === 'config');
+  // Send email: one grouped form (schema hint `picker: 'email'`) replaces the Input and Config sections.
+  const hasEmailForm = Object.values(schema).some((field) => field.picker === 'email');
+  const inputFields = hasEmailForm ? [] : entries.filter(([, field]) => field.role === 'input');
+  const configFields = hasEmailForm ? [] : entries.filter(([, field]) => field.role === 'config');
   const outputEntries = outputSchema ? Object.entries(outputSchema) : [];
 
   return (
@@ -341,6 +344,8 @@ export function NodePropertyEditor({ node, definition, isStart, onPropertyChange
       </div>
 
       {hasConnectorPicker && <ConnectorOperationPicker node={node} onPropertyChange={onPropertyChange} />}
+
+      {hasEmailForm && <EmailSendEditor node={node} onPropertyChange={onPropertyChange} graph={graph} registry={registry} assets={assets} agentContracts={agentContracts} projectId={projectId} />}
 
       {inputFields.length > 0 && (
         <div className="flex flex-col gap-3" data-testid="node-property-input-section">

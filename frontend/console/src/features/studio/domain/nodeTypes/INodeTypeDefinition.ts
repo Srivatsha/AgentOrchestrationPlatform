@@ -67,7 +67,7 @@ export interface JsonSchemaProperty {
   readonly requiredMessage?: string;
   /** 'file' adds the file quick picks (first email attachment, the current loop item's file) to this property's binding picker. */
   readonly quickPicks?: 'file';
-  readonly picker?: 'agent' | 'agentVersion' | 'connector' | 'connectorOperation' | 'tool' | 'toolVersion' | 'toolArguments' | 'agentInput' | 'table' | 'tableOption';
+  readonly picker?: 'agent' | 'agentVersion' | 'connector' | 'connectorOperation' | 'tool' | 'toolVersion' | 'toolArguments' | 'agentInput' | 'table' | 'tableOption' | 'email' | 'emailOption';
 }
 
 /** A node type's full property schema: one entry per property key. */
