@@ -55,7 +55,7 @@ export interface JsonSchemaProperty {
    * (a JSON Schema object, for example Map Data's OutputSchemaJson). The editor then checks the syntax as you type
    * and, for a schema, offers the property-list form. The server re-validates both when the workflow is saved.
    */
-  readonly format?: 'json' | 'jsonSchema';
+  readonly format?: 'json' | 'jsonSchema' | 'checkbox';
   /** True when this property names a Credential Broker scope: the editor offers Credential assets here (and only here) and fills in the asset's scope name. The secret is never shown or substituted. */
   readonly credentialScope?: boolean;
   /**

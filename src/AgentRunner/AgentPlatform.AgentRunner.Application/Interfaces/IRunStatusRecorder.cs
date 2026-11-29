@@ -21,4 +21,22 @@ public interface IRunStatusRecorder
     /// <param name="yieldToPaused">Set by the retry path (a Retrying write, or the Running write at the start of attempt 2 or later). Such a write leaves a Paused row alone, so a parallel branch that is retrying cannot hide a sibling branch that is still waiting on an approval. The resume-from-event Running write leaves this false.</param>
     /// <returns><see langword="true"/> if a row changed; <see langword="false"/> when the run has no row (a sub-workflow), or is already final, or already had that status. A replayed or retried call is therefore harmless.</returns>
     Task<bool> RecordAsync(string orchestrationInstanceId, RecordedRunStatus status, string? outputPayloadJson, CancellationToken cancellationToken, bool yieldToPaused = false);
+
+    /// <summary>
+    /// Records a FINAL status together with the failure the run ended on (build-run-failure-status), so
+    /// <c>execution.RunOutputs.ErrorCategory</c> and <c>ErrorDetail</c> are filled for a run that stopped on a failed step.
+    /// </summary>
+    /// <param name="orchestrationInstanceId">The engine instance id, which is the RunId for a top-level run; anything that is not a GUID is ignored.</param>
+    /// <param name="status">The final status to record.</param>
+    /// <param name="outputPayloadJson">The run's recorded output; the first output recorded for a run wins.</param>
+    /// <param name="errorCategory">The failure category (at most 50 characters), or null.</param>
+    /// <param name="errorDetail">The failed step's own message, already shortened to its first line and capped; never a secret or a stack trace. Or null.</param>
+    /// <param name="cancellationToken">Propagates cancellation.</param>
+    /// <returns>As <see cref="RecordAsync"/>.</returns>
+    /// <remarks>
+    /// A default member so an implementation that predates it (a test double, say) keeps compiling: by default the failure
+    /// columns are dropped and this is exactly <see cref="RecordAsync"/>. The SQL recorder overrides it.
+    /// </remarks>
+    Task<bool> RecordFinalAsync(string orchestrationInstanceId, RecordedRunStatus status, string? outputPayloadJson, string? errorCategory, string? errorDetail, CancellationToken cancellationToken) =>
+        RecordAsync(orchestrationInstanceId, status, outputPayloadJson, cancellationToken);
 }

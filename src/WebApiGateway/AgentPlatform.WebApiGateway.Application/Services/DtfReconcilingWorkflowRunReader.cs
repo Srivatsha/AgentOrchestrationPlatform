@@ -50,7 +50,10 @@ public sealed class DtfReconcilingWorkflowRunReader : IWorkflowRunReader
         var (run, outputPayloadJson) = await ReconcileAsync(runId, tenantId, cancellationToken).ConfigureAwait(false);
         var details = await _listStore.GetDetailsAsync(runId, tenantId, cancellationToken).ConfigureAwait(false);
 
-        return new RunSummary(run.RunId, run.Status, run.WorkflowVersionId, run.StartedAt, run.CompletedAt, outputPayloadJson, details);
+        // A run that ended Failed on a named step carries it in its output; surface it as its own fields (build-run-failure-status).
+        var failure = run.Status == Domain.Enums.RunStatus.Failed ? RunFailureReader.FromOutput(outputPayloadJson) : null;
+
+        return new RunSummary(run.RunId, run.Status, run.WorkflowVersionId, run.StartedAt, run.CompletedAt, outputPayloadJson, details, Failure: failure);
     }
 
     /// <inheritdoc />

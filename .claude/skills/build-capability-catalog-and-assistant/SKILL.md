@@ -65,5 +65,15 @@ description: Tier 10 — one capability catalog answering "what can this project
 ## Parked into this chunk (owner, 2026-11-18)
 - **Studio assistant sees project assets.** Studio's Assets and Queues tabs were removed (`b9d93d63`) on the understanding that the assistant discovers them. Today it cannot: asked about an asset binding, it asks the author for the exact name. Give the Studio assistant the selected project's and tenant's asset names and types (and queue names) from the catalog, never values, so it can propose `{{assets.<Name>}}` bindings itself. Covered by a test where the assistant proposes a binding to an existing asset by name.
 
+## Owner decisions, 2026-11-28: assistant speed-up and prompt library
+Evidence: on the step 13 side-port run, the Studio assistant built an "Add to work queue" chain but asked the owner to paste the queue's id, which no screen shows. It sees only the graph.
+- **Part 1 (step 17, before the demo) adds one narrow item:** the Studio assistant receives the selected project's capabilities by name (work queues, agents, tools, approved connections, asset names and types, never values). When it proposes a step whose setting is an id picked by name (queue, agent version, tool version, connection), it names the item and the Console resolves the name to the id within that project, or refuses with a plain message. The model never invents or receives cross-project ids. Test: the assistant builds Add to work queue with the project's queue chosen by name.
+- **Part 2 (step 19, after the demo) absorbs `build-prompt-library` for the assistant:**
+  - a new prompt kind, "Studio assistant", using the prompt library's versioning and second-person publish;
+  - the assistant's own instructions become platform-operator data (no hardcoded prompt text);
+  - a tenant layer is added on top, published by a second person and recorded per session;
+  - starter prompts appear as one-click buttons in the assistant panel and open a process blueprint (step 18.5) where one fits.
+  - No separate "assistant prompt library".
+
 ## Isolation
-- Branch `feat/capability-catalog`, worktree `C:\wt\capcat`, database `AgentPlatformCapCat`, ports 74xx. Follow `CLAUDE.md` and `.claude/agent-working-rules.md`. Every migration-tool run passes `--connection-string`. Specialists in the foreground. Status docs not edited on the branch.
+- Branch `feat/capability-catalog`, worktree `C:\wt\capcat`, database `AgentPlatformOwnerTest` only (never create a database), side ports per `CLAUDE.md`. Follow `CLAUDE.md` and `.claude/agent-working-rules.md`. Every migration-tool run passes `--connection-string`. Specialists in the foreground. Status docs not edited on the branch.

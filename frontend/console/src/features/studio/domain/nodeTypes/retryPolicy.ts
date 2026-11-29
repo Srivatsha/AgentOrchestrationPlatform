@@ -67,3 +67,20 @@ export function validateRetryPolicy(node: GraphNode, typeId: string): Validation
 
   return issues;
 }
+
+/**
+ * The optional "Continue if this step fails" property the action node types expose (build-run-failure-status).
+ * Matches the server descriptor's ContinueOnFailure exactly: enum "true"/"false", default "false", not required, config,
+ * not bindable. Stored as the string the Runner reads; the property panel renders it as a checkbox (format 'checkbox').
+ */
+export const CONTINUE_ON_FAILURE_SCHEMA: JsonSchema = {
+  ContinueOnFailure: {
+    type: 'enum',
+    title: 'Continue if this step fails',
+    role: 'config',
+    default: 'false',
+    enumValues: ['true', 'false'],
+    format: 'checkbox',
+    description: 'If this step fails, the run carries on along its Always path instead of stopping.',
+  },
+};

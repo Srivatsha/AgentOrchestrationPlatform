@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-28T06:21:28.060Z",
+  "lastUpdated": "2026-11-28T23:04:06.442Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -3420,6 +3420,87 @@
       "status": "Completed",
       "startedAt": "2026-11-28T03:00:00.000Z",
       "completedAt": "2026-11-28T06:21:28.060Z"
+    },
+    {
+      "name": "Backend Architect (run failure)",
+      "type": "architect",
+      "chunk": "build-run-failure-status",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T06:00:00.000Z",
+      "completedAt": "2026-11-28T07:30:33.221Z"
+    },
+    {
+      "name": "Backend Dev (run failure)",
+      "type": "middleware-api-agent",
+      "chunk": "build-run-failure-status",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T06:00:00.000Z",
+      "completedAt": "2026-11-28T07:30:33.221Z"
+    },
+    {
+      "name": "UI Dev (run failure)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-run-failure-status",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T06:00:00.000Z",
+      "completedAt": "2026-11-28T07:30:33.221Z"
+    },
+    {
+      "name": "QA Engineer (run failure)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-run-failure-status",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T06:00:00.000Z",
+      "completedAt": "2026-11-28T07:30:33.221Z"
+    },
+    {
+      "name": "Backend Architect (queue dispatch)",
+      "type": "architect",
+      "chunk": "build-queue-dispatch",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T06:00:00.000Z",
+      "completedAt": "2026-11-28T23:04:06.442Z"
+    },
+    {
+      "name": "Backend Dev (queue dispatch)",
+      "type": "middleware-api-agent",
+      "chunk": "build-queue-dispatch",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T06:00:00.000Z",
+      "completedAt": "2026-11-28T07:36:14.324Z"
+    },
+    {
+      "name": "Security Engineer (queue dispatch)",
+      "type": "security-agent",
+      "chunk": "build-queue-dispatch",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T06:00:00.000Z",
+      "completedAt": "2026-11-28T07:36:14.324Z"
+    },
+    {
+      "name": "UI Dev (queue dispatch)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-queue-dispatch",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T16:00:00.000Z",
+      "completedAt": "2026-11-28T23:04:06.442Z"
+    },
+    {
+      "name": "QA Engineer (queue dispatch)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-queue-dispatch",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T16:00:00.000Z",
+      "completedAt": "2026-11-28T23:04:06.442Z"
     }
   ]
 }

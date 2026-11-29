@@ -59,11 +59,14 @@ public sealed class RedactingWorkflowRunReader : IWorkflowRunReader
         }
 
         var masker = await BuildMaskerAsync(runId, tenantId, cancellationToken).ConfigureAwait(false);
+        // The failure line is shown on its own, so it is masked and redacted like the output: the reason is withheld (null) when it cannot be cleaned.
+        var failure = run.Failure is null ? null : run.Failure with { Reason = Clean(run.Failure.Reason, masker), StepName = Clean(run.Failure.StepName, masker) ?? run.Failure.StepId };
         var output = Clean(run.OutputPayloadJson, masker);
         var input = Clean(run.Details?.InputPayloadJson, masker);
         return run with
         {
             OutputPayloadJson = output,
+            Failure = failure,
             OutputWithheld = run.OutputWithheld || (!string.IsNullOrEmpty(run.OutputPayloadJson) && output is null),
             InputWithheld = run.InputWithheld || (!string.IsNullOrEmpty(run.Details?.InputPayloadJson) && input is null),
             Details = run.Details is null ? null : run.Details with { InputPayloadJson = input },

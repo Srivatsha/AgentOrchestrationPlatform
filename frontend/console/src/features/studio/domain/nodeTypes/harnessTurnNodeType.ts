@@ -8,7 +8,7 @@
 
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
 import type { INodeTypeDefinition, JsonSchema } from './INodeTypeDefinition';
-import { RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
+import { CONTINUE_ON_FAILURE_SCHEMA, RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
 import { validateAgainstSchema } from './schemaValidation';
 
 /** The real, replay-proven node type id. */
@@ -30,6 +30,7 @@ const schema: JsonSchema = {
     description: "What the model is asked to work on. Empty means the previous node's output. Supports bindings such as {{nodes.fetch.output.body}}.",
   },
   ...RETRY_POLICY_SCHEMA,
+  ...CONTINUE_ON_FAILURE_SCHEMA,
 };
 
 /** What a harness.turn node produces when it runs - authoring-time documentation only, see getOutputSchema's own doc comment on INodeTypeDefinition. */

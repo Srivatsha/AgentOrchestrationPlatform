@@ -14,7 +14,7 @@
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
 import type { INodeTypeDefinition, JsonSchema, NodeValidationContext } from './INodeTypeDefinition';
 import { parseSchemaText } from '../dataMapping/schemaPaths';
-import { RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
+import { CONTINUE_ON_FAILURE_SCHEMA, RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
 
 /** Must match the Agent Runner's agent.invoke executor node type. */
 export const AGENT_INVOKE_TYPE_ID = 'agent.invoke';
@@ -29,6 +29,7 @@ const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 const schema: JsonSchema = {
   ...RETRY_POLICY_SCHEMA,
+  ...CONTINUE_ON_FAILURE_SCHEMA,
   TaskInput: {
     type: 'string',
     title: 'Task input (optional)',

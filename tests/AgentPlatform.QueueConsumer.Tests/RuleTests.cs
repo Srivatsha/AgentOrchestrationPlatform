@@ -156,6 +156,26 @@ public sealed class RuleTests
         Assert.DoesNotContain("a.txt", outcome.FailureMessage, StringComparison.Ordinal);
     }
 
+    /// <summary>A run the Runner stopped on a failed step fails the item and the item's reason names the step and carries the run's own reason (build-run-failure-status).</summary>
+    [Fact]
+    public void Outcome_FailedOnAStep_NamesTheStepAndTheReason()
+    {
+        var outcome = QueueOutcomeMapper.Map(Run(
+            "Failed",
+            "{\"FinalNodeId\":\"read\",\"Succeeded\":false,\"FailedNodeId\":\"read\",\"FailedNodeName\":\"Read table\",\"FailureReason\":\"The table could not be opened\",\"FailureCategory\":\"ToolFailure\"}",
+            "ToolFailure",
+            "The table could not be opened"));
+        Assert.False(outcome.Succeeded);
+        Assert.Contains("failed at step 'Read table'", outcome.FailureMessage, StringComparison.Ordinal);
+        Assert.Contains("The table could not be opened", outcome.FailureMessage, StringComparison.Ordinal);
+        Assert.EndsWith("[run 33333333-3333-3333-3333-333333333333]", outcome.FailureMessage, StringComparison.Ordinal);
+    }
+
+    /// <summary>A Completed run whose output has no failed step is unchanged: the item succeeds.</summary>
+    [Fact]
+    public void Outcome_CompletedAfterAContinuedFailure_StillSucceeds() =>
+        Assert.True(QueueOutcomeMapper.Map(Run("Completed", "{\"FinalNodeId\":\"end\",\"Succeeded\":true,\"OutputSummary\":\"done\"}")).Succeeded);
+
     /// <summary>A Failed run that recorded nothing still fails the item, with a fixed message.</summary>
     [Fact]
     public void Outcome_FailedWithNothingRecorded_UsesAFixedMessage() =>

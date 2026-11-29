@@ -174,12 +174,40 @@ describe('RunDetailPage timeline', () => {
     expect(screen.getByRole('link', { name: 'Open the approvals inbox' })).toHaveAttribute('href', '/approvals');
   });
 
+  it('shows one line naming the failed step and its reason on a Failed run', async () => {
+    renderPage({
+      detail: makeRun({ status: 'Failed', completedAt: new Date(), failedStepId: 'n2', failedStepName: 'Read table', failureReason: 'The file has no header row' }),
+      timeline: makeTimeline({ status: 'Failed', isTerminal: true, outcome: 'Failed', outcomeSummary: 'x', completedAt: new Date().toISOString(), failedStepId: 'n2', failedStepName: 'Read table', failureReason: 'The file has no header row' }),
+    });
+    const line = await screen.findByTestId('run-failed-step');
+    expect(line).toHaveTextContent('Failed at Read table: The file has no header row');
+    expect(screen.queryByTestId('run-failure-reason')).toBeNull();
+  });
+
+  it('shows no failed-step line on a run that is not Failed', async () => {
+    renderPage({ detail: makeRun({ status: 'Running' }), timeline: makeTimeline({ failedStepName: 'Read table', failureReason: 'stale' }) });
+    expect(await screen.findByRole('heading', { name: /Claims intake/ })).toBeInTheDocument();
+    expect(screen.queryByTestId('run-failed-step')).toBeNull();
+  });
+
   it('shows the failure reason of a failed run', async () => {
     renderPage({
       detail: makeRun({ status: 'Failed', completedAt: new Date() }),
       timeline: makeTimeline({ status: 'Failed', isTerminal: true, outcome: 'Failed', outcomeSummary: 'HTTP 503 from upstream', completedAt: new Date().toISOString() }),
     });
     expect(await screen.findByTestId('run-failure-reason')).toHaveTextContent(/This run failed\. HTTP 503 from upstream/);
+  });
+
+  it('shows a run that Completed on a Failed end step as a business exception, not as failed', async () => {
+    renderPage({
+      detail: makeRun({ status: 'Completed', completedAt: new Date() }),
+      timeline: makeTimeline({ status: 'Completed', isTerminal: true, outcome: 'Failed', outcomeSummary: 'Invoice total does not match the purchase order', completedAt: new Date().toISOString() }),
+    });
+    const line = await screen.findByTestId('run-business-exception');
+    expect(line).toHaveTextContent('Business exception');
+    expect(line).toHaveTextContent('Invoice total does not match the purchase order');
+    expect(screen.queryByTestId('run-failure-reason')).toBeNull();
+    expect(screen.queryByTestId('run-failed-step')).toBeNull();
   });
 
   it('shows the output once the run is final', async () => {

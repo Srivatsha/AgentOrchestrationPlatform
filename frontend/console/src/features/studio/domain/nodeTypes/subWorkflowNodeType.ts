@@ -19,6 +19,7 @@
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
 import type { INodeTypeDefinition, JsonSchema, NodeValidationContext } from './INodeTypeDefinition';
 import { validateAgainstSchema } from './schemaValidation';
+import { CONTINUE_ON_FAILURE_SCHEMA } from './retryPolicy';
 
 /** Must match ControlNodeTypes.SubWorkflow in the Agent Runner. */
 export const SUB_WORKFLOW_TYPE_ID = 'workflow.call';
@@ -33,6 +34,7 @@ const schema: JsonSchema = {
     role: 'config',
     description: "The workflow to call (its id, a GUID). Its currently promoted version runs. Must be a different workflow from this one.",
   },
+  ...CONTINUE_ON_FAILURE_SCHEMA,
 };
 
 /** What a workflow.call produces: whatever the called workflow's final node output (authoring-time documentation only). */

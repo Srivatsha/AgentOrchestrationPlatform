@@ -4,7 +4,8 @@
 // that ends on a failing terminal node is Completed with Succeeded=false. The item must fail then, so this reads the recorded output:
 //   Completed, output Succeeded not false  -> the item is Successful.
 //   Completed, output Succeeded = false     -> the item fails (the workflow ended on a failure path).
-//   Failed                                  -> the item fails, with the recorded error category and detail.
+//   Failed                                  -> the item fails. A run the Runner stopped on a failed step (build-run-failure-status) names the step and its reason in
+//                                              its output ("The run failed at step 'Read table': ..."); any other Failed run carries the recorded error category and detail.
 //   Cancelled (including a rejected approval, spec section 23) -> the item fails, with the recorded cancel reason if any.
 // build-queue-dispatch (owner decisions 2026-11-28): every outcome also says WHAT KIND it is and carries the OutputData to store (new shape, QueueTerminalReader):
 //   Completed + Succeeded=false (the End step ended Failed)   Business: reasonCode and message from the terminal output's queueFailure (else BUSINESS_FAILED), NOT retried.
@@ -85,7 +86,7 @@ public static class QueueOutcomeMapper
     /// <returns>The outcome.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Parse the recorded output (when there is one) for Succeeded, OutputSummary, FinalNodeId and CancelReason, case-insensitively; an unreadable output counts as absent. Read the
+    /// 1. Parse the recorded output (when there is one) for Succeeded, OutputSummary, FinalNodeId, CancelReason and the failed step (FailedNodeId, FailedNodeName, FailureReason), case-insensitively; an unreadable output counts as absent. Read the
     ///    terminal output's declared result, fields and Business failure (QueueTerminalReader).
     /// 2. Completed with Succeeded not false is a success; its OutputData is {v, outcome Successful, result?, fields?}.
     /// 3. Completed with Succeeded=false is a Business failure (the End step ended Failed): reason and message from queueFailure, else BUSINESS_FAILED and a plain message; not retried.
@@ -125,9 +126,22 @@ public static class QueueOutcomeMapper
                 QueueOutcomeKind.Cancelled, null, null, BodyOf(cancelText), false, lastStep);
         }
 
-        var parts = new[] { run.ErrorCategory, run.ErrorDetail }.Where(p => !string.IsNullOrWhiteSpace(p));
-        var recorded = string.Join(": ", parts);
-        var raw = string.IsNullOrWhiteSpace(recorded) ? "The run failed before it recorded a result." : $"The run failed. {recorded}";
+        string raw;
+        if (!string.IsNullOrWhiteSpace(output.FailureReason))
+        {
+            var stepName = string.IsNullOrWhiteSpace(output.FailedNodeName) ? output.FailedNodeId : output.FailedNodeName;
+            raw = string.IsNullOrWhiteSpace(stepName)
+                ? $"The run failed: {output.FailureReason}"
+                : $"The run failed at step '{stepName}': {output.FailureReason}";
+        }
+        else
+        {
+            var parts = new[] { run.ErrorCategory, run.ErrorDetail }.Where(p => !string.IsNullOrWhiteSpace(p));
+            var recorded = string.Join(": ", parts);
+            raw = string.IsNullOrWhiteSpace(recorded) ? "The run failed before it recorded a result." : $"The run failed. {recorded}";
+        }
+
+
         var failureText = QueueErrorText.Build(raw, run.RunId, sharedFilter);
         return new QueueOutcome(
             false, failureText, QueueTerminalReader.BuildOutputData("Failed", new QueueItemResultReading(null, null), null, null),
@@ -189,7 +203,7 @@ public static class QueueOutcomeMapper
     }
 
     /// <summary>The parts of a recorded run output the mapper reads.</summary>
-    private sealed record RecordedOutput(bool? Succeeded, string? Summary, string? FinalNodeId, string? CancelReason);
+    private sealed record RecordedOutput(bool? Succeeded, string? Summary, string? FinalNodeId, string? CancelReason, string? FailedNodeId = null, string? FailedNodeName = null, string? FailureReason = null);
 
     /// <summary>Reads the recorded output; anything unreadable is "nothing recorded".</summary>
     private static RecordedOutput ReadOutput(string? json)
@@ -208,7 +222,7 @@ public static class QueueOutcomeMapper
             }
 
             bool? succeeded = null;
-            string? summary = null, finalNode = null, cancelReason = null;
+            string? summary = null, finalNode = null, cancelReason = null, failedNodeId = null, failedNodeName = null, failureReason = null;
             foreach (var property in doc.RootElement.EnumerateObject())
             {
                 switch (property.Name.ToLowerInvariant())
@@ -225,10 +239,19 @@ public static class QueueOutcomeMapper
                     case "cancelreason" when property.Value.ValueKind == JsonValueKind.String:
                         cancelReason = property.Value.GetString();
                         break;
+                    case "failednodeid" when property.Value.ValueKind == JsonValueKind.String:
+                        failedNodeId = property.Value.GetString();
+                        break;
+                    case "failednodename" when property.Value.ValueKind == JsonValueKind.String:
+                        failedNodeName = property.Value.GetString();
+                        break;
+                    case "failurereason" when property.Value.ValueKind == JsonValueKind.String:
+                        failureReason = property.Value.GetString();
+                        break;
                 }
             }
 
-            return new RecordedOutput(succeeded, summary, finalNode, cancelReason);
+            return new RecordedOutput(succeeded, summary, finalNode, cancelReason, failedNodeId, failedNodeName, failureReason);
         }
         catch (JsonException)
         {

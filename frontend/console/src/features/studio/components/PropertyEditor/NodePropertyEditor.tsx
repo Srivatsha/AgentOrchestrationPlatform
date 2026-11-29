@@ -160,6 +160,18 @@ function EditableField({
     return <SchemaEditor idPrefix={`prop-${node.nodeId}-${key}`} label={field.title} value={node.properties[key] ?? ''} onChange={(text) => onPropertyChange(key, text)} hint={field.description} />;
   }
   const currentValue = node.properties[key] ?? field.default ?? '';
+  // A checkbox property (Continue if this step fails): stored as the string "true"/"false", off by default.
+  if (field.format === 'checkbox') {
+    return (
+      <div className="flex flex-col gap-1">
+        <label htmlFor={inputId} className="flex items-center gap-2 text-sm text-ink">
+          <input id={inputId} type="checkbox" checked={currentValue === 'true'} onChange={(e: ChangeEvent<HTMLInputElement>) => onPropertyChange(key, e.target.checked ? 'true' : 'false')} />
+          {field.title}
+        </label>
+        {field.description && <p className="text-xs text-ink-muted">{field.description}</p>}
+      </div>
+    );
+  }
   const jsonProblem = field.format === 'json' && currentValue.trim() !== '' ? jsonObjectProblem(currentValue) : null;
   const showPicker = field.bindable === true && dataFlow.graph !== undefined && dataFlow.registry !== undefined;
   const credentialAssets = (dataFlow.assets ?? []).filter((a) => a.assetTypeName === 'Credential' && a.credentialScopeName);

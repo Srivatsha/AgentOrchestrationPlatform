@@ -257,12 +257,15 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
     /// <summary>
     /// The final status a run's output stands for. It mirrors what the Gateway reads from the engine
     /// (<c>DurableTaskWorkflowRunDispatcher.MapStatus</c>): a Cancelled output is Cancelled, any other
-    /// normal end is Completed (the output's Succeeded flag carries the success or failure of the path).
+    /// normal end is Completed (the output's Succeeded flag carries the success or failure of the path), except an output that
+    /// names a failed step (FailedNodeId, only ever set for a FailureStopsRun run), which is Failed. Cancelled always wins.
     /// </summary>
     /// <param name="output">The run's output.</param>
     /// <returns>Cancelled or Completed.</returns>
     internal static RecordedRunStatus FinalStatusOf(WorkflowRunOutput output) =>
-        output.Cancelled ? RecordedRunStatus.Cancelled : RecordedRunStatus.Completed;
+        output.Cancelled ? RecordedRunStatus.Cancelled
+        : output.FailedNodeId is not null ? RecordedRunStatus.Failed
+        : RecordedRunStatus.Completed;
 
     /// <summary>Schedules the activity that writes the run's final status.</summary>
     private static Task<bool> RecordEndAsync(OrchestrationContext context, string instanceId, RecordedRunStatus status, WorkflowRunOutput? output, string? traceParent, string? traceState, DateTime startedUtc) =>
@@ -276,11 +279,16 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
 
         if (input.Depth > 0 && graph.Nodes.FirstOrDefault(n => !SubWorkflowAllowedNodeTypes.Contains(n.NodeType)) is { } refusedNode)
         {
+                    var refusal = $"A sub-workflow cannot contain a '{refusedNode.NodeType}' node (node '{refusedNode.NodeId}'). Sub-workflows have no run identity of their own yet, so they are limited to data and flow-control nodes.";
             return new WorkflowRunOutput(
                 refusedNode.NodeId,
                 Succeeded: false,
-                OutputSummary: $"A sub-workflow cannot contain a '{refusedNode.NodeType}' node (node '{refusedNode.NodeId}'). Sub-workflows have no run identity of their own yet, so they are limited to data and flow-control nodes.",
-                OutputPayloadJson: null);
+                OutputSummary: refusal,
+                OutputPayloadJson: null,
+                FailedNodeId: input.FailureStopsRun ? refusedNode.NodeId : null,
+                FailedNodeName: input.FailureStopsRun ? refusedNode.DisplayName : null,
+                FailureReason: input.FailureStopsRun ? FailureReasonText(refusal) : null,
+                FailureCategory: input.FailureStopsRun ? nameof(Domain.Enums.NodeErrorCategory.Validation) : null);
         }
 
         // DATA FLOW SETUP: find which node outputs and assets the graph's bindings name. A graph with no
@@ -303,6 +311,7 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
             CancellationAware = input.CancellationAware,
             TraceParent = input.TraceParent,
             TraceState = input.TraceState,
+            FailureStopsRun = input.FailureStopsRun,
             RunStartedUtc = context.CurrentUtcDateTime,
         };
 
@@ -317,11 +326,17 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
             }
             catch (DurableTask.Core.Exceptions.TaskFailedException ex)
             {
+                var lookupFailure = $"Could not look up the assets this workflow binds: {ex.InnerException?.Message ?? ex.Message}";
+                var startNode = graph.GetStartNode();
                 return new WorkflowRunOutput(
                     graph.StartNodeId,
                     Succeeded: false,
-                    OutputSummary: $"Could not look up the assets this workflow binds: {ex.InnerException?.Message ?? ex.Message}",
-                    OutputPayloadJson: null);
+                    OutputSummary: lookupFailure,
+                    OutputPayloadJson: null,
+                    FailedNodeId: input.FailureStopsRun ? startNode.NodeId : null,
+                    FailedNodeName: input.FailureStopsRun ? startNode.DisplayName : null,
+                    FailureReason: input.FailureStopsRun ? FailureReasonText(lookupFailure) : null,
+                    FailureCategory: input.FailureStopsRun ? nameof(Domain.Enums.NodeErrorCategory.Transient) : null);
             }
         }
 
@@ -350,6 +365,27 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
         // REJECTION (section 22, C3; kept in RunEndClassifier so the rule is reviewable on its own).
         var finalNodeIsTerminal = graph.Nodes.Any(n => n.NodeId == lastResult.NodeId && n.NodeType == NodeExecutors.TerminalNodeExecutor.NodeType);
         var rejectionReason = RunEndClassifier.ClassifyRejection(run.ApprovalRejected, lastResult.GetRoutingOutcome(), finalNodeIsTerminal);
+
+        // FAILED (build-run-failure-status): only for a FailureStopsRun run, and never when the rejection rule above already
+        // made the run Cancelled (Cancelled beats Failed). Only an unhandled step failure makes the run Failed. A terminal node the
+        // author configured to end Failed is a deliberate BUSINESS outcome, not a failed run (owner decision 2026-11-28): it falls
+        // through to the normal return below, so the run is Completed with Succeeded=false and the terminal's summary as the
+        // reason, which is the signal the queue consumer reads to fail the item as a business outcome.
+        if (run.FailureStopsRun && rejectionReason is null && end.StoppedOnFailure)
+        {
+            var failedNode = graph.GetNode(lastResult.NodeId);
+            var reason = FailureReasonText(lastResult.ErrorMessage ?? lastResult.OutputSummary);
+            return new WorkflowRunOutput(
+                lastResult.NodeId,
+                Succeeded: false,
+                OutputSummary: reason,
+                OutputPayloadJson: lastResult.OutputPayloadJson,
+                InlineSteps: run.InlineSteps,
+                FailedNodeId: failedNode.NodeId,
+                FailedNodeName: failedNode.DisplayName,
+                FailureReason: reason,
+                FailureCategory: lastResult.ErrorCategory?.ToString());
+        }
 
         // A failed node carries its explanation in ErrorMessage (OutputSummary is null for a Failed
         // result), so fall back to it - otherwise a failed run would surface no reason at all.
