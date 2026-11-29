@@ -172,6 +172,40 @@ public sealed class BrowserSessionRegistry
         return matches.Count == 1;
     }
 
+    private const int MaxLostMarkers = 1000;
+    private readonly ConcurrentDictionary<string, BrowserSessionBinding> _lostHandles = new(StringComparer.Ordinal);
+
+    /// <summary>Remembers that a session's browser was lost and the session was already closed, so a later call that names the handle (or, with no handle, the same run and connection) is answered as a lost browser (a platform fault) and not as "no such session". Only the handle and its binding are kept; the markers of a run are dropped at run end and the whole table is bounded.</summary>
+    /// <param name="handle">The lost session's handle.</param>
+    /// <param name="binding">What it was bound to.</param>
+    public void MarkLost(string handle, BrowserSessionBinding binding)
+    {
+        if (_lostHandles.Count >= MaxLostMarkers)
+        {
+            _lostHandles.Clear();
+        }
+
+        _lostHandles[handle] = binding;
+    }
+
+    /// <summary>Tells whether a call refers to a session whose browser was lost.</summary>
+    /// <param name="handle">The handle the call presented, or null.</param>
+    /// <param name="context">The call context.</param>
+    /// <returns>True when the handle was marked lost for exactly this context, or, with no handle, any lost marker has this context.</returns>
+    public bool WasLost(string? handle, BrowserSessionBinding context) =>
+        handle is null ? _lostHandles.Values.Any(b => b == context) : handle.Length <= 64 && _lostHandles.TryGetValue(handle, out var found) && found == context;
+
+    /// <summary>Drops the lost markers of a context (a new session was opened for it) or of a whole run (the run ended).</summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="connectionId">The connection, or null for every marker of the run.</param>
+    public void ForgetLost(Guid runId, Guid? connectionId = null)
+    {
+        foreach (var pair in _lostHandles.Where(p => p.Value.RunId == runId && (connectionId is null || p.Value.ConnectionId == connectionId)).ToList())
+        {
+            _lostHandles.TryRemove(pair.Key, out _);
+        }
+    }
+
     /// <summary>Removes an entry (the caller closes it).</summary>
     /// <param name="handle">The handle.</param>
     /// <returns>The removed entry, or null when it was already gone.</returns>

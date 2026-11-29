@@ -39,6 +39,7 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
     private PendingDialog? _dialog;
     private TaskCompletionSource _dialogSignal = NewSignal();
     private bool _closed;
+    private volatile bool _lost;
 
     /// <summary>Creates the session over a launched context.</summary>
     /// <param name="context">The persistent context.</param>
@@ -52,6 +53,55 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
         _logger = logger;
         _routeLayer = routeLayer;
         _observer = request.Observer;
+        _context.Close += OnContextClosed;
+        if (_context.Browser is { } browser)
+        {
+            browser.Disconnected += OnBrowserDisconnected;
+        }
+    }
+
+    /// <inheritdoc/>
+    public event Action? Lost;
+
+    /// <summary>The context closed by itself (the browser process exited or crashed, or the driver connection ended): mark the session lost.</summary>
+    private void OnContextClosed(object? sender, IBrowserContext context) => MarkLost();
+
+    /// <summary>The browser disconnected from the driver: mark the session lost.</summary>
+    private void OnBrowserDisconnected(object? sender, IBrowser browser) => MarkLost();
+
+    /// <summary>Marks the session lost once, when it was not closed on purpose, and tells the owner so it can close what is left.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Ignore the event when the session was closed on purpose or is already marked lost.
+    /// 2. Log the code only (no exception text exists here), then raise <see cref="Lost"/> on a pool thread; a handler failure is logged by type and ignored.
+    /// 3. Nothing is reopened and no command is replayed: the next command answers BROWSER_SESSION_LOST.
+    /// </remarks>
+    private void MarkLost()
+    {
+        if (_closed || _lost)
+        {
+            return;
+        }
+
+        _lost = true;
+        _logger.LogWarning("Browser session {Session}: the browser was lost ({Code}).", _request.SessionLabel, BrowserErrorCodes.SessionLost);
+        var handler = Lost;
+        if (handler is null)
+        {
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                handler();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("Browser session {Session}: the lost handler raised {FailureType}.", _request.SessionLabel, ex.GetType().Name);
+            }
+        });
     }
 
     /// <inheritdoc/>
@@ -107,7 +157,7 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Refuse with BROWSER_SESSION_LOST when the session is closed.
+    /// 1. Refuse with BROWSER_SESSION_LOST when the session is closed or was lost (browser process exit, crash, disconnect).
     /// 2. Run the command with a hard deadline of its budget plus a margin; remember how many requests were refused before it started.
     /// 3. A caller cancellation propagates; any other exception is mapped to a fixed code (a missing element is checked first for a timeout) and logged by type only.
     /// </remarks>
@@ -130,7 +180,7 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
     /// <summary>Runs one command with its hard deadline and error mapping (the evidence is added by <see cref="ExecuteAsync"/>).</summary>
     private async Task<BrowserCommandResult> ExecuteCoreAsync(BrowserCommand command, CancellationToken cancellationToken)
     {
-        if (_closed)
+        if (_closed || _lost)
         {
             return BrowserCommandResult.Fail(BrowserErrorCodes.SessionLost);
         }
@@ -165,6 +215,15 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
             var refused = _observer.RefusedTotal > refusalsBefore;
             var elementMissing = ex is TimeoutException || ex.Message.Contains("Timeout", StringComparison.Ordinal) ? await IsTargetMissingAsync(command).ConfigureAwait(false) : (bool?)null;
             var code = BrowserErrorMapper.Map(ex, refused, elementMissing);
+            if (code == BrowserErrorCodes.SessionLost && _resourceLimit)
+            {
+                code = BrowserErrorCodes.ResourceLimit; // a renderer that died under the cap is the resource limit, not a lost browser (BE-C44)
+            }
+            else if (_lost && code != BrowserErrorCodes.OutboundBlocked)
+            {
+                code = BrowserErrorCodes.SessionLost; // the browser went away while the command ran: whatever the driver said, the session is lost
+            }
+
             if (code == BrowserErrorCodes.ActionTimeout && await IsRendererDeadAsync().ConfigureAwait(false))
             {
                 code = BrowserErrorCodes.ResourceLimit; // a renderer that died or hung under the cap (a memory bomb) never answers: the session hit its resource limit (BE-C44)
