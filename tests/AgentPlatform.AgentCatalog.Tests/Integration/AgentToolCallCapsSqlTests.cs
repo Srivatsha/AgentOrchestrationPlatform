@@ -14,15 +14,16 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 /// <summary>Direct-SQL tests of the 0038 columns, constraints, trigger and settings table; see the file header.</summary>
 public sealed class AgentToolCallCapsSqlTests
 {
-    /// <summary>Creates a tenant, a user, an agent and one Draft version that omits the cap columns.</summary>
+    /// <summary>Takes the fixed Test Main tenant and a fixed user, and creates an agent (removed by id when the test process ends) and one Draft version that omits the cap columns.</summary>
     /// <returns>Tenant, user and version ids.</returns>
     private static async Task<(Guid TenantId, Guid UserId, Guid VersionId)> SeedDraftAsync()
     {
-        var tenantId = await CreateTenantAsync();
-        var user = await CreateUserAsync();
+        var tenantId = await MainTenantAsync();
+        var user = FixedUser(0);
         var agentId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
-        await ExecAsync("INSERT INTO agents.Agents (AgentId, TenantId, Name, OwnerUserId) VALUES (@A, @T, 'caps', @U);", ("@A", agentId), ("@T", tenantId), ("@U", user));
+        await ExecAsync("INSERT INTO agents.Agents (AgentId, TenantId, Name, OwnerUserId) VALUES (@A, @T, @N, @U);", ("@A", agentId), ("@T", tenantId), ("@N", FixedTestData.UniqueName("caps")), ("@U", user));
+        TrackAgent(agentId);
         await ExecAsync(
             @"INSERT INTO agents.AgentVersions (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, ModelAlias, MaxIterations, MaxContextTokens, AuthoredBy)
               VALUES (@V, @A, 1, 'Draft', 'hello', 'standard', 5, 1000, @U);",
@@ -89,7 +90,9 @@ public sealed class AgentToolCallCapsSqlTests
     [Fact]
     public async Task TenantAgentSettings_EnforcesKeyRangesAndOrdering()
     {
-        var tenantId = await CreateTenantAsync();
+        // The settings row is whole-tenant state (one per tenant), so the test holds Test Settings; its reset removes the row again at release.
+        await using var settings = await HoldSecondTenantAsync();
+        var tenantId = FixedTestData.TestSettings;
         await ExecAsync("INSERT INTO agents.TenantAgentSettings (TenantId, MaxToolCallsPerResponse, MaxToolCallsPerNode) VALUES (@T, 16, 100);", ("@T", tenantId));
         Assert.NotEqual(0, await ScalarAsync("SELECT DATEDIFF(YEAR, '2000-01-01', UpdatedAt) FROM agents.TenantAgentSettings WHERE TenantId = @T;", ("@T", tenantId)));
 

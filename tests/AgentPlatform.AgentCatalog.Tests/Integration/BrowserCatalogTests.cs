@@ -22,11 +22,11 @@ public sealed class BrowserCatalogTests
 
     private static string[] RefusalCodes => new[] { ConnectorOperationRule.NotAvailableCode, ConnectorOperationRule.ConnectorNotAvailableCode };
 
-    /// <summary>Creates a tenant with an author and an approver (maker and checker) for one test.</summary>
+    /// <summary>Takes the fixed Test Main tenant with an author and an approver (maker and checker, two fixed users) for one test.</summary>
     private static async Task<(Actor Author, Actor Approver)> WorldAsync()
     {
-        var tenant = await CreateTenantAsync();
-        return (ActAs(tenant, await CreateUserAsync(), AuthorCodes), ActAs(tenant, await CreateUserAsync(), ApproverCodes));
+        var tenant = await MainTenantAsync();
+        return (ActAs(tenant, UserFor(tenant, 0), AuthorCodes), ActAs(tenant, UserFor(tenant, 1), ApproverCodes));
     }
 
     /// <summary>Saving a tool on any Planned browser operation is refused with an availability code and stores nothing.</summary>
@@ -34,7 +34,7 @@ public sealed class BrowserCatalogTests
     public async Task PlannedOperationsStillRefused()
     {
         var (author, _) = await WorldAsync();
-        var toolId = await author.Tools.CreateToolAsync(new AgentPlatform.AgentCatalog.Application.Models.CreateToolRequest(null, "browser_" + Guid.NewGuid().ToString("N")[..10], "planned browser operations"), default);
+        var toolId = await author.Tools.CreateToolAsync(new AgentPlatform.AgentCatalog.Application.Models.CreateToolRequest(null, FixedTestData.UniqueName("browser"), "planned browser operations"), default);
         foreach (var key in Planned)
         {
             var error = await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
@@ -52,7 +52,7 @@ public sealed class BrowserCatalogTests
         var (author, approver) = await WorldAsync();
         foreach (var key in new[] { "inject_javascript", "set_browser_data", "get_browser_data" })
         {
-            var toolId = await author.Tools.CreateToolAsync(new AgentPlatform.AgentCatalog.Application.Models.CreateToolRequest(null, "browser_" + Guid.NewGuid().ToString("N")[..10], "planned browser operations"), default);
+            var toolId = await author.Tools.CreateToolAsync(new AgentPlatform.AgentCatalog.Application.Models.CreateToolRequest(null, FixedTestData.UniqueName("browser"), "planned browser operations"), default);
             var versionId = await author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(), default);
             await ExecAsync("UPDATE agents.ToolVersions SET ConnectorType = 'BrowserAutomation', ConnectorOperationKey = @K WHERE ToolVersionId = @V;", ("@K", key), ("@V", versionId));
             var reviewed = (await approver.ToolReader.GetVersionsAsync(approver.TenantId, new[] { versionId }, default)).Single();

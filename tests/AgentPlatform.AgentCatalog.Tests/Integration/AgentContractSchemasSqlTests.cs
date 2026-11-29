@@ -19,15 +19,16 @@ public sealed class AgentContractSchemasSqlTests
     private const string MinimalInput = "{\"type\":\"object\"}";
     private const string OutputSchema = "{\"type\":\"object\",\"properties\":{\"total\":{\"type\":\"number\"}}}";
 
-    /// <summary>Creates a tenant, a user, an agent and one Draft version that omits the schema columns.</summary>
+    /// <summary>Takes the fixed Test Main tenant and a fixed user, and creates an agent (removed by id when the test process ends) and one Draft version that omits the schema columns.</summary>
     /// <returns>Tenant, user and version ids.</returns>
     private static async Task<(Guid TenantId, Guid UserId, Guid VersionId)> SeedDraftAsync()
     {
-        var tenantId = await CreateTenantAsync();
-        var user = await CreateUserAsync();
+        var tenantId = await MainTenantAsync();
+        var user = FixedUser(0);
         var agentId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
-        await ExecAsync("INSERT INTO agents.Agents (AgentId, TenantId, Name, OwnerUserId) VALUES (@A, @T, 'contracts', @U);", ("@A", agentId), ("@T", tenantId), ("@U", user));
+        await ExecAsync("INSERT INTO agents.Agents (AgentId, TenantId, Name, OwnerUserId) VALUES (@A, @T, @N, @U);", ("@A", agentId), ("@T", tenantId), ("@N", FixedTestData.UniqueName("contracts")), ("@U", user));
+        TrackAgent(agentId);
         await ExecAsync(
             @"INSERT INTO agents.AgentVersions (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, ModelAlias, MaxIterations, MaxContextTokens, AuthoredBy)
               VALUES (@V, @A, 1, 'Draft', 'hello', 'standard', 5, 1000, @U);",
@@ -112,10 +113,10 @@ public sealed class AgentContractSchemasSqlTests
     [Fact]
     public async Task Service_RoundTripsSchemas_ThroughDraftSaveResaveAndPublish()
     {
-        var tenantId = await CreateTenantAsync();
-        var author = ActAs(tenantId, await CreateUserAsync(), AuthorCodes);
-        var approver = ActAs(tenantId, await CreateUserAsync(), ApproverCodes);
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "typed " + Guid.NewGuid().ToString("N")[..8], null), default);
+        var tenantId = await MainTenantAsync();
+        var author = ActAs(tenantId, UserFor(tenantId, 6), AuthorCodes);
+        var approver = ActAs(tenantId, UserFor(tenantId, 7), ApproverCodes);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("typed"), null), default);
 
         var versionId = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft() with { InputSchemaJson = InputSchema, OutputSchemaJson = OutputSchema }, default);
         var draft = await author.AgentReader.GetVersionAsync(tenantId, versionId, default);
@@ -143,10 +144,10 @@ public sealed class AgentContractSchemasSqlTests
     [Fact]
     public async Task SchemaLessAgent_SavesPublishesAndReadsWithNullSchemas()
     {
-        var tenantId = await CreateTenantAsync();
-        var author = ActAs(tenantId, await CreateUserAsync(), AuthorCodes);
-        var approver = ActAs(tenantId, await CreateUserAsync(), ApproverCodes);
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "plain " + Guid.NewGuid().ToString("N")[..8], null), default);
+        var tenantId = await MainTenantAsync();
+        var author = ActAs(tenantId, UserFor(tenantId, 6), AuthorCodes);
+        var approver = ActAs(tenantId, UserFor(tenantId, 7), ApproverCodes);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("plain"), null), default);
         var versionId = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(), default);
         await PublishAgentAsync(approver, versionId);
         var version = await author.AgentReader.GetVersionAsync(tenantId, versionId, default);

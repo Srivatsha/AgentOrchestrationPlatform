@@ -9,6 +9,9 @@
 //     runtime, an asset where none is taken) creates no agent and no tool;
 //   * project isolation: a tool of another project is never reused or named, one of the agent's own project is reused;
 //   * no secret or asset name is in the result.
+// The class holds the fixed Test Settings tenant (and Test Isolation as the other tenant) under their locks for each test (SettingsTenantTests): building approved connections asks for relational
+// discover jobs, which are rate limited per tenant and per user. Each test also works through its own view of the tool catalog (ScopedToolCatalog: its tools are stored under a unique "tst-"
+// prefix and only they are visible), and counts its own world's agents (by the ids the recorder saw) and tools (by the prefix).
 
 using System.Text.Json;
 using AgentPlatform.AgentCatalog.Application.Connectors;
@@ -27,8 +30,15 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.CatalogTestSupport;
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Connection templates over the real catalog; see the file header.</summary>
-public sealed class AgentTemplateConnectionTests
+public sealed class AgentTemplateConnectionTests : SettingsTenantTests
 {
+    private readonly ToolScope _scope = new();
+
+    private readonly CatalogRecorder _recorder = CatalogRecorder.ForWorld();
+
+    /// <summary>Holds Test Isolation too: the refusal test needs another tenant with an approved connection of its own.</summary>
+    protected override bool WithOther => true;
+
     private const string Scope = "portal-login";
 
     /// <summary>Registers the engines the two templates need (and the HttpApi one the tool store needs), so availability and pin validation never depend on the shared database.</summary>
@@ -98,24 +108,38 @@ public sealed class AgentTemplateConnectionTests
     private static UseAgentTemplateRequest Use(Guid? project = null, string? asset = null, params Guid[] connections) =>
         new(null, project, "standard", ConnectionIds: connections, CredentialAsset: asset);
 
-    private static Task<long> ToolCountAsync(Guid tenant) => ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenant));
+    /// <summary>How many tools of this world exist in the tenant (counted in the database by the world's unique name prefix).</summary>
+    /// <param name="tenant">The tenant.</param>
+    /// <returns>The count.</returns>
+    private Task<long> ToolCountAsync(Guid tenant) =>
+        ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T AND Name LIKE @P;", ("@T", tenant), ("@P", _scope.Prefix + "%"));
 
-    private static Task<long> AgentCountAsync(Guid tenant) => ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenant));
+    /// <summary>How many agents of this world exist in the tenant (counted in the database by the ids the world's writer returned).</summary>
+    /// <param name="tenant">The tenant.</param>
+    /// <returns>The count (zero when the world created no agent).</returns>
+    private async Task<long> AgentCountAsync(Guid tenant)
+    {
+        var ids = _recorder.AgentIds;
+        return ids.Count == 0
+            ? 0
+            : await ScalarAsync($"SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T AND AgentId IN ({string.Join(",", ids.Select(i => $"'{i:D}'"))});", ("@T", tenant));
+    }
 
     /// <summary>Asserts a refusal left no agent and no tool behind.</summary>
     /// <param name="tenant">The tenant.</param>
-    private static async Task NothingCreatedAsync(Guid tenant)
+    private async Task NothingCreatedAsync(Guid tenant)
     {
         Assert.Equal(0, await AgentCountAsync(tenant));
         Assert.Equal(0, await ToolCountAsync(tenant));
     }
 
-    /// <summary>Creates a tenant, a caller who can use templates and manage tools, and the template service over the stand-in engines.</summary>
-    private static async Task<(Guid Tenant, Guid User, Actor Actor, AgentTemplateService Templates)> WorldAsync()
+    /// <summary>Takes a held tenant, a fixed caller who can use templates and manage tools, and the template service over the stand-in engines, both over the world's recorder and tool scope.</summary>
+    /// <param name="inTenant">The held tenant: null for Test Settings, or Test Isolation for "the other tenant".</param>
+    private async Task<(Guid Tenant, Guid User, Actor Actor, AgentTemplateService Templates)> WorldAsync(Guid? inTenant = null)
     {
-        var tenant = await CreateTenantAsync();
-        var user = await CreateUserAsync();
-        return (tenant, user, ActAs(tenant, user, AuthorCodes, engines: new StarterEngines()), TemplatesFor(tenant, user, AuthorCodes, new StarterEngines()));
+        var tenant = await TenantAsync(inTenant ?? HeldTenant);
+        var user = UserFor(tenant, 0);
+        return (tenant, user, ActAs(tenant, user, AuthorCodes, engines: new StarterEngines(), recorder: _recorder, scope: _scope), TemplatesFor(tenant, user, AuthorCodes, new StarterEngines(), _recorder, _scope));
     }
 
     /// <summary>Builds and approves a SQL Server connection with two read operations (read_orders, read_vendors) in an existing tenant, through the real wizard and approval path.</summary>
@@ -124,13 +148,13 @@ public sealed class AgentTemplateConnectionTests
         await ConnectorFrameworkSupport.EnsureDefinitionOperationAsync();
         var audit = new RecordingWizardAudit();
         var rel = new RecordingRelationalAudit();
-        var maker = RelationalWizardSupport.Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.MakerCodes, audit, rel);
-        var checker = RelationalWizardSupport.Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.CheckerCodes, audit, rel);
+        var maker = RelationalWizardSupport.Act(tenant, UserFor(tenant, 0), ConnectionWizardSupport.MakerCodes, audit, rel);
+        var checker = RelationalWizardSupport.Act(tenant, UserFor(tenant, 1), ConnectionWizardSupport.CheckerCodes, audit, rel);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var job = await maker.Relational.RequestJobAsync(saved.ConnectionId, "discover", default);
         await RelationalWizardSupport.CompleteIntrospectionAsync(job.JobId);
         await maker.Wizard.SaveDraftAsync(
-            RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "tools-" + Guid.NewGuid().ToString("N")[..6], selection: new RelationalDiscoverySelection(job.JobId, new[] { "read_orders", "read_vendors" })), default);
+            RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("tools"), selection: new RelationalDiscoverySelection(job.JobId, new[] { "read_orders", "read_vendors" })), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
         await checker.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default);
@@ -140,7 +164,7 @@ public sealed class AgentTemplateConnectionTests
     /// <summary>Builds a SQL Server connection that is saved but NOT approved.</summary>
     private static async Task<Guid> UnapprovedRelationalAsync(Guid tenant)
     {
-        var maker = RelationalWizardSupport.Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.MakerCodes, new RecordingWizardAudit(), new RecordingRelationalAudit());
+        var maker = RelationalWizardSupport.Act(tenant, UserFor(tenant, 0), ConnectionWizardSupport.MakerCodes, new RecordingWizardAudit(), new RecordingRelationalAudit());
         return (await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default)).ConnectionId;
     }
 
@@ -148,8 +172,8 @@ public sealed class AgentTemplateConnectionTests
     private static async Task<Guid> ApprovedBrowserAsync(Guid tenant, string? scope = Scope)
     {
         await ConnectorCatalogTestSeed.EnsureBrowserOperationsAvailableAsync(ConnectionString);
-        var maker = ConnectorServiceSupport.ActAsConnector(tenant, await CreateUserAsync(), ConnectorServiceSupport.MakerCodes);
-        var checker = ConnectorServiceSupport.ActAsConnector(tenant, await CreateUserAsync(), ConnectorServiceSupport.ConnectorAdminCodes);
+        var maker = ConnectorServiceSupport.ActAsConnector(tenant, UserFor(tenant, 0), ConnectorServiceSupport.MakerCodes);
+        var checker = ConnectorServiceSupport.ActAsConnector(tenant, UserFor(tenant, 1), ConnectorServiceSupport.ConnectorAdminCodes);
         var created = await maker.Definitions.CreateAsync(
             new NewDefinition(ConnectorServiceSupport.NewKey(), BrowserDefinitionRules.EngineType, BrowserDefinitionRules.Provider, "Portal browser", "Test", "generic"),
             BrowserDefinitionRules.Manifest("Portal browser"), default);
@@ -158,7 +182,7 @@ public sealed class AgentTemplateConnectionTests
             "https://" + ConnectorServiceSupport.AllowedHost + "/start",
             "{\"outboundHosts\":[\"cdn.example.test\"],\"sessionMode\":\"perRun\",\"acceptDownloads\":false,\"screenshotOnFailure\":true,\"trace\":false}",
             scope is null ? null : "Browser", scope, null);
-        var connection = await maker.Connections.CreateAsync(created.DefinitionId, "browser-" + Guid.NewGuid().ToString("N")[..10], "A browser connection", content, default);
+        var connection = await maker.Connections.CreateAsync(created.DefinitionId, FixedTestData.UniqueName("browser"), "A browser connection", content, default);
         var revision = await checker.Connections.GetRevisionAsync(connection.RevisionId, default);
         await checker.Connections.ActivateRevisionAsync(connection.RevisionId, revision.RowVersion, default);
         return connection.ConnectionId;
@@ -173,7 +197,7 @@ public sealed class AgentTemplateConnectionTests
     /// <summary>Publishes every tool version of a result as an approver (the pin needs a published version), with the stand-in engines.</summary>
     private static async Task PublishAllAsync(Guid tenant, UseAgentTemplateResult result)
     {
-        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes, engines: new StarterEngines());
+        var approver = ActAs(tenant, UserFor(tenant, 3), ApproverCodes, engines: new StarterEngines());
         foreach (var tool in result.Tools)
         {
             await PublishToolAsync(approver, tool.ToolVersionId!.Value);
@@ -203,7 +227,7 @@ public sealed class AgentTemplateConnectionTests
         Assert.DoesNotContain("PO-", JsonSerializer.Serialize(result), StringComparison.Ordinal);
 
         // Rev 2: publishing the agent while both generated tools are Draft is refused, naming both (plural message).
-        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
+        var approver = ActAs(tenant, UserFor(tenant, 6), ApproverCodes);
         var refusal = await Assert.ThrowsAsync<AgentCatalogToolsNotReadyException>(() => PublishAgentAsync(approver, result.DraftVersionId));
         Assert.Equal("TOOLS_NOT_PUBLISHED", refusal.Code);
         Assert.Equal("2 tools are still Draft and would not be included: publish them first (Agent Hub › Tools), then publish the agent.", refusal.Message);
@@ -218,13 +242,13 @@ public sealed class AgentTemplateConnectionTests
         var connection = await ApprovedRelationalAsync(tenant);
         var first = await templates.UseAsync("data-fetcher", Use(null, null, connection), default);
 
-        var second = await templates.UseAsync("data-fetcher", Use(null, null, connection) with { Name = "Second fetcher" }, default);
+        var second = await templates.UseAsync("data-fetcher", Use(null, null, connection) with { Name = FixedTestData.UniqueName("second-fetcher") }, default);
         Assert.All(second.Tools, t => Assert.Equal(("Reused", false), (t.Outcome, t.Pinned)));
         Assert.Equal(first.Tools.Select(t => t.ToolId).OrderBy(x => x), second.Tools.Select(t => t.ToolId).OrderBy(x => x));
         Assert.Equal(2, await ToolCountAsync(tenant));
 
         await PublishAllAsync(tenant, first);
-        var third = await templates.UseAsync("data-fetcher", Use(null, null, connection) with { Name = "Third fetcher" }, default);
+        var third = await templates.UseAsync("data-fetcher", Use(null, null, connection) with { Name = FixedTestData.UniqueName("third-fetcher") }, default);
         Assert.All(third.Tools, t => Assert.Equal(("Reused", true), (t.Outcome, t.Pinned)));
         Assert.Equal(2, await ToolCountAsync(tenant));
         var version = (await actor.AgentReader.GetVersionAsync(tenant, third.DraftVersionId, default))!;
@@ -289,14 +313,14 @@ public sealed class AgentTemplateConnectionTests
         Assert.DoesNotContain("Portal login", JsonSerializer.Serialize(result), StringComparison.Ordinal);
 
         // A second use reuses all ten, and nothing new is created.
-        var again = await templates.UseAsync("web-navigator", Use(null, "Portal login", connection) with { Name = "Again" }, default);
+        var again = await templates.UseAsync("web-navigator", Use(null, "Portal login", connection) with { Name = FixedTestData.UniqueName("again") }, default);
         Assert.All(again.Tools, t => Assert.Equal("Reused", t.Outcome));
         Assert.Equal(result.Tools.Select(t => t.ToolId).OrderBy(x => x), again.Tools.Select(t => t.ToolId).OrderBy(x => x));
         Assert.Equal(10, await ToolCountAsync(tenant));
 
         // Published tools are pinned by a later use: all ten.
         await PublishAllAsync(tenant, result);
-        var pinned = await templates.UseAsync("web-navigator", Use(null, "Portal login", connection) with { Name = "Pinned" }, default);
+        var pinned = await templates.UseAsync("web-navigator", Use(null, "Portal login", connection) with { Name = FixedTestData.UniqueName("pinned") }, default);
         Assert.All(pinned.Tools, t => Assert.True(t.Pinned));
         Assert.Equal(10, (await actor.AgentReader.GetVersionAsync(tenant, pinned.DraftVersionId, default))!.ToolVersionIds.Count);
     }
@@ -310,8 +334,8 @@ public sealed class AgentTemplateConnectionTests
     {
         var (tenant, _, _, templates) = await WorldAsync();
         await ConnectorCatalogTestSeed.EnsureBrowserOperationsAvailableAsync(ConnectionString);
-        var maker = BrowserWizardSupport.Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.MakerCodes);
-        var checker = BrowserWizardSupport.Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.CheckerCodes);
+        var maker = BrowserWizardSupport.Act(tenant, UserFor(tenant, 6), ConnectionWizardSupport.MakerCodes);
+        var checker = BrowserWizardSupport.Act(tenant, UserFor(tenant, 7), ConnectionWizardSupport.CheckerCodes);
         var saved = await maker.Wizard.SaveDraftAsync(BrowserWizardSupport.Save(), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
@@ -326,7 +350,7 @@ public sealed class AgentTemplateConnectionTests
 
         // An asset pointing at another scope than the connection's is refused by the same check.
         await CredentialAssetAsync(tenant, null, "Other scope login", "another-scope");
-        var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => templates.UseAsync("web-navigator", Use(null, "Other scope login", saved.ConnectionId) with { Name = "Other" }, default));
+        var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => templates.UseAsync("web-navigator", Use(null, "Other scope login", saved.ConnectionId) with { Name = FixedTestData.UniqueName("other") }, default));
         Assert.NotNull(refused.Code);
     }
 
@@ -340,7 +364,7 @@ public sealed class AgentTemplateConnectionTests
         await CredentialAssetAsync(tenant, null, "Portal login B");
         await templates.UseAsync("web-navigator", Use(null, "Portal login", connection), default);
 
-        var second = await templates.UseAsync("web-navigator", Use(null, "Portal login B", connection) with { Name = "B" }, default);
+        var second = await templates.UseAsync("web-navigator", Use(null, "Portal login B", connection) with { Name = FixedTestData.UniqueName("b") }, default);
 
         Assert.Equal(8, second.Tools.Count(t => t.Outcome == "Reused"));
         Assert.Equal(2, second.Tools.Count(t => t.Outcome == "Created"));
@@ -399,7 +423,7 @@ public sealed class AgentTemplateConnectionTests
         var relational = await ApprovedRelationalAsync(tenant);
         var browser = await ApprovedBrowserAsync(tenant);
         var unapproved = await UnapprovedRelationalAsync(tenant);
-        var (otherTenant, _, _, _) = await WorldAsync();
+        var (otherTenant, _, _, _) = await WorldAsync(HeldOtherTenant);
         var foreign = await ApprovedRelationalAsync(otherTenant);
 
         async Task<T> Refused<T>(string template, UseAgentTemplateRequest request) where T : Exception
@@ -474,7 +498,7 @@ public sealed class AgentTemplateConnectionTests
     {
         var (tenant, _, _, _) = await WorldAsync();
         var connection = await ApprovedRelationalAsync(tenant);
-        var templates = TemplatesFor(tenant, await CreateUserAsync(), new[] { "agents.view", "agents.manage" }, new StarterEngines());
+        var templates = TemplatesFor(tenant, UserFor(tenant, 6), new[] { "agents.view", "agents.manage" }, new StarterEngines(), _recorder, _scope);
 
         var result = await templates.UseAsync("data-fetcher", Use(null, null, connection), default);
 
@@ -494,13 +518,13 @@ public sealed class AgentTemplateConnectionTests
         var (tenant, user, actor, templates) = await WorldAsync();
         var connection = await ApprovedRelationalAsync(tenant);
         var project = await CreateProjectAsync(tenant, user);
-        var inProject = await templates.UseAsync("data-fetcher", Use(project, null, connection) with { Name = "In project" }, default);
+        var inProject = await templates.UseAsync("data-fetcher", Use(project, null, connection) with { Name = FixedTestData.UniqueName("in-project") }, default);
         await PublishAllAsync(tenant, inProject);
         var projectToolIds = inProject.Tools.Select(t => t.ToolId!.Value).ToHashSet();
         var projectToolNames = inProject.Tools.Select(t => t.ToolName).ToHashSet();
         Assert.All(inProject.Tools, t => Assert.Equal("Created", t.Outcome));
 
-        var wide = await templates.UseAsync("data-fetcher", Use(null, null, connection) with { Name = "Tenant wide" }, default);
+        var wide = await templates.UseAsync("data-fetcher", Use(null, null, connection) with { Name = FixedTestData.UniqueName("tenant-wide") }, default);
 
         Assert.All(wide.Tools, t => Assert.Equal("Created", t.Outcome));
         Assert.DoesNotContain(wide.Tools, t => projectToolIds.Contains(t.ToolId!.Value));
@@ -508,7 +532,7 @@ public sealed class AgentTemplateConnectionTests
         Assert.DoesNotContain(wide.NextSteps, s => projectToolNames.Any(n => s.Contains("'" + n + "'", StringComparison.Ordinal)));
         Assert.Equal(4, await ToolCountAsync(tenant));
 
-        var again = await templates.UseAsync("data-fetcher", Use(project, null, connection) with { Name = "In project again" }, default);
+        var again = await templates.UseAsync("data-fetcher", Use(project, null, connection) with { Name = FixedTestData.UniqueName("in-project-again") }, default);
         Assert.All(again.Tools, t => Assert.Equal(("Reused", true), (t.Outcome, t.Pinned)));
         Assert.Equal(projectToolIds.OrderBy(x => x), again.Tools.Select(t => t.ToolId!.Value).OrderBy(x => x));
         Assert.NotNull(actor);

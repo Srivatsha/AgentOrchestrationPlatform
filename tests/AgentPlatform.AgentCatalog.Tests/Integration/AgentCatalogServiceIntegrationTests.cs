@@ -9,7 +9,7 @@
 //   * cross-tenant probes behave exactly like missing records;
 //   * no secret can be stored on a tool;
 //   * concurrent saves and publishes converge on one draft / one publication.
-// Each test uses a throwaway tenant and users, so nothing depends on other data.
+// Each test works in the fixed Test Main tenant (Acme Corp as the foreign tenant) with fixed users and uniquely named "tst-" rows, so nothing depends on other data.
 
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Application.Services;
@@ -23,19 +23,20 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 /// <summary>Agent and tool service behavior on real SQL; see the file header.</summary>
 public sealed class AgentCatalogServiceIntegrationTests
 {
-    /// <summary>Creates a tenant with three users holding the admin, author and approver permission sets.</summary>
+    /// <summary>Takes the fixed Test Main tenant (or Acme Corp when <paramref name="foreign"/>) with three fixed users holding the admin, author and approver permission sets.</summary>
+    /// <param name="foreign">True for the foreign tenant (Acme Corp).</param>
     /// <returns>The tenant id and one actor per role.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Insert a tenant row.
-    /// 2. Insert three users and build the real services for each with its role's permission codes.
+    /// 1. Take the fixed tenant (Acme Corp for the foreign one).
+    /// 2. Pick three fixed users and build the real services for each with its role's permission codes.
     /// </remarks>
-    private static async Task<(Guid TenantId, Actor Admin, Actor Author, Actor Approver)> NewTenantAsync()
+    private static async Task<(Guid TenantId, Actor Admin, Actor Author, Actor Approver)> NewTenantAsync(bool foreign = false)
     {
-        var tenantId = await CreateTenantAsync();
-        var admin = ActAs(tenantId, await CreateUserAsync(), AdminCodes);
-        var author = ActAs(tenantId, await CreateUserAsync(), AuthorCodes);
-        var approver = ActAs(tenantId, await CreateUserAsync(), ApproverCodes);
+        var tenantId = foreign ? await OtherTenantAsync() : await MainTenantAsync();
+        var admin = ActAs(tenantId, UserFor(tenantId, 0), AdminCodes);
+        var author = ActAs(tenantId, UserFor(tenantId, 1), AuthorCodes);
+        var approver = ActAs(tenantId, UserFor(tenantId, 2), ApproverCodes);
         return (tenantId, admin, author, approver);
     }
 
@@ -44,7 +45,7 @@ public sealed class AgentCatalogServiceIntegrationTests
     /// <param name="projectId">Optional project scope; null means tenant-wide.</param>
     /// <returns>The new agent id.</returns>
     private static Task<Guid> NewAgentAsync(Actor actor, Guid? projectId = null) =>
-        actor.Agents.CreateAgentAsync(new CreateAgentRequest(projectId, "Agent " + Guid.NewGuid().ToString("N")[..8], "d"), default);
+        actor.Agents.CreateAgentAsync(new CreateAgentRequest(projectId, FixedTestData.UniqueName("Agent"), "d"), default);
 
     /// <summary>UpdateAgentAsync on the real writer and store: trims and stores the new name and description, never changes the id, project, owner or
     /// versions, keeps a null field, clears an empty description, treats an unchanged or empty update as a no-op that succeeds, and refuses a bad name.</summary>
@@ -87,9 +88,9 @@ public sealed class AgentCatalogServiceIntegrationTests
     public async Task UpdateAgent_Refusals_ArchivedForeignMissingAndUnauthorized()
     {
         var (tenantId, admin, _, _) = await NewTenantAsync();
-        var (_, adminB, _, _) = await NewTenantAsync();
+        var (_, adminB, _, _) = await NewTenantAsync(foreign: true);
         var agentId = await NewAgentAsync(admin);
-        var viewer = ActAs(tenantId, await CreateUserAsync(), new[] { "agents.view" });
+        var viewer = ActAs(tenantId, UserFor(tenantId, 6), new[] { "agents.view" });
 
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => adminB.Agents.UpdateAgentAsync(agentId, "stolen", null, default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => admin.Agents.UpdateAgentAsync(Guid.NewGuid(), "x", null, default));
@@ -257,11 +258,11 @@ public sealed class AgentCatalogServiceIntegrationTests
     [Fact]
     public async Task Services_RecheckPermissions()
     {
-        var tenantId = await CreateTenantAsync();
-        var userId = await CreateUserAsync();
+        var tenantId = await MainTenantAsync();
+        var userId = FixedUser(6);
         var viewer = ActAs(tenantId, userId, new[] { "agents.view" });
         var manager = ActAs(tenantId, userId, AuthorCodes);
-        var agentId = await manager.Agents.CreateAgentAsync(new CreateAgentRequest(null, "A", null), default);
+        var agentId = await manager.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("agent"), null), default);
         var versionId = await manager.Agents.SaveDraftVersionAsync(agentId, AgentDraft(), default);
 
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Agents.CreateAgentAsync(new CreateAgentRequest(null, "B", null), default));
@@ -278,7 +279,7 @@ public sealed class AgentCatalogServiceIntegrationTests
     public async Task CrossTenant_BehavesExactlyLikeMissing()
     {
         var (tenantA, adminA, _, _) = await NewTenantAsync();
-        var (tenantB, adminB, _, _) = await NewTenantAsync();
+        var (tenantB, adminB, _, _) = await NewTenantAsync(foreign: true);
         var toolA = await PublishedToolVersionAsync(adminA, UniqueToolName());
         var agentA = await NewAgentAsync(adminA);
         var versionA = await adminA.Agents.SaveDraftVersionAsync(agentA, AgentDraft(toolA), default);
@@ -286,7 +287,7 @@ public sealed class AgentCatalogServiceIntegrationTests
         Assert.Null(await adminB.AgentReader.GetVersionAsync(tenantB, versionA, default));
         Assert.Null(await adminB.AgentReader.GetVersionAsync(tenantB, Guid.NewGuid(), default));
         Assert.Null(await adminB.AgentReader.GetAgentAsync(tenantB, agentA, default));
-        Assert.Empty(await adminB.AgentReader.ListAsync(tenantB, null, default));
+        Assert.DoesNotContain(await adminB.AgentReader.ListAsync(tenantB, null, default), a => a.AgentId == agentA);
         Assert.Empty(await adminB.ToolReader.GetVersionsAsync(tenantB, new[] { toolA }, default));
 
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => adminB.Agents.SaveDraftVersionAsync(agentA, AgentDraft(), default));
@@ -323,10 +324,10 @@ public sealed class AgentCatalogServiceIntegrationTests
     public async Task ProjectScoping_ValidatedAndEnforced()
     {
         var (tenantId, admin, _, _) = await NewTenantAsync();
-        var (otherTenant, _, _, _) = await NewTenantAsync();
+        var (otherTenant, _, _, _) = await NewTenantAsync(foreign: true);
         var projectA = await CreateProjectAsync(tenantId, admin.UserId);
         var projectB = await CreateProjectAsync(tenantId, admin.UserId);
-        var foreignProject = await CreateProjectAsync(otherTenant, await CreateUserAsync());
+        var foreignProject = await CreateProjectAsync(otherTenant, ForeignUser);
 
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => admin.Agents.CreateAgentAsync(new CreateAgentRequest(foreignProject, "X", null), default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => admin.Agents.CreateAgentAsync(new CreateAgentRequest(Guid.NewGuid(), "X", null), default));
@@ -427,7 +428,7 @@ public sealed class AgentCatalogServiceIntegrationTests
     public async Task ToolName_UniquePerTenant()
     {
         var (_, adminA, _, _) = await NewTenantAsync();
-        var (_, adminB, _, _) = await NewTenantAsync();
+        var (_, adminB, _, _) = await NewTenantAsync(foreign: true);
         var name = UniqueToolName();
         await adminA.Tools.CreateToolAsync(new CreateToolRequest(null, name, "d"), default);
 
@@ -442,7 +443,7 @@ public sealed class AgentCatalogServiceIntegrationTests
         var (tenantId, admin, _, _) = await NewTenantAsync();
         var toolId = await admin.Tools.CreateToolAsync(new CreateToolRequest(null, UniqueToolName(), "d"), default);
         var v1 = await admin.Tools.SaveDraftVersionAsync(toolId, ToolDraft(write: true, scope: "crm-write"), default);
-        var checker = ActAs(tenantId, await CreateUserAsync(), ApproverCodes);
+        var checker = ActAs(tenantId, UserFor(tenantId, 6), ApproverCodes);
         await PublishToolAsync(checker, v1);
         var v2 = await admin.Tools.SaveDraftVersionAsync(toolId, ToolDraft(config: "{\"url\":\"https://changed.test\"}"), default);
 

@@ -3,6 +3,7 @@
 // raw SQL (migration 0064): an agent version stores an optional window (NULL = tenant default), a Draft's value can change, 0 to 50 is accepted and
 // anything else is refused by the service and by the CHECK constraint, a Published version's window is frozen by the immutability trigger (also at publish),
 // and the tenant default is read and written through the real settings store (null = platform default, reset, range, isolation per tenant).
+// The tenant default is whole-tenant state, so the class holds the fixed Test Settings tenant (and Test Isolation as the other tenant) under their locks for each test (SettingsTenantTests).
 
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
@@ -13,13 +14,17 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.CatalogTestSupport;
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Version and tenant tool-result window settings on real SQL; see the file header.</summary>
-public sealed class ToolResultWindowCatalogTests
+public sealed class ToolResultWindowCatalogTests : SettingsTenantTests
 {
-    /// <summary>A throwaway tenant with an admin and an author.</summary>
-    private static async Task<(Guid TenantId, Actor Admin, Actor Author)> NewTenantAsync()
+    /// <summary>Holds Test Isolation too, as the other tenant whose default nobody else changes.</summary>
+    protected override bool WithOther => true;
+
+    /// <summary>The held tenant (or another held tenant) with an admin and an author, both fixed users.</summary>
+    /// <param name="inTenant">The fixed tenant: null for Test Settings, or Test Isolation for "the other tenant".</param>
+    private static async Task<(Guid TenantId, Actor Admin, Actor Author)> NewTenantAsync(Guid? inTenant = null)
     {
-        var tenantId = await CreateTenantAsync();
-        return (tenantId, ActAs(tenantId, await CreateUserAsync(), AdminCodes), ActAs(tenantId, await CreateUserAsync(), AuthorCodes));
+        var tenantId = await TenantAsync(inTenant ?? HeldTenant);
+        return (tenantId, ActAs(tenantId, UserFor(tenantId, 0), AdminCodes), ActAs(tenantId, UserFor(tenantId, 1), AuthorCodes));
     }
 
     /// <summary>A draft saved without a window stores NULL; a supplied window is stored, returned on every read and editable while Draft, including 0 and 50.</summary>
@@ -27,7 +32,7 @@ public sealed class ToolResultWindowCatalogTests
     public async Task VersionWindow_DefaultsToNull_IsStoredReadAndEditableOnDraft()
     {
         var (tenantId, _, author) = await NewTenantAsync();
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "W " + Guid.NewGuid().ToString("N")[..8], "d"), default);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("W"), "d"), default);
 
         var versionId = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(), default);
         Assert.Null((await author.AgentReader.GetVersionAsync(tenantId, versionId, default))!.ToolResultWindow);
@@ -51,7 +56,7 @@ public sealed class ToolResultWindowCatalogTests
     public async Task VersionWindow_OutOfRange_IsRefusedOnSave(int window)
     {
         var (_, _, author) = await NewTenantAsync();
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "W", null), default);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("agent"), null), default);
 
         var ex = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => author.Agents.SaveDraftVersionAsync(agentId, AgentDraft() with { ToolResultWindow = window }, default));
 
@@ -64,7 +69,7 @@ public sealed class ToolResultWindowCatalogTests
     public async Task TenantWindow_IsStoredReadResetValidatedAndIsolated()
     {
         var (tenantId, admin, _) = await NewTenantAsync();
-        var (otherTenantId, _, _) = await NewTenantAsync();
+        var (otherTenantId, _, _) = await NewTenantAsync(HeldOtherTenant);
         var settings = SettingsService();
 
         Assert.Null((await settings.GetAsync(tenantId, default)).ToolResultWindow);
@@ -88,11 +93,12 @@ public sealed class ToolResultWindowCatalogTests
     [Fact]
     public async Task Sql_ChecksAndPublishedImmutability_HoldForTheWindow()
     {
-        var tenantId = await CreateTenantAsync();
-        var user = await CreateUserAsync();
+        var tenantId = await HeldTenantAsync();
+        var user = HeldUser(6);
         var agentId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
-        await ExecAsync("INSERT INTO agents.Agents (AgentId, TenantId, Name, OwnerUserId) VALUES (@A, @T, 'win', @U);", ("@A", agentId), ("@T", tenantId), ("@U", user));
+        await ExecAsync("INSERT INTO agents.Agents (AgentId, TenantId, Name, OwnerUserId) VALUES (@A, @T, @N, @U);", ("@A", agentId), ("@T", tenantId), ("@N", FixedTestData.UniqueName("win")), ("@U", user));
+        TrackAgent(agentId);
         await ExecAsync(
             @"INSERT INTO agents.AgentVersions (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, ModelAlias, MaxIterations, MaxContextTokens, AuthoredBy, ToolResultWindow)
               VALUES (@V, @A, 1, 'Draft', 'hello', 'standard', 5, 1000, @U, 4);",
