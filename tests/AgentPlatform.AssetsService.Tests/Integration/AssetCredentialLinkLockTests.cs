@@ -26,8 +26,18 @@ using AgentPlatform.AssetsService.Tests.Fakes;
 using Xunit;
 
 /// <summary>The Credential kind and the project-link lock on Credential assets, against the real store.</summary>
-public sealed class AssetCredentialLinkLockTests
+public sealed class AssetCredentialLinkLockTests : IAsyncLifetime
 {
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Takes the exclusive hold on the Test Settings tenant for this test (strips persona grants, purges leftovers).</summary>
+    /// <returns>A task that completes when the locks are held.</returns>
+    public async Task InitializeAsync() => _hold = await TestTenantHold.AcquireAsync(withOther: false);
+
+    /// <summary>Releases the hold: purges the workflow, run, approval and asset rows this test made and lets the lock reset restore the fixed state.</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
+
     private sealed record World(Guid TenantId, Guid UserId, Guid CheckerId, Guid ProjectId, string ConnectionName, Guid ConnectionId);
 
     /// <summary>Builds the real writer over a real EfAssetStore for one tenant; permission and project checks are fakes that allow.</summary>

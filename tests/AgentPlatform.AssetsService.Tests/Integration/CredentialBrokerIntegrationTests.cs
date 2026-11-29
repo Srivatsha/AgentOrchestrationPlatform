@@ -23,8 +23,18 @@ using AgentPlatform.AssetsService.Tests.TestSupport;
 using Xunit;
 
 [Collection(CredentialBrokerCollection.Name)]
-public sealed class CredentialBrokerIntegrationTests
+public sealed class CredentialBrokerIntegrationTests : IAsyncLifetime
 {
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Takes the exclusive hold on the Test Settings tenant for this test (strips persona grants, purges leftovers).</summary>
+    /// <returns>A task that completes when the locks are held.</returns>
+    public async Task InitializeAsync() => _hold = await TestTenantHold.AcquireAsync(withOther: false);
+
+    /// <summary>Releases the hold: purges the workflow, run, approval and asset rows this test made and lets the lock reset restore the fixed state.</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
+
     private readonly CredentialBrokerProcessFixture _credentialBroker;
 
     /// <summary>Creates the test class with the collection-shared real Credential Broker process fixture every test method's own checkout needs.</summary>
