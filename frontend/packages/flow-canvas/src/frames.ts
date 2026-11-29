@@ -51,18 +51,28 @@ export interface FlowFrameData {
 
 /** Space between the members and the frame's border. */
 export const FRAME_PADDING = 24;
-/** Height of the header band without a progress line. */
-export const FRAME_HEADER_HEIGHT = 44;
-/** Height of the header band when the frame shows progress. */
-export const FRAME_HEADER_HEIGHT_WITH_PROGRESS = 64;
+/**
+ * Height of the header band: a title row, a subtitle row and a third row reserved for the run progress line. The band is the
+ * same with or without progress, so a frame has the same bounds in Studio and on the run page (the run page never moves it,
+ * and the progress text and bar always sit on their own row, clear of the title and the subtitle).
+ */
+export const FRAME_HEADER_HEIGHT = 64;
+/** Height of the header band when the frame shows progress (the same as without: the progress row is always reserved). */
+export const FRAME_HEADER_HEIGHT_WITH_PROGRESS = FRAME_HEADER_HEIGHT;
+/** Height of the header's title and subtitle block (the progress row sits below it). */
+export const FRAME_HEADER_TEXT_HEIGHT = 38;
 /** Gap between the owner node and an empty frame reserved beside it. */
 export const FRAME_EMPTY_GAP = 40;
 /** Height of the one-line tag a collapsed frame leaves above its owner. */
 export const FRAME_COLLAPSED_TAG_HEIGHT = 22;
 
-/** The header height this frame needs. */
-export function frameHeaderHeight(frame: FlowFrameData): number {
-  return frame.progress ? FRAME_HEADER_HEIGHT_WITH_PROGRESS : FRAME_HEADER_HEIGHT;
+/**
+ * The header height this frame needs.
+ * @param _frame The frame (every frame reserves the same band, so the answer does not depend on it).
+ * @returns {@link FRAME_HEADER_HEIGHT}.
+ */
+export function frameHeaderHeight(_frame: FlowFrameData): number {
+  return FRAME_HEADER_HEIGHT;
 }
 
 /** The smallest rectangle containing every rectangle given, or null for none. */

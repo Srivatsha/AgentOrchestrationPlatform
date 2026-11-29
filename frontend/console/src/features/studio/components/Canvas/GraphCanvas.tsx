@@ -29,9 +29,11 @@
 // stored; collapse is local view state. A For Each moves with its body; releasing a loose step inside a frame, or a body step
 // outside its frame, is reported through onDropIntoLoop / onDragOutOfLoop (the page applies the edit as one undo step). The run
 // page passes `loopProgress` to show "Row n of m" and the per-step pills.
+// Updated 2026-11-29 (run page loop frame fix): a For Each's exit line is routed around its frame (a bypass lane) so it no longer
+// cuts through the body; the frame bounds come from the package's computeFrameBounds, the one calculation Studio and the run page share.
 
 import { useMemo, useState } from 'react';
-import { FlowCanvas, type FlowFrameData, type FlowCanvasNode, type FlowEdgeData, type FlowGesture, type FlowNodeRenderContext } from '@flow-canvas';
+import { FlowCanvas, computeFrameBounds, type FlowFrameData, type FlowCanvasNode, type FlowEdgeData, type FlowGesture, type FlowNodeRenderContext } from '@flow-canvas';
 import { findCycles } from '../../domain/validation/cycles';
 import { deriveLoopMemberships } from '../../domain/loops/loopMembership';
 import { loopWordsFor } from '../../domain/loops/loopWording';
@@ -50,6 +52,9 @@ import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '../../domain/runs/runOve
 import type { LayoutDirection, NodePosition } from './layout';
 import { shapeKindOf } from './nodeBoundary';
 import { NodeShape } from './NodeShape';
+
+/** How far outside the frame a For Each's exit line runs (canvas units). */
+const EXIT_LANE_GAP = 28;
 
 /** Props for the canvas. */
 export interface GraphCanvasProps {
@@ -228,6 +233,8 @@ export function GraphCanvas({
         yesInLineBySource.set(edge.fromNodeId, (yesInLineBySource.get(edge.fromNodeId) ?? false) || Math.abs(crossOf(edge.fromNodeId, edge.toNodeId)) < ALIGN_TOLERANCE);
       }
     }
+    // The frame each For Each draws, so its exit line can run around it instead of through its body (same bounds the canvas draws).
+    const frameRects = computeFrameBounds(frames, positions, direction);
     for (const edge of graph.edges) {
       const fromPosition = positions.get(edge.fromNodeId);
       const toPosition = positions.get(edge.toNodeId);
@@ -247,16 +254,21 @@ export function GraphCanvas({
         loopRole: loopRole?.role,
         loopWords: loopRole ? loopWordsFor(graph, loopRole.loopNodeId) : undefined,
       });
+      // The exit line of an open For Each with a body leaves round the frame: over it (horizontal flow) or to its right (vertical flow).
+      const exitFrame = loopRole?.role === 'exit' ? frames.find((f) => f.id === loopRole.loopNodeId && !f.collapsed && f.memberNodeIds.length > 0) : undefined;
+      const exitRect = exitFrame ? frameRects.get(exitFrame.id) : undefined;
+      const bypass = exitRect ? { lane: direction === 'horizontal' ? exitRect.y - EXIT_LANE_GAP : exitRect.x + exitRect.width + EXIT_LANE_GAP } : undefined;
       list.push({
         id: edge.edgeId,
         from: edge.fromNodeId,
         to: edge.toNodeId,
         loop: isLoopClose,
+        bypass,
         runState: takenEdgeIds ? (takenEdgeIds.has(edge.edgeId) ? 'taken' : 'untaken') : undefined,
       });
     }
     return { canvasEdges: list, edgeFacts: facts };
-  }, [graph, nodesById, positions, cycles, direction, takenEdgeIds, loopRoles]);
+  }, [graph, nodesById, positions, cycles, direction, takenEdgeIds, loopRoles, frames]);
 
   /** Studio's look for one canvas edge (see edgeStyle.ts). */
   const edgeStyle = (edge: FlowEdgeData) => {

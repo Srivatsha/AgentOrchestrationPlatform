@@ -63,6 +63,13 @@ export interface RouteOptions {
   readonly cornerRadius?: number;
   /** Points on this line's horizontal segments where it hops over a crossing vertical line (see `findHops`). */
   readonly hops?: readonly Point[];
+  /**
+   * Route the line AROUND an area between its two ends instead of through it (a For Each's exit line, which must not cut through
+   * the frame and its body). `lane` is where the line runs across the flow: a y coordinate in horizontal layout (the line leaves the
+   * top of the source, runs along the lane and drops into the top of the target) or an x coordinate in vertical layout (out of the
+   * right of the source, down the lane and back into the right of the target). The lane never sits closer to the nodes than a short stub.
+   */
+  readonly bypass?: { readonly lane: number };
 }
 
 /** The arrowhead: drawn as a small filled triangle, so it can be tested and coloured without SVG markers. */
@@ -253,6 +260,26 @@ function loopPoints(from: RouteEnd, to: RouteEnd, direction: LayoutDirection): {
   return { points: [p1, { x: lx, y: p1.y }, { x: lx, y: p2.y }, p2], fromSide: 'left', toSide: 'left' };
 }
 
+/**
+ * Builds the polyline for a bypass line: around an area, along a lane clear of it.
+ *
+ * Steps:
+ * 1. Horizontal layout: out the source's top, up to the lane (never closer than a stub above the higher node), along, and down into the target's top.
+ * 2. Vertical layout: the same with the axes swapped, out the right sides and along a lane to the right (never closer than a stub beyond the further node).
+ */
+function bypassPoints(from: RouteEnd, to: RouteEnd, direction: LayoutDirection, lane: number): { points: Point[]; fromSide: PortSide; toSide: PortSide } {
+  if (direction === 'horizontal') {
+    const p1 = portPoint(from.position, from.shape, 'top');
+    const p2 = portPoint(to.position, to.shape, 'top');
+    const ly = Math.min(lane, Math.min(p1.y, p2.y) - STUB_LENGTH);
+    return { points: [p1, { x: p1.x, y: ly }, { x: p2.x, y: ly }, p2], fromSide: 'top', toSide: 'top' };
+  }
+  const p1 = portPoint(from.position, from.shape, 'right');
+  const p2 = portPoint(to.position, to.shape, 'right');
+  const lx = Math.max(lane, Math.max(p1.x, p2.x) + STUB_LENGTH);
+  return { points: [p1, { x: lx, y: p1.y }, { x: lx, y: p2.y }, p2], fromSide: 'right', toSide: 'right' };
+}
+
 /** Radius of the small semicircle a horizontal line draws where it crosses a vertical one (Visio-style line jump). */
 export const HOP_RADIUS = 5;
 
@@ -376,7 +403,12 @@ export function routeEdge(options: RouteOptions): EdgeRoute {
   let fromSide: PortSide;
   let toSide: PortSide;
   let raw: Point[];
-  if (loop) {
+  if (options.bypass && !loop) {
+    const around = bypassPoints(from, to, direction, options.bypass.lane);
+    raw = around.points;
+    fromSide = around.fromSide;
+    toSide = around.toSide;
+  } else if (loop) {
     const looped = loopPoints(from, to, direction);
     raw = looped.points;
     fromSide = looped.fromSide;
