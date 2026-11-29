@@ -5,8 +5,8 @@
 // (with the pin), and the REAL composed Runner container: real SQL stores, real manifest validator, real HTTP engine, real Local artifact store and
 // real encryption with a random per-test key. The session provider is the recording double of the other agent tests (so the Credential Broker is never
 // called and a refusal can prove "no session"), and the address classifier is the test-only loopback hook; nothing else is faked.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: the world is the fixed Test Main tenant (its Maker and Checker); every name the rig makes carries the tst- prefix and its projects, workflows, runs and assets are
+// removed by id through world.Held.
 
 using System.Net;
 using System.Security.Cryptography;
@@ -202,6 +202,7 @@ internal sealed class DefinitionRig : IAsyncDisposable
         object? auth = null, bool useRealSessions = false, string basePath = "/v1", string listPath = "/items", string? upstreamOrigin = null, World? existingWorld = null, bool link = true)
     {
         var world = existingWorld ?? await CreateWorldAsync();
+        scope = scope == "invoke" ? world.Scope("invoke") : scope; // the default scope is made unique to the world (Test Main is shared); a test that starts a Broker for it uses world.Scope("invoke") too
         await EnsureDefinitionOperationAsync();
         var server = LoopbackServer.Start(handler);
         var (projectId, runId) = await SeedRunAsync(world, projectId: null);
@@ -214,13 +215,13 @@ internal sealed class DefinitionRig : IAsyncDisposable
         var upstreamPort = new Uri(origin).Port;
         var sha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(manifest))).ToLowerInvariant();
         await ExecAsync("INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, @E, N'generic', N'Items', N'http', @U);",
-            ("@D", definitionId), ("@T", world.TenantId), ("@K", "d" + definitionId.ToString("N")[..12]), ("@E", engine), ("@U", world.Author.UserId));
+            ("@D", definitionId), ("@T", world.TenantId), ("@K", FixedTestData.UniqueName("d")), ("@E", engine), ("@U", world.Author.UserId));
         await ExecAsync("INSERT INTO connectors.ConnectorDefinitionVersions (DefinitionVersionId, DefinitionId, TenantId, VersionNumber, Status, ManifestJson, AuthoredBy) VALUES (@V, @D, @T, 1, N'Draft', @M, @A);",
             ("@V", versionId), ("@D", definitionId), ("@T", world.TenantId), ("@M", manifest), ("@A", world.Author.UserId));
         await ExecAsync("UPDATE connectors.ConnectorDefinitionVersions SET Status = N'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME(), ManifestSha256 = @H, StatusChangedBy = @P, StatusChangedAt = SYSUTCDATETIME() WHERE DefinitionVersionId = @V;",
             ("@P", world.Approver.UserId), ("@H", sha), ("@V", versionId));
         await ExecAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
-            ("@C", connectionId), ("@T", world.TenantId), ("@D", definitionId), ("@N", "conn-" + connectionId.ToString("N")), ("@U", world.Author.UserId));
+            ("@C", connectionId), ("@T", world.TenantId), ("@D", definitionId), ("@N", FixedTestData.UniqueName("conn")), ("@U", world.Author.UserId));
         await InsertActiveRevisionAsync(world, connectionId, revisionId, 1, origin + basePath, scope is null ? null : "HttpApi", scope, connectionCap, previousRevisionId: null);
         if (link)
         {
@@ -285,8 +286,10 @@ internal sealed class DefinitionRig : IAsyncDisposable
         if (targetType is not null && scope is not null)
         {
             asset = Guid.NewGuid();
+            var loginName = FixedTestData.UniqueName("login");
+            world.Held.AddAssets(world.TenantId, loginName);
             await ExecAsync("INSERT INTO assets.Assets (AssetId, TenantId, ProjectId, Name, AssetTypeId, CredentialTargetType, CredentialScopeName) VALUES (@A, @T, NULL, @N, 5, @Ty, @S);",
-                ("@A", asset.Value), ("@T", world.TenantId), ("@N", "login-" + asset.Value.ToString("N")), ("@Ty", targetType), ("@S", scope));
+                ("@A", asset.Value), ("@T", world.TenantId), ("@N", loginName), ("@Ty", targetType), ("@S", scope));
         }
 
         await ExecAsync("INSERT INTO connectors.ProjectConnectionLinks (LinkId, TenantId, ConnectionId, ProjectId, Origin, CreatedBy) VALUES (@L, @T, @C, @P, N'Requested', @U);",
@@ -345,7 +348,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
 
     private static async Task<(Guid ToolId, ToolVersionDefinition Version)> CreateToolAsync(World world, Guid versionId, Guid connectionId, string operationKey, string? scope, int? toolCap, string? fixedParametersJson = null)
     {
-        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "items_" + Guid.NewGuid().ToString("N")[..8], "Reads items."), default);
+        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("items"), "Reads items."), default);
         var toolVersionId = await world.Author.Tools.SaveDraftVersionAsync(
             toolId,
             new ToolDraft("HttpApi", "{}", "{}", AgentPlatform.AgentCatalog.Domain.Enums.ToolSideEffect.ReadOnly, scope is null ? null : "HttpApi", scope, "definition", new DefinitionPin(versionId, connectionId, operationKey, toolCap, fixedParametersJson)),
@@ -365,14 +368,17 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         var workflowId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         var runId = Guid.NewGuid();
+        world.Held.AddWorkflow(workflowId);
+        world.Held.AddRun(runId);
         if (projectId is null)
         {
+            world.Held.AddProject(project);
             await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, Description, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 'definition rig', 1, @U, SYSUTCDATETIME());",
-                ("@P", project), ("@T", world.TenantId), ("@N", "rig-" + project.ToString("N")), ("@U", SqlTestSupport.DevUserId));
+                ("@P", project), ("@T", world.TenantId), ("@N", FixedTestData.UniqueName("rig")), ("@U", SqlTestSupport.DevUserId));
         }
 
         await ExecAsync("INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, Description, CreatedBy, CreatedAt, ProjectId) VALUES (@W, @T, @N, 'definition rig', @U, SYSUTCDATETIME(), @P);",
-            ("@W", workflowId), ("@T", world.TenantId), ("@N", "rig-wf-" + workflowId.ToString("N")), ("@U", SqlTestSupport.DevUserId), ("@P", project));
+            ("@W", workflowId), ("@T", world.TenantId), ("@N", FixedTestData.UniqueName("rig-wf")), ("@U", SqlTestSupport.DevUserId), ("@P", project));
         await ExecAsync("INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId, CreatedAt) VALUES (@V, @W, 1, '{}', HASHBYTES('SHA2_256', '{}'), 'Draft', @U, SYSUTCDATETIME());",
             ("@V", versionId), ("@W", workflowId), ("@U", SqlTestSupport.DevUserId));
         await ExecAsync("INSERT INTO execution.RunHistory (RunId, TenantId, WorkflowVersionId, TriggerId, Status, DtfInstanceId, StartedAt, StartedByUserId) VALUES (@R, @T, @V, NULL, 'Running', @D, SYSUTCDATETIME(), @S);",

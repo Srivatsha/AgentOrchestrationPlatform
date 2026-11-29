@@ -9,10 +9,10 @@
 // Ambient seams the Gateway host normally supplies for the catalog (caller, tenant, permission set) are
 // small fixed implementations, exactly as the Agent Catalog's own integration tests do.
 //
-// LEFT (queue step 16): CreateWorldAsync still builds a throwaway tenant, author and approver (SqlTestSupport.SeedLegacy*). About 75 test methods use it and they
-// cannot share a fixed tenant: they publish immutable tool, agent and connector-definition versions that no cleanup can remove (they would pile up in Test Main for good),
-// several query or update whole-tenant rows (assets by scope, connection tests, intakes, leases, audit events by tenant), some change the tenant's agent settings, and
-// the "foreign tenant" checks need a second tenant beside the first.
+// Queue step 16: a world is no longer a private tenant. CreateWorldAsync returns the fixed Test Main tenant with the fixed Maker (author) and Checker (approver) users, and
+// CreateForeignWorldAsync returns Acme Corp for the "foreign tenant" checks. Every name a test makes (tools, agents, connector definitions, connections, workflows, assets, scopes)
+// is unique per run with the "tst-" prefix (FixedTestData.UniqueName), because the published versions are immutable and stay behind; scripts/dev-cleanup-test-data.ps1 removes them
+// after an hour. Rows a test inserts itself are removed through SqlTestSupport.RowSet.
 
 namespace AgentPlatform.AgentRunner.Tests.TestSupport;
 
@@ -51,7 +51,22 @@ public static class AgentInvokeTestSupport
     /// <param name="TenantId">The tenant.</param>
     /// <param name="Author">The maker's actor.</param>
     /// <param name="Approver">The checker's actor (a different user).</param>
-    public sealed record World(Guid TenantId, Actor Author, Actor Approver);
+    public sealed record World(Guid TenantId, Actor Author, Actor Approver)
+    {
+        /// <summary>A short unique suffix of this world (8 lowercase hex characters), so credential scope names do not collide inside the shared Test Main tenant.</summary>
+        public string Suffix { get; init; } = Guid.NewGuid().ToString("N")[..8];
+
+        /// <summary>Makes a credential scope name unique to this world (scopes of different tests in one tenant would otherwise share approved destinations in the Broker's policy).</summary>
+        /// <param name="logical">The readable scope name, for example "invoke".</param>
+        /// <returns>"logical-suffix" (letters, digits and dashes only).</returns>
+        public string Scope(string logical) => logical + "-" + Suffix;
+
+        /// <summary>The row set that removes the rows this world's tests insert (projects, workflows, runs, assets): the lock-holding set of a serialized tenant, else the process-wide set.</summary>
+        public SqlTestSupport.RowSet? Rows { get; init; }
+
+        /// <summary>The row set to register inserted rows in.</summary>
+        public SqlTestSupport.RowSet Held => Rows ?? SqlTestSupport.RowSet.Ambient;
+    }
 
     /// <summary>The catalog services as one user sees them.</summary>
     /// <param name="TenantId">The tenant.</param>
@@ -110,20 +125,79 @@ public static class AgentInvokeTestSupport
         public Task<bool> ProjectExistsAsync(Guid projectId) => Task.FromResult(true);
     }
 
-    /// <summary>Creates a tenant (with quota), an author and an approver user, and catalog actors for both.</summary>
+    /// <summary>Returns the fixed Test Main world: its Maker as the author and its Checker as the approver (nothing is inserted).</summary>
     /// <returns>The world.</returns>
+    /// <remarks>
+    /// Steps: 1. Make sure the fixed test data exists (idempotent, once per process). 2. Arrange the HttpApi row and its 'request' operation for the catalog readers.
+    /// 3. Build the actors for the fixed Maker (author codes) and fixed Checker (approver codes), who are different users, so maker-checker still holds.
+    /// </remarks>
     public static async Task<World> CreateWorldAsync()
     {
-        // HttpApi registers itself at Runner start in real life; arrange its row and 'request' operation for the catalog readers.
+        await FixedTestData.EnsureAsync();
         await ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(SqlTestSupport.ConnectionString);
-        await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        // LEFT (queue step 16): a world needs a whole private tenant (see this file's header), so it still creates one through the Legacy helpers.
-        var tenantId = await SqlTestSupport.SeedLegacyTenantAsync(connection, $"agent-invoke-{Guid.NewGuid():N}");
-        await SqlTestSupport.SeedLegacyTenantQuotaAsync(connection, tenantId);
-        var authorId = await SqlTestSupport.SeedLegacyUserAsync(connection, tenantId, "agent author");
-        var approverId = await SqlTestSupport.SeedLegacyUserAsync(connection, tenantId, "agent approver");
-        return new World(tenantId, ActAs(tenantId, authorId, AuthorCodes), ActAs(tenantId, approverId, ApproverCodes));
+        return new World(FixedTestData.TestMain, ActAs(FixedTestData.TestMain, FixedTestData.Users.MainMaker, AuthorCodes), ActAs(FixedTestData.TestMain, FixedTestData.Users.MainChecker, ApproverCodes));
     }
+
+    /// <summary>
+    /// Returns a second tenant for "foreign tenant" checks. By default it is Acme Corp (its Admin authors, a Test Main Checker publishes: the catalog needs only an existing user and
+    /// maker-checker needs a different one), which nothing cleans up, so it must receive no published version. A test that has to publish catalog rows there passes
+    /// <paramref name="publishes"/> to get Test Settings instead (its Author and Approver), where the tst- named published rows are removed by scripts/dev-cleanup-test-data.ps1.
+    /// </summary>
+    /// <param name="publishes">True when the test publishes tools or agents in the foreign tenant.</param>
+    /// <returns>The world of the foreign tenant.</returns>
+    /// <remarks>
+    /// Steps: 1. Make sure the fixed data exists. 2. Arrange the HttpApi operation. 3. Build the actors of Acme Corp, or of Test Settings when the test publishes.
+    /// A test that also seeds projects or runs in Test Settings, or changes its settings, holds <c>SqlTestSupport.RowSet.LockAsync(FixedTestData.TestSettings)</c> around it.
+    /// </remarks>
+    public static async Task<World> CreateForeignWorldAsync(bool publishes = false)
+    {
+        await FixedTestData.EnsureAsync();
+        await ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(SqlTestSupport.ConnectionString);
+        if (publishes)
+        {
+            return new World(FixedTestData.TestSettings, ActAs(FixedTestData.TestSettings, FixedTestData.Users.SettingsAuthor, AuthorCodes), ActAs(FixedTestData.TestSettings, FixedTestData.Users.SettingsApprover, ApproverCodes));
+        }
+
+        return new World(FixedTestData.AcmeCorp, ActAs(FixedTestData.AcmeCorp, FixedTestData.Users.AcmeAdmin, AuthorCodes), ActAs(FixedTestData.AcmeCorp, FixedTestData.Users.MainChecker, ApproverCodes));
+    }
+
+    /// <summary>
+    /// Returns the world of the serialized tenant a test has locked: Test Settings (its Author and Approver) or Test Isolation (its Author and Admin). Use it for tests that need a tenant to
+    /// themselves (a tenant-wide fact such as "no Documents tool exists", tenant provider keys, tenant agent settings).
+    /// </summary>
+    /// <param name="held">The lock-holding row set from <c>SqlTestSupport.RowSet.LockAsync</c>; the rows the world seeds are removed through it before the lock is released.</param>
+    /// <returns>The world of the locked tenant.</returns>
+    /// <remarks>Steps: 1. Make sure the fixed data exists and arrange the HttpApi operation. 2. Pick the tenant from the lock. 3. Build the actors of that tenant's fixed Author and a different fixed user who publishes.</remarks>
+    public static async Task<World> CreateLockedWorldAsync(SqlTestSupport.RowSet held)
+    {
+        await FixedTestData.EnsureAsync();
+        await ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(SqlTestSupport.ConnectionString);
+        var tenant = held.LockedTenant ?? throw new ArgumentException("The row set holds no tenant lock.", nameof(held));
+        var (author, approver) = tenant == FixedTestData.TestSettings
+            ? (FixedTestData.Users.SettingsAuthor, FixedTestData.Users.SettingsApprover)
+            : (FixedTestData.Users.IsolationAuthor, FixedTestData.Users.IsolationAdmin);
+        return new World(tenant, ActAs(tenant, author, AuthorCodes), ActAs(tenant, approver, ApproverCodes)) { Rows = held };
+    }
+
+    /// <summary>Removes the tenant-wide and project provider keys of a locked tenant (a key a test set must not outlive it).</summary>
+    /// <param name="tenantId">Test Settings or Test Isolation.</param>
+    /// <returns>A task that completes when the rows are deleted.</returns>
+    /// <remarks>Steps: 1. Delete the tenant's project keys, then its tenant keys, in one statement batch.</remarks>
+    public static async Task ClearProviderKeysAsync(Guid tenantId)
+    {
+        await using var connection = await SqlTestSupport.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM llm.ProjectProviderKeys WHERE TenantId = @T; DELETE FROM llm.TenantProviderKeys WHERE TenantId = @T;";
+        command.Parameters.AddWithValue("@T", tenantId);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static readonly ConcurrentDictionary<Guid, string> ToolNamesById = new();
+
+    /// <summary>The catalog name a tool was really given (the logical name plus a unique suffix), which is the name the model sees and a scripted call must use.</summary>
+    /// <param name="toolId">The tool id returned by CreateToolAsync.</param>
+    /// <returns>The unique tool name.</returns>
+    public static string NameOf(Guid toolId) => ToolNamesById[toolId];
 
     /// <summary>Archives a tool as an administrator would (tools.archive is held only by Admin, so the Author actor cannot).</summary>
     /// <param name="world">The world whose tenant owns the tool.</param>
@@ -171,7 +245,9 @@ public static class AgentInvokeTestSupport
     public static async Task<(Guid ToolId, Guid ToolVersionId)> CreateToolAsync(
         World world, string name, string operationConfigJson, string inputSchemaJson, string? scope = "invoke", bool publish = true)
     {
-        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, name, "A test tool for " + name), default);
+        var uniqueName = UniqueToolName(name);
+        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, uniqueName, "A test tool for " + name), default);
+        ToolNamesById[toolId] = uniqueName;
         var versionId = await world.Author.Tools.SaveDraftVersionAsync(
             toolId,
             new ToolDraft("HttpApi", operationConfigJson, inputSchemaJson, ToolSideEffect.ReadOnly, scope is null ? null : "HttpApi", scope),
@@ -197,7 +273,9 @@ public static class AgentInvokeTestSupport
     /// <returns>The tool id and tool version id.</returns>
     public static async Task<(Guid ToolId, Guid ToolVersionId)> CreateConnectorToolAsync(World world, string connectorType, string operationKey, string name, bool publish = true)
     {
-        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, name, "A test tool for " + name), default);
+        var uniqueName = UniqueToolName(name);
+        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, uniqueName, "A test tool for " + name), default);
+        ToolNamesById[toolId] = uniqueName;
         var versionId = await world.Author.Tools.SaveDraftVersionAsync(
             toolId,
             new ToolDraft(connectorType, "{\"url\":\"https://example.test/api\"}", "{\"type\":\"object\",\"properties\":{}}", ToolSideEffect.ReadOnly, null, null) { ConnectorOperationKey = operationKey },
@@ -210,6 +288,11 @@ public static class AgentInvokeTestSupport
 
         return (toolId, versionId);
     }
+
+    /// <summary>Makes the unique catalog name of a tool (tools are unique per tenant by name, and Test Main is shared and keeps its published tools).</summary>
+    /// <param name="name">The logical name a test uses for the tool.</param>
+    /// <returns>The name unchanged when it already carries the test prefix, else the name with the prefix and a unique suffix (tool names allow letters, digits, underscore and dash).</returns>
+    public static string UniqueToolName(string name) => name.StartsWith(FixedTestData.NamePrefix, StringComparison.Ordinal) ? name : FixedTestData.UniqueName(name.Replace('_', '-'));
 
     /// <summary>Publishes a tool version as the approver, using the row version the reviewer would have seen.</summary>
     /// <param name="writer">The tool writer.</param>
@@ -235,7 +318,7 @@ public static class AgentInvokeTestSupport
         World world, string instructions, string? modelAlias, int maxIterations, int maxContextTokens, IReadOnlyList<Guid> toolVersionIds, bool publish = true,
         AgentToolCallLimits? caps = null, string? inputSchemaJson = null, string? outputSchemaJson = null)
     {
-        var agentId = await world.Author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "agent-" + Guid.NewGuid().ToString("N")[..8], "test agent"), default);
+        var agentId = await world.Author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("agent"), "test agent"), default);
         var versionId = await world.Author.Agents.SaveDraftVersionAsync(
             agentId,
             new AgentDraft(instructions, modelAlias, maxIterations, maxContextTokens, toolVersionIds, caps?.MaxToolCallsPerResponse, caps?.MaxToolCallsPerNode, inputSchemaJson, outputSchemaJson),
@@ -342,7 +425,7 @@ public static class AgentInvokeTestSupport
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
         var graph = SqlTestSupport.BuildGraphDocumentJson("a", new[] { new SqlTestSupport.GraphNodeSeed("a", "terminal", new Dictionary<string, string>()) }, Array.Empty<SqlTestSupport.GraphEdgeSeed>());
-        var versionId = await SqlTestSupport.SeedWorkflowVersionAsync(connection, tenantId, $"ai-{Guid.NewGuid():N}", graph);
+        var versionId = await SqlTestSupport.SeedWorkflowVersionAsync(connection, tenantId, FixedTestData.UniqueName("ai"), graph);
         var runId = Guid.NewGuid();
         await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, versionId);
         return runId;
