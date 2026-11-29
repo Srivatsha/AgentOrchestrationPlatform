@@ -306,8 +306,9 @@ public sealed class WorkflowStudioChatController : ControllerBase
     /// Builds the delimited project context block for the system prompt (17e).
     /// Steps:
     /// 1. Absent or blank context: return an empty string, so the prompt is byte-for-byte what it was before this existed.
-    /// 2. Neutralize the delimiter marker, angle-bracket triples and backticks inside the text (so it cannot close the block or open a code fence), and normalize line breaks.
-    /// 3. Cut it to <see cref="MaxProjectContextLength"/> characters.
+    /// 2. Neutralize (see <see cref="NeutralizeProjectContext"/>): NFKC-normalize, normalize line breaks, strip backticks, control characters and
+    ///    format characters first, then replace the delimiter marker and angle-bracket triples until none is left.
+    /// 3. Cut it to <see cref="MaxProjectContextLength"/> characters (after neutralizing, so the cut cannot leave a marker behind), and trim the end.
     /// 4. Wrap it in the header (which says it is data only) and footer.
     /// </summary>
     /// <param name="projectContext">The caller-supplied text; untrusted.</param>
@@ -318,19 +319,75 @@ public sealed class WorkflowStudioChatController : ControllerBase
             return string.Empty;
         }
 
-        var cleaned = projectContext
-            .Replace("\r\n", "\n", StringComparison.Ordinal)
-            .Replace("\r", "\n", StringComparison.Ordinal)
-            .Replace(ProjectContextMarker, "PROJECT CONTEXT", StringComparison.OrdinalIgnoreCase)
-            .Replace("<<<", "<<", StringComparison.Ordinal)
-            .Replace(">>>", ">>", StringComparison.Ordinal)
-            .Replace("`", string.Empty, StringComparison.Ordinal);
+        var cleaned = NeutralizeProjectContext(projectContext);
         if (cleaned.Length > MaxProjectContextLength)
         {
-            cleaned = cleaned[..MaxProjectContextLength];
+            var cut = MaxProjectContextLength;
+            if (char.IsHighSurrogate(cleaned[cut - 1]))
+            {
+                cut--;
+            }
+
+            cleaned = cleaned[..cut];
         }
 
         return ProjectContextHeader + cleaned.TrimEnd() + ProjectContextFooter;
+    }
+
+    /// <summary>
+    /// Makes untrusted context text unable to close the block, open a code fence or hide a marker.
+    /// Steps:
+    /// 1. NFKC-normalize, so fullwidth and lookalike forms of the marker characters become plain ones.
+    /// 2. Turn CRLF, CR and the Unicode line separators into line feeds; drop backticks, other control characters (tab becomes a space) and format characters (zero-width, bidi).
+    /// 3. Repeat until nothing changes: replace the marker word (any case) with "PROJECT CONTEXT" and shorten every run of three or more angle brackets to two.
+    ///    Repeating matters because a replacement can expose a new match from the characters around it.
+    /// </summary>
+    /// <param name="text">The untrusted text.</param>
+    /// <returns>The neutralized text.</returns>
+    internal static string NeutralizeProjectContext(string text)
+    {
+        var normalized = text.Normalize(System.Text.NormalizationForm.FormKC)
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+        var builder = new System.Text.StringBuilder(normalized.Length);
+        foreach (var ch in normalized)
+        {
+            if (ch == '\n' || ch == '\r' || ch == '\u2028' || ch == '\u2029' || ch == '\u0085')
+            {
+                builder.Append('\n');
+            }
+            else if (ch == '\t')
+            {
+                builder.Append(' ');
+            }
+            else if (ch == '`' || char.IsControl(ch) || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format)
+            {
+                continue;
+            }
+            else
+            {
+                builder.Append(ch);
+            }
+        }
+
+        var cleaned = builder.ToString();
+        string previous;
+        do
+        {
+            previous = cleaned;
+            cleaned = cleaned.Replace(ProjectContextMarker, "PROJECT CONTEXT", StringComparison.OrdinalIgnoreCase);
+            while (cleaned.Contains("<<<", StringComparison.Ordinal))
+            {
+                cleaned = cleaned.Replace("<<<", "<<", StringComparison.Ordinal);
+            }
+
+            while (cleaned.Contains(">>>", StringComparison.Ordinal))
+            {
+                cleaned = cleaned.Replace(">>>", ">>", StringComparison.Ordinal);
+            }
+        }
+        while (!string.Equals(previous, cleaned, StringComparison.Ordinal));
+
+        return cleaned;
     }
 
     /// <summary>Resolves the calling user from the validated "sub" claim, never from the request body (same rule as the sessions controller).</summary>
