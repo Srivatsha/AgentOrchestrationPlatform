@@ -5,6 +5,8 @@
 // that satisfies the 0045 triggers (the connector authoring services have their own tests); the tool is saved and published through the
 // real tool writer with a pin. Each test asserts that the panel's read and the enforced promote path agree. Also covers the Runner's
 // refusal of a definition tool until the definition engine path is wired (part 2): never a fallback to the legacy request path.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

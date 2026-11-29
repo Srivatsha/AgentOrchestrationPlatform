@@ -9,6 +9,8 @@
 // page flagged hasText:false, a large result stored as an artifact with the document facts in the summary, argument validation and the tenant never coming
 // from arguments, every failure code and its tool.run category, the document facts surviving the tool.run envelope, the agent tool path, promotion of a tool
 // with no credential, the catalog registration gate (Available only when the Runner registers the runtime), and that logs hold no document content.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using System.Security.Cryptography;
 using System.Text;

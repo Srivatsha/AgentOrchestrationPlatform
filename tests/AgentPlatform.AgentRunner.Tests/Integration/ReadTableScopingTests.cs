@@ -7,6 +7,8 @@
 // another project and another tenant with the IDENTICAL FILE_NOT_FOUND (and read by a run holding a grant); a zip trace and a screenshot are refused without reading a byte; a JSON artifact is
 // FILE_NOT_A_TABLE; a real SqlException during the intake grant lookup is FILE_UNAVAILABLE and nothing is read; the audit rows (Granted with the run's project and the declared attributes, Denied
 // FILE_NOT_FOUND with only the artifact id) are written and hold no marker from the file, its headers, its sheet name or the failed path.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

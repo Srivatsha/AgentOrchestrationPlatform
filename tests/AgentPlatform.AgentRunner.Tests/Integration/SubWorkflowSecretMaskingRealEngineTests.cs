@@ -49,6 +49,8 @@ public sealed class SubWorkflowSecretMaskingRealEngineTests : IAsyncLifetime
     private static readonly TimeSpan RunTimeout = TimeSpan.FromSeconds(90);
 
     private readonly ExecutionLog _log = new();
+    private readonly SqlTestSupport.RowSet _rows = new();
+    private readonly string _assetName = "ChildSecret" + Guid.NewGuid().ToString("N")[..8]; // unique: Test Main is shared (queue step 16)
     private InProcessDtfHost _host = null!;
     private Guid _tenantId;
 
@@ -56,18 +58,24 @@ public sealed class SubWorkflowSecretMaskingRealEngineTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        _tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"secret-sub-{Guid.NewGuid():N}");
+        _tenantId = await SqlTestSupport.SeedTenantAsync(connection, "Test Main");
+        _rows.AddAssets(_tenantId, _assetName);
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "INSERT INTO assets.Assets (TenantId, ProjectId, Name, AssetTypeId, TextValue, IsSecret) VALUES (@T, NULL, 'ChildSecret', 1, @V, 1);";
+            "INSERT INTO assets.Assets (TenantId, ProjectId, Name, AssetTypeId, TextValue, IsSecret) VALUES (@T, NULL, @N, 1, @V, 1);";
         command.Parameters.AddWithValue("@T", _tenantId);
+        command.Parameters.AddWithValue("@N", _assetName);
         command.Parameters.AddWithValue("@V", Secret);
         await command.ExecuteNonQueryAsync();
         _host = await InProcessDtfHost.StartAsync(AllExecutors(_log));
     }
 
     /// <inheritdoc />
-    public async Task DisposeAsync() => await _host.DisposeAsync();
+    public async Task DisposeAsync()
+    {
+        await _host.DisposeAsync();
+        await _rows.DisposeAsync();
+    }
 
     /// <summary>The Gateway's run row reader, reduced to what the engine says about the finished run.</summary>
     private sealed class EngineRunReader : IWorkflowRunReader
@@ -107,17 +115,17 @@ public sealed class SubWorkflowSecretMaskingRealEngineTests : IAsyncLifetime
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
         var (childWorkflowId, _) = await SeedWorkflowAsync(
             connection, _tenantId, Guid.NewGuid(), "c1",
-            new[] { N("c1", "transform.set", ("Fields", "echoed = {{assets.ChildSecret}}")), N("cend", "terminal") },
-            new[] { E("c1", "cend") });
+            new[] { N("c1", "transform.set", ("Fields", "echoed = {{assets." + _assetName + "}}")), N("cend", "terminal") },
+            new[] { E("c1", "cend") }, rows: _rows);
         var (_, parentVersion) = withAfterNode
             ? await SeedWorkflowAsync(
                 connection, _tenantId, Guid.NewGuid(), "call",
                 new[] { N("call", "workflow.call", ("TargetWorkflowId", childWorkflowId.ToString())), N("after", "test.echo"), N("end", "terminal") },
-                new[] { E("call", "after", "OnSuccess"), E("after", "end") })
+                new[] { E("call", "after", "OnSuccess"), E("after", "end") }, rows: _rows)
             : await SeedWorkflowAsync(
                 connection, _tenantId, Guid.NewGuid(), "call",
                 new[] { N("call", "workflow.call", ("TargetWorkflowId", childWorkflowId.ToString())), N("end", "terminal") },
-                new[] { E("call", "end", "OnSuccess") });
+                new[] { E("call", "end", "OnSuccess") }, rows: _rows);
         return parentVersion;
     }
 

@@ -11,6 +11,8 @@
 //   * the whole path against a REAL Credential Broker process: the lease is issued for the PROJECT LINK's login (a pair the connection never used), the upstream sees that login's value, the lease
 //     record and the delivery audit hold the issued pair and the link, and an unlinked project requests no lease at all.
 // Needs the SQL Server test database and, for the Broker test, a built Credential Broker (the test builds it).
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

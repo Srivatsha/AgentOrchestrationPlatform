@@ -92,19 +92,26 @@ public sealed class CancellationHostFixture : IAsyncLifetime
     /// <summary>The running host.</summary>
     public InProcessDtfHost Host { get; private set; } = null!;
 
-    /// <summary>A tenant that owns every workflow these tests seed.</summary>
+    /// <summary>The workflows and runs the class seeds in the fixed Test Main tenant; removed when the fixture is disposed (queue step 16).</summary>
+    public SqlTestSupport.RowSet Rows { get; } = new();
+
+    /// <summary>The fixed Test Main tenant, which owns every workflow these tests seed.</summary>
     public Guid TenantId { get; private set; }
 
     /// <inheritdoc />
     public async Task InitializeAsync()
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        TenantId = await SqlTestSupport.SeedTenantAsync(connection, $"cancel-it-{Guid.NewGuid():N}");
+        TenantId = await SqlTestSupport.SeedTenantAsync(connection, "Test Main");
         Host = await InProcessDtfHost.StartAsync(AllExecutors(Log), approvalTaskService: Approvals);
     }
 
     /// <inheritdoc />
-    public async Task DisposeAsync() => await Host.DisposeAsync();
+    public async Task DisposeAsync()
+    {
+        await Host.DisposeAsync();
+        await Rows.DisposeAsync();
+    }
 }
 
 /// <summary>Cancel and rejection behaviour of the orchestration.</summary>
@@ -121,7 +128,7 @@ public sealed class CancellationDtfTests : IClassFixture<CancellationHostFixture
         string start, IReadOnlyList<SqlTestSupport.GraphNodeSeed> nodes, IReadOnlyList<SqlTestSupport.GraphEdgeSeed> edges, Guid? workflowId = null)
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var (wf, ver) = await SeedWorkflowAsync(connection, _fx.TenantId, workflowId ?? Guid.NewGuid(), start, nodes, edges);
+        var (wf, ver) = await SeedWorkflowAsync(connection, _fx.TenantId, workflowId ?? Guid.NewGuid(), start, nodes, edges, rows: _fx.Rows);
         return (Guid.NewGuid(), wf, ver);
     }
 

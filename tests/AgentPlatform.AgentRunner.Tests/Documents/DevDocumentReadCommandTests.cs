@@ -3,6 +3,8 @@
 // in Development it stores the PDF as an encrypted artifact of an existing run (tenant and project from the run's own records), reads it through the
 // document runtime and succeeds; it is refused outside Development, for a run that does not exist, for a file that is not a PDF, and when no Documents tool
 // exists; and what it logs holds counts and codes only, never page text or metadata values.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 using AgentPlatform.AgentRunner.Tests.TestSupport;

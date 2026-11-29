@@ -11,6 +11,8 @@
 //     DEMOLAB_ERP_API_KEY are set (it ends immediately when they are not).
 // Proven: the key reaches the upstream, one lease exists for the run and is revoked at step end, the Runner's delivery audit row and the Broker's grant row
 // exist with the lease id, no value is in any table or log, and another tenant with the same scope name gets no credential.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using System.Net;
 using System.Security.Cryptography;

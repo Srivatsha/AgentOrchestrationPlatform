@@ -5,6 +5,8 @@
 // of another tenant. Each is refused with a clear reason and no model call is made. A third group uses reader doubles for
 // the two cases SQL itself cannot produce (the schema forbids a missing or cross-tenant pin and the publish rules forbid a
 // provider-unsafe name): a tool version that fails to resolve, and a tool name outside the provider-safe pattern.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Infrastructure;
 

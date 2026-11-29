@@ -10,6 +10,8 @@
 //   SpecImportByUrlTests (W16): import by URL is fetched BY THE RUNNER only, under the fixed protections, with NO credential header ever (even when the job names a connection that
 //     has a credential), refusing redirects, anything over 2 MiB, wrong content types and signed links; it writes only the importer's proposal (never the raw document), clears the URL
 //     when it finishes, and the Platform API then creates the Draft AS THE REQUESTER.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using System.Net;
 using System.Security.Cryptography;

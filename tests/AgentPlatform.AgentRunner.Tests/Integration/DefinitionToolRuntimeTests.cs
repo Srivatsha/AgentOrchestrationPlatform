@@ -4,6 +4,8 @@
 // the real SQL stores, the real manifest validator, the real HTTP engine against a real loopback server, the real Local artifact store and real
 // encryption. The rig (DefinitionRig) builds a Published definition, an Active connection revision and a Published definition-backed tool through
 // the real catalog writer. The recording session provider is the only double: it lets a refusal prove "no session was opened".
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using System.Text.Json;
 using AgentPlatform.AgentCatalog.Application.Models;

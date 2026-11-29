@@ -9,6 +9,8 @@
 //     across projects) with category Validation and nothing sent;
 //   * the same refusals at promotion through the real Workflow Registry (panel check and enforced path agree);
 //   * the real orchestration and the real node execution policy over DTF: bound arguments reach the tool, and a refusal is not retried.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

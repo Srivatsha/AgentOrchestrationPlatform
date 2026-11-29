@@ -60,8 +60,24 @@ using Xunit.Abstractions;
 
 /// <summary>The replay proof: hard-kill/restart a real Worker process, across every node type in the sample workflow, for both terminal outcomes.</summary>
 [Collection(CredentialBrokerCollection.Name)]
-public sealed class WorkflowReplayTests
+public sealed class WorkflowReplayTests : IAsyncLifetime
 {
+    private SqlTestSupport.RowSet? _rows; // holds the Test Isolation lock for the test (see SeedAsync): scope "invoke" and Approver users must be tenant-exclusive
+
+    /// <summary>Nothing to prepare: the rows are made by each test and removed in <see cref="DisposeAsync"/> (xunit calls IAsyncLifetime, not IAsyncDisposable, on a test class).</summary>
+    /// <returns>A completed task.</returns>
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    /// <summary>Removes the workflow, run and approval task rows this test seeded in the fixed Test Isolation tenant and releases its lock (queue step 16).</summary>
+    /// <returns>A task that completes when removal was attempted.</returns>
+    public async Task DisposeAsync()
+    {
+        if (_rows is not null)
+        {
+            await _rows.DisposeAsync();
+        }
+    }
+
     private static readonly SemaphoreSlim BuildGate = new(1, 1);
     private static bool _workerBuilt;
 
@@ -107,13 +123,14 @@ public sealed class WorkflowReplayTests
     /// execution.RunHistory row both the Credential Broker's policy check and the real
     /// ApprovalsHitl host's own RunHistory join require.
     /// </summary>
-    private static async Task<(Guid RunId, Guid TenantId, Guid WorkflowVersionId, Guid AdminUserId)> SeedRealScenarioAsync()
+    private async Task<(Guid RunId, Guid TenantId, Guid WorkflowVersionId, Guid AdminUserId)> SeedRealScenarioAsync()
     {
+        _rows = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestIsolation);
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"agentrunner-replay-{Guid.NewGuid():N}");
+        var tenantId = FixedTestData.TestIsolation; // fixed tenant (queue step 16): no connection uses scope "invoke" and no Approver user gets approval mail
         await SqlTestSupport.SeedTenantQuotaAsync(connection, tenantId);
-        var adminUserId = await SqlTestSupport.SeedUserAsync(connection, tenantId, "Replay Test Approver");
-        await SqlTestSupport.GrantRoleAsync(connection, tenantId, adminUserId, "Admin");
+        var adminUserId = FixedTestData.Users.IsolationAdmin; // the fixed Admin of Test Isolation: the approver whose Admin persona satisfies the override-role check
+        await SqlTestSupport.GrantRoleAsync(connection, tenantId, adminUserId, FixedTestData.Personas.Admin);
 
         var graphJson = SqlTestSupport.BuildGraphDocumentJson(
             "Start",
@@ -175,11 +192,11 @@ public sealed class WorkflowReplayTests
                 new SqlTestSupport.GraphEdgeSeed("e-approved-rejected", "ApprovedDecision", "Rejected", "OnFailure")
             });
 
-        var workflowVersionId = await SqlTestSupport.SeedWorkflowVersionAsync(connection, tenantId, $"agentrunner-replay-workflow-{Guid.NewGuid():N}", graphJson);
+        var workflowVersionId = await SqlTestSupport.SeedWorkflowVersionAsync(connection, tenantId, $"agentrunner-replay-workflow-{Guid.NewGuid():N}", graphJson, _rows);
         await SqlTestSupport.SeedCredentialScopeDeclarationAsync(connection, workflowVersionId, "HttpApi", "invoke");
 
         var runId = Guid.NewGuid();
-        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, workflowVersionId);
+        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, workflowVersionId, _rows);
 
         return (runId, tenantId, workflowVersionId, adminUserId);
     }

@@ -8,6 +8,8 @@
 // Proven: the leased key reaches the upstream and the test completes OK; a wrong vault value completes HTTP_STATUS 401; the lease is revoked afterwards in every
 // case; a lease that cannot be issued, a placement the HTTP engine refuses (database-login) and a failed required audit write all end with the same generic
 // CONNECT_FAILED and NOTHING sent; and the key is present in no table row, audit row or Runner log.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using System.Net;
 using System.Security.Cryptography;

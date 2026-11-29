@@ -28,9 +28,9 @@ public sealed class RunStatusRecordingDtfTests : IClassFixture<CancellationHostF
         string start, IReadOnlyList<SqlTestSupport.GraphNodeSeed> nodes, IReadOnlyList<SqlTestSupport.GraphEdgeSeed> edges)
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var (_, ver) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), start, nodes, edges);
+        var (_, ver) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), start, nodes, edges, rows: _fx.Rows);
         var runId = Guid.NewGuid();
-        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, _fx.TenantId, ver);
+        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, _fx.TenantId, ver, _fx.Rows);
         await using var queue = connection.CreateCommand();
         queue.CommandText = "UPDATE execution.RunHistory SET Status = 'Queued', StartedAt = NULL WHERE RunId = @R;";
         queue.Parameters.AddWithValue("@R", runId);

@@ -7,6 +7,8 @@
 //   * a harness.turn node (real HarnessActionNodeExecutor over a stub harness that reports MaxIterationsExceeded),
 //     with node MaxAttempts = 3, runs exactly ONE attempt.
 // Each real executor is wrapped only to record the Attempt number it was given; the wrapper changes nothing else.
+// LEFT (queue step 16) for AgentInvoke_IterationCeilingExhausted_FailsOnFirstAttempt_NotRetried only (the harness test uses Test Main): it builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -72,6 +74,7 @@ public sealed class ExhaustedLoopIsNotRetriedDtfTests
     /// <param name="node">The node under test (MaxAttempts 3, no backoff).</param>
     /// <param name="executor">The wrapped real executor for that node type.</param>
     /// <param name="log">The shared log (the handler is an echo executor).</param>
+    /// <param name="rows">The test's row set; the workflow and run are removed from it when the test ends.</param>
     /// <returns>The run id and how many times the handler ran for it.</returns>
     /// <remarks>
     /// Steps:
@@ -79,7 +82,7 @@ public sealed class ExhaustedLoopIsNotRetriedDtfTests
     /// 2. Start a host holding the wrapped executor and run to completion.
     /// 3. Dispose the host and report the handler's invocation count.
     /// </remarks>
-    private static async Task<(Guid RunId, int HandlerRuns)> RunWithHandlerAsync(Guid tenantId, SqlTestSupport.GraphNodeSeed node, INodeExecutor executor, ExecutionLog log)
+    private static async Task<(Guid RunId, int HandlerRuns)> RunWithHandlerAsync(Guid tenantId, SqlTestSupport.GraphNodeSeed node, INodeExecutor executor, ExecutionLog log, SqlTestSupport.RowSet rows)
     {
         Guid runId = Guid.NewGuid();
         Guid versionId;
@@ -87,8 +90,8 @@ public sealed class ExhaustedLoopIsNotRetriedDtfTests
         {
             (_, versionId) = await SeedWorkflowAsync(connection, tenantId, Guid.NewGuid(), node.NodeId,
                 new[] { node, N("handler", "test.echo"), N("end", "terminal") },
-                new[] { E(node.NodeId, "handler", "OnFailure"), E("handler", "end") });
-            await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, versionId);
+                new[] { E(node.NodeId, "handler", "OnFailure"), E("handler", "end") }, rows: rows);
+            await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, versionId, rows);
         }
 
         await using var host = await InProcessDtfHost.StartAsync(new INodeExecutor[] { executor, new EchoExecutor(log) });
@@ -100,6 +103,7 @@ public sealed class ExhaustedLoopIsNotRetriedDtfTests
     [Fact]
     public async Task AgentInvoke_IterationCeilingExhausted_FailsOnFirstAttempt_NotRetried()
     {
+        await using var rows = new SqlTestSupport.RowSet();
         var world = await CreateWorldAsync();
         var registry = new RecordingConnectorRegistry();
         await using var provider = BuildProvider(
@@ -117,7 +121,7 @@ public sealed class ExhaustedLoopIsNotRetriedDtfTests
             ("AgentId", agentId.ToString()), ("AgentVersionId", versionId.ToString()), ("TaskInput", directive), ("MaxAttempts", "3"), ("BackoffSeconds", "0"));
         var recording = new AttemptRecordingExecutor(real);
 
-        var (_, handlerRuns) = await RunWithHandlerAsync(world.TenantId, node, recording, new ExecutionLog());
+        var (_, handlerRuns) = await RunWithHandlerAsync(world.TenantId, node, recording, new ExecutionLog(), rows);
 
         Assert.Equal(new[] { 1 }, recording.Attempts.ToArray());
         Assert.Equal(1, handlerRuns);
@@ -127,12 +131,13 @@ public sealed class ExhaustedLoopIsNotRetriedDtfTests
     [Fact]
     public async Task HarnessTurn_MaxIterationsExceeded_FailsOnFirstAttempt_NotRetried()
     {
+        await using var rows = new SqlTestSupport.RowSet();
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"exh-{Guid.NewGuid():N}");
+        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, "Test Main");
         var node = N("turn", HarnessActionNodeExecutor.NodeType, ("MaxAttempts", "3"), ("BackoffSeconds", "0"));
         var recording = new AttemptRecordingExecutor(new HarnessActionNodeExecutor(new ExhaustedHarness(), NullLogger<HarnessActionNodeExecutor>.Instance));
 
-        var (_, handlerRuns) = await RunWithHandlerAsync(tenantId, node, recording, new ExecutionLog());
+        var (_, handlerRuns) = await RunWithHandlerAsync(tenantId, node, recording, new ExecutionLog(), rows);
 
         Assert.Equal(new[] { 1 }, recording.Attempts.ToArray());
         Assert.Equal(1, handlerRuns);

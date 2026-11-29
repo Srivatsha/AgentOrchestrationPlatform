@@ -12,6 +12,8 @@
 // The replay test (a run in flight resumes after a newer agent version is published and still uses the
 // pinned one) uses the recording connector/session doubles, because what it proves is WHICH version ran,
 // not the network path.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

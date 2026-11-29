@@ -219,12 +219,15 @@ public static class ControlFlowSeeding
 
     /// <summary>
     /// Seeds one workflow definition + one version + (optionally) a Dev promotion, with an id the
-    /// caller picks up front - needed so two workflows can reference each other's ids.
+    /// caller picks up front - needed so two workflows can reference each other's ids. The workflow is remembered in <paramref name="rows"/> (or the process-wide
+    /// ambient set) so it is removed again (queue step 16: the tenant is a shared fixed one).
     /// </summary>
     public static async Task<(Guid WorkflowId, Guid VersionId)> SeedWorkflowAsync(
         SqlConnection connection, Guid tenantId, Guid workflowId, string startNodeId,
-        IReadOnlyList<SqlTestSupport.GraphNodeSeed> nodes, IReadOnlyList<SqlTestSupport.GraphEdgeSeed> edges, bool promote = true)
+        IReadOnlyList<SqlTestSupport.GraphNodeSeed> nodes, IReadOnlyList<SqlTestSupport.GraphEdgeSeed> edges, bool promote = true,
+        SqlTestSupport.RowSet? rows = null)
     {
+        (rows ?? SqlTestSupport.RowSet.Ambient).AddWorkflow(workflowId);
         var graphJson = SqlTestSupport.BuildGraphDocumentJson(startNodeId, nodes, edges);
         var versionId = Guid.NewGuid();
         var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(graphJson));

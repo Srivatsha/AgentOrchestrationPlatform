@@ -5,6 +5,8 @@
 // writers with two users (maker-checker). The only doubles are the recording connector registry and
 // session provider, used to prove a refused tool call never reaches them and that dispatch uses only
 // pinned data. The golden path with the real HttpApiConnector is in AgentInvokeGoldenPathTests.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Infrastructure;
 

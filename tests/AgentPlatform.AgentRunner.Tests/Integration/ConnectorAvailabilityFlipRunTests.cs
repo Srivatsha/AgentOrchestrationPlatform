@@ -9,6 +9,8 @@
 // scripted model that calls the tool, and assert the recorded call is refused with the catalog's code (OPERATION_NOT_AVAILABLE
 // while the connector still has another Available operation, CONNECTOR_NOT_AVAILABLE once it has none), the node ends Succeeded
 // (the model is told the call was refused and answers), and the recording connector, registry and session saw nothing.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

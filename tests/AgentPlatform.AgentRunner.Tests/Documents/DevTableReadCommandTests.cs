@@ -3,6 +3,8 @@
 // stores the file as an encrypted octet-stream artifact of an existing run (tenant and project from the run's own records), reads it through the file.read_table executor and succeeds; it is
 // refused outside Development (exact name), for a run that does not exist, for a missing file, for bad arguments and with no connection string; an unreadable file is exit 1 with its code; and
 // what it logs holds counts and codes only: never the path, the file name, a header, a sheet name or a value. The audit is a recording fake (the rig composes no platform audit).
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using AgentPlatform.AgentRunner.Infrastructure.Orchestration;

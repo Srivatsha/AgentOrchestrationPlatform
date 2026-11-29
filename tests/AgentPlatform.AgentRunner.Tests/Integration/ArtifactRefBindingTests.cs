@@ -4,6 +4,8 @@
 // sample but no record beyond it, and the node's own output never holds the full content; an artifact of another run, another project or another
 // tenant, an expired one and a random id all fail the node with one fixed Validation message and nothing is sent to the model. The node type descriptors
 // and the Registry's accepting set agree.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using System.Security.Cryptography;
 using System.Text.Json;

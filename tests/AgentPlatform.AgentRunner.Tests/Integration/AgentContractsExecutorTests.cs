@@ -5,6 +5,8 @@
 // prove what reached it (the submit_result tool, the typed input, nothing at all when the input was invalid). Covers: the envelope exposed as node output, repair then
 // success, repair then Validation failure with no retry, needs_review as a successful step, status failed, caps counting, input validation before any model call,
 // schema-less backward compatibility, artifact reference checks, reserved tool name, and that a result is never logged.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

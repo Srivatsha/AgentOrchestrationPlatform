@@ -9,6 +9,8 @@
 //   * database-login, no scope and no secret are refused before anything is sent; a denied lease sends nothing;
 //   * the delivery is audited (required: a failed audit write stops delivery) with run, node, scope and lease id and no value;
 //   * N1: a fixed parameter on the credential's own name is refused when the tool is defined.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using System.Collections.Concurrent;
 using System.Diagnostics;

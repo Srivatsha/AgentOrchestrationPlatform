@@ -13,6 +13,8 @@
 // folder; one message becomes one Stored message with its PDF artifact, the server message carries $SwyftProcessed, the dispatcher delivers one queue item with reference
 // email:<MessageId>; every lease is revoked; the GreenMail password appears in no audit row, lease row, log line, queue item or DTF payload.
 // The test is [IMAP]: it is Skipped WITH THE REASON when Docker cannot run GreenMail.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using System.Text;
 using System.Text.Json;

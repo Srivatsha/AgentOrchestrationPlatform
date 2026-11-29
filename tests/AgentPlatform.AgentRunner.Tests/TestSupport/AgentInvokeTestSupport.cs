@@ -8,6 +8,11 @@
 //
 // Ambient seams the Gateway host normally supplies for the catalog (caller, tenant, permission set) are
 // small fixed implementations, exactly as the Agent Catalog's own integration tests do.
+//
+// LEFT (queue step 16): CreateWorldAsync still builds a throwaway tenant, author and approver (SqlTestSupport.SeedLegacy*). About 75 test methods use it and they
+// cannot share a fixed tenant: they publish immutable tool, agent and connector-definition versions that no cleanup can remove (they would pile up in Test Main for good),
+// several query or update whole-tenant rows (assets by scope, connection tests, intakes, leases, audit events by tenant), some change the tenant's agent settings, and
+// the "foreign tenant" checks need a second tenant beside the first.
 
 namespace AgentPlatform.AgentRunner.Tests.TestSupport;
 
@@ -112,10 +117,11 @@ public static class AgentInvokeTestSupport
         // HttpApi registers itself at Runner start in real life; arrange its row and 'request' operation for the catalog readers.
         await ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(SqlTestSupport.ConnectionString);
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"agent-invoke-{Guid.NewGuid():N}");
-        await SqlTestSupport.SeedTenantQuotaAsync(connection, tenantId);
-        var authorId = await SqlTestSupport.SeedUserAsync(connection, tenantId, "agent author");
-        var approverId = await SqlTestSupport.SeedUserAsync(connection, tenantId, "agent approver");
+        // LEFT (queue step 16): a world needs a whole private tenant (see this file's header), so it still creates one through the Legacy helpers.
+        var tenantId = await SqlTestSupport.SeedLegacyTenantAsync(connection, $"agent-invoke-{Guid.NewGuid():N}");
+        await SqlTestSupport.SeedLegacyTenantQuotaAsync(connection, tenantId);
+        var authorId = await SqlTestSupport.SeedLegacyUserAsync(connection, tenantId, "agent author");
+        var approverId = await SqlTestSupport.SeedLegacyUserAsync(connection, tenantId, "agent approver");
         return new World(tenantId, ActAs(tenantId, authorId, AuthorCodes), ActAs(tenantId, approverId, ApproverCodes));
     }
 

@@ -8,6 +8,8 @@
 // Available throughout, and an unflipped HttpApi tool is run while the throwaway connector is flipped to prove it is unaffected.
 // A throwaway connector has no runtime mapping, so once it is Available again the binding's NEXT check (unsupported_connector)
 // answers; the assertions say exactly that rather than pretending the tool executes.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

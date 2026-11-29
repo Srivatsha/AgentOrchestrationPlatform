@@ -8,6 +8,8 @@
 //     call never ran), the step output holds the failed open_browser call with its code, and no needs_review result exists anywhere (the scripted needs_review response is never reached);
 //   * Refuse(Busy): the error goes back to the model, which is called again and submits its result, so the step finishes normally.
 // Needs the SQL Server test database (AGENTPLATFORM_TEST_DATABASE=AgentPlatformOwnerTest).
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

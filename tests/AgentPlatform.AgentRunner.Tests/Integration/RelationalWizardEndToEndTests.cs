@@ -16,6 +16,8 @@
 // The test is [LAB]: it FAILS when AGENTPLATFORM_REQUIRE_LIVE=1 and the lab cannot be built, and is skipped with a clear reason otherwise.
 // QA-D07 (build-destination-simplification): a second test, with NO lab database, proves the negative: a submitted Draft on a scope an Active connection binds to another server gets no login
 // (no lease, LOGIN_REFUSED, audited ScopeBoundElsewhere).
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using AgentPlatform.Tests.Shared;
 using System.Diagnostics;

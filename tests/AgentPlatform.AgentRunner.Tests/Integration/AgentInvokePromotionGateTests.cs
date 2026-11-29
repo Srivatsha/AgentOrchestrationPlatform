@@ -3,6 +3,8 @@
 // (draft store, version catalog with the Promote panel's check, promotion service) and the REAL Agent
 // Catalog over SQL Server. Each test also asserts that the panel's read and the enforced promote path
 // agree, because both go through the same PromotionReadiness.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

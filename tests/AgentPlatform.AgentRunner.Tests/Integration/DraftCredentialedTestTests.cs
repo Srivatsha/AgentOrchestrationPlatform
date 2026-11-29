@@ -12,6 +12,8 @@
 // and the refusal is audited with its code (NotSubmitted, ScopeBoundElsewhere);
 // an Active revision uses the credential for every kind of test; EVERY redirect, same host included, is REDIRECT_NOT_FOLLOWED and the other server saw nothing; the request path is
 // cleared when the row completes; and the key, the Location value, the vault path and the token are in no row, audit record or log line.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using System.Net;
 using System.Security.Cryptography;

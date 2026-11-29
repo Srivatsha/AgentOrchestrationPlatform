@@ -6,6 +6,8 @@
 // and output-schema validation of the shipped template (and every submitted line description and amount must appear in the page text or table rows, so
 // nothing is made up); for a scanned PDF the tool reports NEEDS_OCR with no records, and the model submits needs_review with documentStatus NEEDS_OCR, which
 // the template schema accepts, and never a fabricated invoice. The model is the only stand-in; the harness loop itself is covered in the AgentCatalog contract tests.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using System.Text.Json;
 using System.Text.Json.Nodes;

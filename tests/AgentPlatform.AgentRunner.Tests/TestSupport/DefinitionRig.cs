@@ -5,6 +5,8 @@
 // (with the pin), and the REAL composed Runner container: real SQL stores, real manifest validator, real HTTP engine, real Local artifact store and
 // real encryption with a random per-test key. The session provider is the recording double of the other agent tests (so the Credential Broker is never
 // called and a refusal can prove "no session"), and the address classifier is the test-only loopback hook; nothing else is faked.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using System.Net;
 using System.Security.Cryptography;

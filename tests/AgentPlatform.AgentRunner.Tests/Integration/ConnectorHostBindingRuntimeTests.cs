@@ -11,6 +11,8 @@
 //                                          saw nothing).
 //   * PagingNextLink_NeverCarriesCredentialElsewhere   a next link to another origin never gets a request (the second server saw nothing), and the host decision is asked AGAIN for
 //                                          every page: a decision that stops allowing the host between pages stops the call before the second request is sent.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 using System.Net;
 using System.Security.Cryptography;

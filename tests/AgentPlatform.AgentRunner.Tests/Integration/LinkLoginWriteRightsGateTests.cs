@@ -7,6 +7,8 @@
 //   * a read-only result, an unknown result, NO evidence at all (a carried-over link), a failed check, and evidence for ANOTHER pair or destination (hash mismatch) all run exactly as before;
 //   * the newest matching check wins (a DBA fix, then a re-check, lets the project run again; a later can-write check refuses again).
 // Needs the SQL Server test database.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

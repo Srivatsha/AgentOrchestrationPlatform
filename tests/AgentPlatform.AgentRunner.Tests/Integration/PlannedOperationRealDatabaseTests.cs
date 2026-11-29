@@ -9,6 +9,8 @@
 // The operation-level code, OPERATION_NOT_AVAILABLE, is proved the same way (promotion check, enforced promotion and the run
 // stage over SQL) on a ThrowawayConnector that has an Available operation next to its Planned "later" one.
 // The database does not check Status, so these tests reach a Published Planned row with plain SQL, the way no caller could.
+// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
+// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
