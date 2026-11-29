@@ -36,14 +36,14 @@ public sealed class EfProjectConnectionLinkReader : IProjectConnectionLinkReader
         var rows = projectId is { } project
             ? await _db.Database.SqlQuery<LinkRow>($@"
 SELECT l.LinkId AS LinkId, lr.RevisionId AS RevisionId, lr.DataScope AS DataScope, lr.CredentialTargetType AS TargetType, lr.CredentialScopeName AS ScopeName,
-       CAST(CASE WHEN a.AssetId IS NULL THEN 0 ELSE 1 END AS BIT) AS AssetExists, a.ProjectId AS AssetProjectId
+       CAST(CASE WHEN a.AssetId IS NULL THEN 0 ELSE 1 END AS BIT) AS AssetExists, a.ProjectId AS AssetProjectId, lr.AllowSend AS AllowSend
 FROM connectors.ProjectConnectionLinks l
 JOIN connectors.ProjectConnectionLinkRevisions lr ON lr.TenantId = l.TenantId AND lr.LinkId = l.LinkId AND lr.RevisionId = l.ApprovedRevisionId AND lr.Status = N'Approved'
 LEFT JOIN assets.Assets a ON a.AssetId = lr.CredentialAssetId AND a.TenantId = l.TenantId
 WHERE l.TenantId = {tenantId} AND l.ConnectionId = {connectionId} AND l.RemovedAt IS NULL AND l.ProjectId = {project}").ToListAsync(cancellationToken).ConfigureAwait(false)
             : await _db.Database.SqlQuery<LinkRow>($@"
 SELECT l.LinkId AS LinkId, lr.RevisionId AS RevisionId, lr.DataScope AS DataScope, lr.CredentialTargetType AS TargetType, lr.CredentialScopeName AS ScopeName,
-       CAST(CASE WHEN a.AssetId IS NULL THEN 0 ELSE 1 END AS BIT) AS AssetExists, a.ProjectId AS AssetProjectId
+       CAST(CASE WHEN a.AssetId IS NULL THEN 0 ELSE 1 END AS BIT) AS AssetExists, a.ProjectId AS AssetProjectId, lr.AllowSend AS AllowSend
 FROM connectors.ProjectConnectionLinks l
 JOIN connectors.ProjectConnectionLinkRevisions lr ON lr.TenantId = l.TenantId AND lr.LinkId = l.LinkId AND lr.RevisionId = l.ApprovedRevisionId AND lr.Status = N'Approved'
 LEFT JOIN assets.Assets a ON a.AssetId = lr.CredentialAssetId AND a.TenantId = l.TenantId
@@ -63,7 +63,7 @@ WHERE l.TenantId = {tenantId} AND l.ConnectionId = {connectionId} AND l.RemovedA
 SELECT OperationKey AS Value FROM connectors.ProjectConnectionLinkOperations WHERE TenantId = {tenantId} AND RevisionId = {revisionId}").ToListAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return new ProjectConnectionLinkFacts(row.LinkId, row.RevisionId, row.DataScope, row.TargetType, row.ScopeName, row.AssetExists, row.AssetProjectId, keys);
+        return new ProjectConnectionLinkFacts(row.LinkId, row.RevisionId, row.DataScope, row.TargetType, row.ScopeName, row.AssetExists, row.AssetProjectId, keys, row.AllowSend);
     }
 
     /// <inheritdoc/>
@@ -103,6 +103,8 @@ SELECT CASE WHEN EXISTS (
         public bool AssetExists { get; set; }
 
         public Guid? AssetProjectId { get; set; }
+
+        public bool AllowSend { get; set; }
     }
 
     /// <summary>The shape of the registry query's row.</summary>

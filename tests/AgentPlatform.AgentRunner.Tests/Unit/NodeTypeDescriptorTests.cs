@@ -65,7 +65,7 @@ public sealed class NodeTypeDescriptorTests
 
         Assert.Empty(implemented.Except(described));
         Assert.Empty(described.Except(implemented));
-        Assert.Equal(18, described.Count);
+        Assert.Equal(19, described.Count);
     }
 
     /// <summary>A descriptor says "Orchestration" exactly for the control node types, and "Activity" for every type an executor runs.</summary>
@@ -104,6 +104,7 @@ public sealed class NodeTypeDescriptorTests
             ["agent.invoke"] = new[] { "AgentId", "AgentVersionId", "TaskInput", "InputBindings" },
             ["tool.run"] = new[] { "ToolId", "ToolVersionId", "Arguments", "MaxRecords" },
             ["file.read_table"] = new[] { "ArtifactId", "Format", "Sheet", "HeaderRow", "Delimiter", "Encoding", "ColumnTypes", "DecimalSeparator", "DateFormat", "Columns", "MaxRows", "IfMoreRows", "OnBadRow", "SkipEmptyRows" },
+            ["email.send"] = new[] { "ConnectionId", "To", "Subject", "Body", "Attachment", "Cc", "Bcc", "ReplyTo", "Format" },
             ["queue.add_item"] = new[] { "QueueId", "Content", "Reference", "BatchId" },
             ["queue.read_items"] = new[] { "QueueId", "Status", "BatchId", "CreatedFrom", "CreatedTo", "SinceHours", "MaxItems", "IfMoreItems", "IncludeContent" },
             ["notify.webhook"] = new[] { "WebhookUrl", "Message", "Title" },
@@ -171,7 +172,7 @@ public sealed class NodeTypeDescriptorTests
     [Fact]
     public void ContinueOnFailure_IsOnExactlyTheActionSteps()
     {
-        var expected = new[] { "agent.invoke", "file.read_table", "harness.turn", "notify.webhook", "tool.run", "toolkit.http", "workflow.call" };
+        var expected = new[] { "agent.invoke", "email.send", "file.read_table", "harness.turn", "notify.webhook", "tool.run", "toolkit.http", "workflow.call" };
         var actual = NodeTypeDescriptorCatalog.All()
             .Where(d => d.Properties.Any(p => p.Name == NodeTypeDescriptorCatalog.ContinueOnFailureKey))
             .Select(d => d.Key)

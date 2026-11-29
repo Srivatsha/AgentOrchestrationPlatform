@@ -69,11 +69,13 @@ LEFT JOIN connectors.MailboxConnectionDetails md ON md.TenantId = r.TenantId AND
         string status;
         Row own;
         DateTime? submittedAt;
+        CredentialHost? sendDestination = null;
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = @"
 SELECT r.Status AS Status," + DestinationColumns + @",
-       (SELECT MIN(s.SubmittedAt) FROM connectors.ConnectionSubmissions s WHERE s.ConnectionId = r.ConnectionId AND s.RevisionId = r.RevisionId AND s.Status = N'Pending') AS OpenSubmittedAt
+       (SELECT MIN(s.SubmittedAt) FROM connectors.ConnectionSubmissions s WHERE s.ConnectionId = r.ConnectionId AND s.RevisionId = r.RevisionId AND s.Status = N'Pending') AS OpenSubmittedAt,
+       md.SendEnabled AS SendEnabled, md.SmtpServer AS SmtpServer, md.SmtpPort AS SmtpPort
 FROM connectors.ConnectionRevisions r
 JOIN connectors.Connections c ON c.TenantId = r.TenantId AND c.ConnectionId = r.ConnectionId" + DestinationJoins + @"
 WHERE r.TenantId = @TenantId AND r.RevisionId = @RevisionId AND c.ArchivedAt IS NULL;";
@@ -88,6 +90,11 @@ WHERE r.TenantId = @TenantId AND r.RevisionId = @RevisionId AND c.ArchivedAt IS 
             status = reader.GetString(0);
             own = ReadRow(reader, 1);
             submittedAt = reader.IsDBNull(9) ? null : reader.GetDateTime(9);
+            if (!reader.IsDBNull(10) && reader.GetBoolean(10) && !reader.IsDBNull(11) && !reader.IsDBNull(12))
+            {
+                // build-send-email-step: the SMTP host and port of an approved "can send email" revision; one that does not normalise stays null (never matches, fail closed).
+                sendDestination = CredentialHostNormalizer.FromServer(reader.GetString(11), reader.GetInt32(12)).Value;
+            }
         }
 
         var everApproved = false;
@@ -155,7 +162,7 @@ WHERE r.TenantId = @TenantId AND r.RevisionId <> @RevisionId AND r.Status = N'Dr
             _logger.LogError("A stored connection destination does not normalise; it is treated as a mismatch (fail closed).");
         }
 
-        return new RevisionBinding(status, own.TargetType, own.ScopeName, destination, submittedAt, everApproved, approved, claims);
+        return new RevisionBinding(status, own.TargetType, own.ScopeName, destination, submittedAt, everApproved, approved, claims, sendDestination);
     }
 
     /// <inheritdoc/>

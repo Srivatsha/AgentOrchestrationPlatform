@@ -73,6 +73,19 @@ public static class ConnectionHashes
                 writer.WriteString("protocol", mailbox.Protocol);
                 writer.WriteString("security", mailbox.Security);
                 writer.WriteString("server", mailbox.Server);
+                if (mailbox.Send is { } send)
+                {
+                    // build-send-email-step: the SMTP destination and the Send as address are revision content, so the approver's hash covers them. The member is absent for a connection that cannot
+                    // send, so a revision without send details hashes exactly as before. Ordinal name order.
+                    writer.WritePropertyName("send");
+                    writer.WriteStartObject();
+                    writer.WriteString("sendAs", send.SendAs);
+                    writer.WriteString("smtpSecurity", send.SmtpSecurity);
+                    writer.WriteNumber("smtpPort", send.SmtpPort);
+                    writer.WriteString("smtpServer", send.SmtpServer);
+                    writer.WriteEndObject();
+                }
+
                 writer.WriteEndObject();
             }
 

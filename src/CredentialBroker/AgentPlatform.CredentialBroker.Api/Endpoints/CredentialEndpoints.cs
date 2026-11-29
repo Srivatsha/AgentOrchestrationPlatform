@@ -204,6 +204,9 @@ public static class CredentialEndpoints
             CredentialDenyReason.ProjectNotLinked => ("PROJECT_NOT_LINKED", "This project has no approved link to the connection."),
             CredentialDenyReason.OperationNotAllowed => ("OPERATION_NOT_ALLOWED", "This project's link to the connection does not allow that operation."),
             CredentialDenyReason.LinkLoginInvalid => ("LINK_LOGIN_INVALID", "This project's login for the connection cannot be used."),
+            // build-send-email-step: fixed details; they never name the connection, the project or the address.
+            CredentialDenyReason.SendNotAllowed => ("SEND_NOT_ALLOWED", "This project's link to the connection does not allow sending email."),
+            CredentialDenyReason.ConnectionNotSendable => ("CONNECTION_NOT_SENDABLE", "This connection is not approved for sending email."),
             // R3-B5, SE-R05: fixed detail; it never names the login, the pair or the vault entry.
             CredentialDenyReason.LoginNotInVault => ("LOGIN_NOT_IN_VAULT", "The login for this connection is not in the vault yet."),
             _ => (null, null),

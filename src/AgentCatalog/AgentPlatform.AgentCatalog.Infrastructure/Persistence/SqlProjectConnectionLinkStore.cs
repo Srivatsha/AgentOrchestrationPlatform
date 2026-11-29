@@ -32,7 +32,7 @@ public sealed class SqlProjectConnectionLinkStore : IProjectConnectionLinkStore
 {
     private const string ConnectionFactsSql = @"
 SELECT c.ConnectionId, c.Name, d.EngineType, d.Provider, c.ArchivedAt, c.ActiveRevisionId, r.CredentialTargetType, r.CredentialScopeName, mb.Protocol,
-       r.BaseUrl, rd.ServerName, rd.Port, rd.DatabaseName, mb.ServerName, mb.MailboxAddress
+       r.BaseUrl, rd.ServerName, rd.Port, rd.DatabaseName, mb.ServerName, mb.MailboxAddress, mb.SendEnabled
 FROM connectors.Connections c
 INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = c.DefinitionId AND d.TenantId = c.TenantId
 LEFT JOIN connectors.ConnectionRevisions r ON r.RevisionId = c.ActiveRevisionId AND r.ConnectionId = c.ConnectionId AND r.TenantId = c.TenantId
@@ -55,7 +55,7 @@ WHERE l.TenantId = @T";
 
     private const string RevisionSql = @"
 SELECT r.RevisionId, r.LinkId, r.RevisionNumber, r.ChangeKind, r.Status, r.CredentialAssetId, a.Name, a.ProjectId, a.CredentialKind, r.CredentialTargetType, r.CredentialScopeName, r.DataScope,
-       (SELECT COUNT(*) FROM connectors.ProjectConnectionLinkOperations o WHERE o.RevisionId = r.RevisionId), r.RequestedBy, r.RequestedAt, r.DecidedBy, r.DecidedAt
+       (SELECT COUNT(*) FROM connectors.ProjectConnectionLinkOperations o WHERE o.RevisionId = r.RevisionId), r.RequestedBy, r.RequestedAt, r.DecidedBy, r.DecidedAt, r.AllowSend
 FROM connectors.ProjectConnectionLinkRevisions r
 LEFT JOIN assets.Assets a ON a.AssetId = r.CredentialAssetId
 WHERE r.TenantId = @T";
@@ -378,7 +378,7 @@ WHERE r.TenantId = @T";
                     "INSERT INTO connectors.ProjectConnectionLinks (LinkId, TenantId, ConnectionId, ProjectId, Origin, CreatedBy) VALUES (@L, @T, @C, @P, N'Requested', @U);",
                     cancellationToken, ("@L", request.LinkId), ("@T", request.TenantId), ("@C", request.ConnectionId), ("@P", request.ProjectId), ("@U", request.UserId)).ConfigureAwait(false);
                 await InsertRevisionAsync(
-                    connection, transaction, request.TenantId, request.LinkId, request.RevisionId, 1, ProjectLinkRules.ChangeCreate, request.UserId, request.Asset, request.DataScope, request.OperationKeys, cancellationToken).ConfigureAwait(false);
+                    connection, transaction, request.TenantId, request.LinkId, request.RevisionId, 1, ProjectLinkRules.ChangeCreate, request.UserId, request.Asset, request.DataScope, request.OperationKeys, request.AllowSend, cancellationToken).ConfigureAwait(false);
                 return 0;
             },
             cancellationToken);
@@ -398,7 +398,7 @@ WHERE r.TenantId = @T";
                     connection, transaction, "SELECT ISNULL(MAX(RevisionNumber), 0) + 1 FROM connectors.ProjectConnectionLinkRevisions WHERE LinkId = @L;", ("@L", request.LinkId));
                 var next = Convert.ToInt32(await number.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
                 await InsertRevisionAsync(
-                    connection, transaction, request.TenantId, request.LinkId, request.RevisionId, next, request.ChangeKind, request.UserId, request.Asset, request.DataScope, request.OperationKeys, cancellationToken).ConfigureAwait(false);
+                    connection, transaction, request.TenantId, request.LinkId, request.RevisionId, next, request.ChangeKind, request.UserId, request.Asset, request.DataScope, request.OperationKeys, request.AllowSend, cancellationToken).ConfigureAwait(false);
                 return 0;
             },
             cancellationToken);
@@ -809,15 +809,15 @@ WHERE r.TenantId = @T";
     /// <param name="cancellationToken">Cancellation.</param>
     private static async Task InsertRevisionAsync(
         SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid linkId, Guid revisionId, int number, string changeKind, Guid userId, LinkAssetFacts? asset,
-        string dataScope, IReadOnlyList<string> keys, CancellationToken cancellationToken)
+        string dataScope, IReadOnlyList<string> keys, bool allowSend, CancellationToken cancellationToken)
     {
         await ExecuteAsync(
             connection, transaction,
             @"INSERT INTO connectors.ProjectConnectionLinkRevisions
-                (RevisionId, LinkId, TenantId, RevisionNumber, ChangeKind, Status, CredentialAssetId, CredentialTargetType, CredentialScopeName, DataScope, RequestedBy)
-              VALUES (@R, @L, @T, @N, @K, N'Pending', @A, @Ty, @S, @D, @U);",
+                (RevisionId, LinkId, TenantId, RevisionNumber, ChangeKind, Status, CredentialAssetId, CredentialTargetType, CredentialScopeName, DataScope, RequestedBy, AllowSend)
+              VALUES (@R, @L, @T, @N, @K, N'Pending', @A, @Ty, @S, @D, @U, @Send);",
             cancellationToken, ("@R", revisionId), ("@L", linkId), ("@T", tenantId), ("@N", number), ("@K", changeKind), ("@A", asset?.AssetId), ("@Ty", asset?.TargetType),
-            ("@S", asset?.ScopeName), ("@D", dataScope), ("@U", userId)).ConfigureAwait(false);
+            ("@S", asset?.ScopeName), ("@D", dataScope), ("@U", userId), ("@Send", allowSend)).ConfigureAwait(false);
         if (dataScope == ProjectLinkRules.DataScopeSelected)
         {
             foreach (var key in keys)
@@ -908,7 +908,7 @@ WHERE r.TenantId = @T";
         var type = ConnectionTypeKeys.For(reader.GetString(2), reader.GetString(3));
         var destination = Destination(Text(reader, 9), Text(reader, 10), reader.IsDBNull(11) ? null : reader.GetInt32(11), Text(reader, 12), Text(reader, 13), Text(reader, 14));
         var facts = new LinkConnectionFacts(
-            reader.GetGuid(0), reader.GetString(1), type, !reader.IsDBNull(4), !reader.IsDBNull(5), Text(reader, 6), Text(reader, 7), Text(reader, 8), destination);
+            reader.GetGuid(0), reader.GetString(1), type, !reader.IsDBNull(4), !reader.IsDBNull(5), Text(reader, 6), Text(reader, 7), Text(reader, 8), destination, MailboxCanSend: !reader.IsDBNull(15) && reader.GetBoolean(15));
         await reader.DisposeAsync().ConfigureAwait(false);
 
         // SE-A03: pairs of Superseded and Discarded revisions that are not the Active pair (a login the connection replaced).
@@ -1122,7 +1122,7 @@ WHERE r.TenantId = @T";
             list.Add(new LinkRevisionRecord(
                 reader.GetGuid(0), reader.GetGuid(1), reader.GetInt32(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetGuid(5), Text(reader, 6),
                 reader.IsDBNull(7) ? null : reader.GetGuid(7), Text(reader, 8), Text(reader, 9), Text(reader, 10), reader.GetString(11), reader.GetInt32(12),
-                reader.IsDBNull(13) ? null : reader.GetGuid(13), reader.GetDateTime(14), reader.IsDBNull(15) ? null : reader.GetGuid(15), reader.IsDBNull(16) ? null : reader.GetDateTime(16)));
+                reader.IsDBNull(13) ? null : reader.GetGuid(13), reader.GetDateTime(14), reader.IsDBNull(15) ? null : reader.GetGuid(15), reader.IsDBNull(16) ? null : reader.GetDateTime(16), null, reader.GetBoolean(17)));
         }
 
         return list;

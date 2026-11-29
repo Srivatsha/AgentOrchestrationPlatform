@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A standalone, TLS-speaking fake SMTP listener for side-port testing of the "Send email" step and "Send a test email to me" (build-send-email-step). It is a test tool, outside product code:
+       it LINKS the one source file of the in-process fake the automated tests use (FakeSmtpServer.cs), so the tool and the tests can never disagree about the protocol. Loopback only. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentPlatform.FakeSmtpListener</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- MailboxTlsPolicy.SpkiSha256 computes the pin exactly as the Runner's SMTP adapter checks it. -->
+    <ProjectReference Include="..\..\..\src\EmailIntake\AgentPlatform.EmailIntake.MailKit\AgentPlatform.EmailIntake.MailKit.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\AgentPlatform.EmailIntake.Tests\TestSupport\FakeSmtpServer.cs" Link="FakeSmtpServer.cs" />
+  </ItemGroup>
+
+</Project>

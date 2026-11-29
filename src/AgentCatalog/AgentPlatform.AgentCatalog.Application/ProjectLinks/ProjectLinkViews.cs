@@ -49,9 +49,10 @@ public sealed record LinkLoginView(Guid? AssetId, string Name, string Scope, str
 /// <param name="CanRemove">The caller may remove the link.</param>
 /// <param name="Operations">The approved revision's Selected operation keys (empty for all, for a link with no approved revision, and for a hidden row, SE-A04).</param>
 /// <param name="ApprovedRevisionId">The revision runs use, or null (also null for a hidden row).</param>
+/// <param name="AllowSend">build-send-email-step: the shown revision's separate "Send email" permission (false for a hidden row).</param>
 public sealed record ProjectLinkRowView(
     Guid LinkId, LinkProjectView? Project, string Origin, string Status, LinkLoginView? Login, string DataScope, int OperationCount, Guid? PendingRevisionId,
-    bool CanChange, bool CanWithdraw, bool CanRemove, IReadOnlyList<string> Operations, Guid? ApprovedRevisionId);
+    bool CanChange, bool CanWithdraw, bool CanRemove, IReadOnlyList<string> Operations, Guid? ApprovedRevisionId, bool AllowSend = false);
 
 /// <summary>What a project uses a connection for.</summary>
 /// <param name="Workflows">Workflows of the project that use the connection.</param>
@@ -74,9 +75,10 @@ public sealed record LinkUsedByView(int Workflows, int Intakes);
 /// <param name="UsedBy">What uses it.</param>
 /// <param name="Operations">The approved revision's Selected operation keys (empty for all).</param>
 /// <param name="ApprovedRevisionId">The revision runs use, or null.</param>
+/// <param name="AllowSend">build-send-email-step: the shown revision's separate "Send email" permission.</param>
 public sealed record ProjectSideLinkView(
     Guid LinkId, LinkProjectView? Project, string Origin, string Status, LinkLoginView? Login, string DataScope, int OperationCount, Guid? PendingRevisionId,
-    bool CanChange, bool CanWithdraw, bool CanRemove, LinkConnectionView Connection, LinkUsedByView UsedBy, IReadOnlyList<string> Operations, Guid? ApprovedRevisionId)
+    bool CanChange, bool CanWithdraw, bool CanRemove, LinkConnectionView Connection, LinkUsedByView UsedBy, IReadOnlyList<string> Operations, Guid? ApprovedRevisionId, bool AllowSend = false)
 {
     /// <summary>Builds the project-side row from the shared row fields.</summary>
     /// <param name="row">The row fields.</param>
@@ -84,7 +86,7 @@ public sealed record ProjectSideLinkView(
     /// <param name="usedBy">What uses it.</param>
     /// <returns>The flat row.</returns>
     public static ProjectSideLinkView From(ProjectLinkRowView row, LinkConnectionView connection, LinkUsedByView usedBy) =>
-        new(row.LinkId, row.Project, row.Origin, row.Status, row.Login, row.DataScope, row.OperationCount, row.PendingRevisionId, row.CanChange, row.CanWithdraw, row.CanRemove, connection, usedBy, row.Operations, row.ApprovedRevisionId);
+        new(row.LinkId, row.Project, row.Origin, row.Status, row.Login, row.DataScope, row.OperationCount, row.PendingRevisionId, row.CanChange, row.CanWithdraw, row.CanRemove, connection, usedBy, row.Operations, row.ApprovedRevisionId, row.AllowSend);
 }
 
 /// <summary>A connection a project may still be linked to.</summary>
@@ -184,10 +186,12 @@ public sealed record LinkPersonView(string DisplayName);
 /// <param name="ApprovalBlocked">Slice L3: true while approving would be refused because the login can change data or was never checked (only for a Pending revision of a Relational connection whose scope can use queries).</param>
 /// <param name="ApprovalBlockedCode">WRITABLE_LOGIN_NOT_ALLOWED while blocked, else null.</param>
 /// <param name="ApprovalBlockedMessage">The fixed sentence while blocked, else null.</param>
+/// <param name="AllowSend">build-send-email-step: whether this revision lets the project send email through the connection.</param>
+/// <param name="PreviousAllowSend">The approved revision's send permission before this one, or null for a first request.</param>
 public sealed record LinkRevisionView(
     Guid LinkId, Guid RevisionId, string Status, string ChangeKind, LinkProjectView? Project, LinkConnectionView Connection, string? Destination, LinkLoginView? Login, string? LoginOrigin,
     LinkLoginView? PreviousLogin, LinkDataScopeView DataScope, LinkDataScopeView? PreviousDataScope, IReadOnlyList<LinkAlsoReachesView> AlsoReaches, LinkPersonView RequestedBy,
-    DateTime RequestedAt, bool CanApprove, string? CannotApproveReason, LinkLoginCheckView? LoginCheck = null, bool ApprovalBlocked = false, string? ApprovalBlockedCode = null, string? ApprovalBlockedMessage = null);
+    DateTime RequestedAt, bool CanApprove, string? CannotApproveReason, LinkLoginCheckView? LoginCheck = null, bool ApprovalBlocked = false, string? ApprovalBlockedCode = null, string? ApprovalBlockedMessage = null, bool AllowSend = false, bool? PreviousAllowSend = null);
 
 /// <summary>Slice L3: the evidence block of the link revision view.</summary>
 /// <param name="Verdict">readOnly, canWrite, unchecked or notChecked.</param>
@@ -228,13 +232,15 @@ public sealed record LinkPendingView(
 /// <param name="CredentialAssetId">The login, or null for a connection without a login.</param>
 /// <param name="DataScope">all or selected.</param>
 /// <param name="Operations">The operation keys of a selected scope.</param>
-public sealed record CreateLinkCommand(Guid ConnectionId, Guid? ProjectId, Guid? CredentialAssetId, string? DataScope, IReadOnlyList<string?>? Operations);
+/// <param name="AllowSend">build-send-email-step: also allow the project to SEND email through the connection (a mailbox connection that can send); omitted means false.</param>
+public sealed record CreateLinkCommand(Guid ConnectionId, Guid? ProjectId, Guid? CredentialAssetId, string? DataScope, IReadOnlyList<string?>? Operations, bool? AllowSend = null);
 
 /// <summary>A request to change a link's login and/or data.</summary>
 /// <param name="CredentialAssetId">The login after the change (the same asset when only data changes), or null for a connection without a login.</param>
 /// <param name="DataScope">all or selected.</param>
 /// <param name="Operations">The operation keys of a selected scope.</param>
-public sealed record ChangeLinkCommand(Guid? CredentialAssetId, string? DataScope, IReadOnlyList<string?>? Operations);
+/// <param name="AllowSend">build-send-email-step: the send permission after the change; omitted keeps the approved revision's value.</param>
+public sealed record ChangeLinkCommand(Guid? CredentialAssetId, string? DataScope, IReadOnlyList<string?>? Operations, bool? AllowSend = null);
 
 /// <summary>The service the Gateway controller calls. Every method takes tenant and user from the validated principal (never from the request) and refuses with <see cref="Domain.Exceptions.ProjectConnectionLinkException"/>.</summary>
 public interface IProjectConnectionLinkService

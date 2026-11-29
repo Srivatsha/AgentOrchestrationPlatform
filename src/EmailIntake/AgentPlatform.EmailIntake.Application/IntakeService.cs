@@ -113,7 +113,15 @@ public sealed record IntakeMessageView(
 /// <param name="Port">The port (993 default; 443 for Graph).</param>
 /// <param name="Security">implicitTls or startTls (IMAP).</param>
 /// <param name="MailboxAddress">The Graph mailbox.</param>
-public sealed record MailboxDetails(string? Protocol, string? Server, int? Port, string? Security, string? MailboxAddress);
+/// <param name="Send">build-send-email-step: "This connection can send email" (SMTP server, port, security and the Send as address), or null when the connection does not send. IMAP only.</param>
+public sealed record MailboxDetails(string? Protocol, string? Server, int? Port, string? Security, string? MailboxAddress, MailboxSendDetails? Send = null);
+
+/// <summary>The send half of a mailbox connection's details (SMTP; no secret: the login is vault material issued per project link).</summary>
+/// <param name="SmtpServer">The SMTP server name.</param>
+/// <param name="SmtpPort">The SMTP port (587 STARTTLS, 465 TLS; 25 with no security only in Development).</param>
+/// <param name="SmtpSecurity">startTls, implicitTls or none.</param>
+/// <param name="SendAs">The From address of every message sent through the connection.</param>
+public sealed record MailboxSendDetails(string? SmtpServer, int? SmtpPort, string? SmtpSecurity, string? SendAs);
 
 /// <summary>A mailbox Test or Discover job as the API returns it.</summary>
 /// <param name="JobId">The job.</param>
@@ -123,7 +131,13 @@ public sealed record MailboxDetails(string? Protocol, string? Server, int? Port,
 /// <param name="KeywordsSupported">Test: the server accepts custom keywords.</param>
 /// <param name="MoveSupported">Test: the server supports MOVE.</param>
 /// <param name="Folders">Discover: folder names.</param>
-public sealed record MailboxJobView(Guid JobId, string Kind, string Status, string? ResultCode, bool? KeywordsSupported, bool? MoveSupported, IReadOnlyList<string>? Folders);
+/// <param name="Message">SendTest: the plain sentence of the finished job's result code (build-send-email-step); null for the other kinds and while the job is not finished.</param>
+public sealed record MailboxJobView(Guid JobId, string Kind, string Status, string? ResultCode, bool? KeywordsSupported, bool? MoveSupported, IReadOnlyList<string>? Folders, string? Message = null);
+
+/// <summary>What the Platform API needs to know about a connection to refuse or accept a send test (build-send-email-step).</summary>
+/// <param name="ActiveRevisionId">The Active (approved) revision, or null when the connection has none.</param>
+/// <param name="SendEnabled">True when that Active revision has approved SMTP send details.</param>
+public sealed record SendTestConnectionState(Guid? ActiveRevisionId, bool SendEnabled);
 
 /// <summary>The revision a mailbox job tests.</summary>
 /// <param name="RevisionId">The revision.</param>
@@ -213,6 +227,18 @@ public interface IIntakeApiStore
 
     /// <summary>Reads a job of the connection.</summary>
     Task<MailboxJobView?> GetJobAsync(Guid tenantId, Guid connectionId, Guid jobId, CancellationToken cancellationToken);
+
+    /// <summary>build-send-email-step: whether a (not archived) Mailbox connection of the tenant has an Active revision and whether that revision can send; null when the connection is not a Mailbox connection of the tenant or is archived.</summary>
+    Task<SendTestConnectionState?> FindSendTestStateAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken);
+
+    /// <summary>build-send-email-step: the email address on record for a user of the tenant (read from the user record, never from a request); null when the user is not a member or has none.</summary>
+    Task<string?> FindUserEmailAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>build-send-email-step: inserts a SendTest job for the connection's Active revision while it is still Active and can send, copying its approved SMTP details and the recipient into the job's snapshot; false when it no longer qualifies.</summary>
+    Task<bool> InsertSendTestJobAsync(Guid tenantId, Guid connectionId, Guid revisionId, Guid jobId, Guid userId, string recipient, CancellationToken cancellationToken);
+
+    /// <summary>build-send-email-step (F8): whether a SendTest job of the connection (same tenant) is still Pending or Running.</summary>
+    Task<bool> HasOpenSendTestJobAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken);
 }
 
 /// <summary>The intake (or project, or connection) is not reachable: always a 404.</summary>
@@ -244,6 +270,18 @@ public sealed class IntakeConflictException : Exception
     /// <param name="code">The code.</param>
     public IntakeConflictException(string code)
         : base("Conflict: " + code) => Code = code;
+
+    /// <summary>The code.</summary>
+    public string Code { get; }
+}
+
+/// <summary>A request refused because one of its kind is already open (a send-test job still Pending or Running): a 429 with a code.</summary>
+public sealed class IntakeRateLimitedException : Exception
+{
+    /// <summary>Creates the exception.</summary>
+    /// <param name="code">The code.</param>
+    public IntakeRateLimitedException(string code)
+        : base("Rate limited: " + code) => Code = code;
 
     /// <summary>The code.</summary>
     public string Code { get; }
@@ -500,7 +538,7 @@ public sealed class IntakeService
 
     /// <summary>Requests a Test or Discover job (ids only; the Runner runs it).</summary>
     /// <param name="connectionId">The connection.</param>
-    /// <param name="kind">test or discover.</param>
+    /// <param name="kind">test, discover or sendTest (build-send-email-step: RequestSendTestAsync).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The pending job.</returns>
     /// <remarks>
@@ -511,6 +549,11 @@ public sealed class IntakeService
     /// </remarks>
     public async Task<MailboxJobView> RequestJobAsync(Guid connectionId, string? kind, CancellationToken cancellationToken)
     {
+        if (string.Equals(kind, SendTestCodes.RequestKind, StringComparison.OrdinalIgnoreCase))
+        {
+            return await RequestSendTestAsync(connectionId, cancellationToken).ConfigureAwait(false);
+        }
+
         var normalized = string.Equals(kind, "test", StringComparison.OrdinalIgnoreCase) ? MailboxJobKinds.Test
             : string.Equals(kind, "discover", StringComparison.OrdinalIgnoreCase) ? MailboxJobKinds.Discover
             : null;
@@ -538,13 +581,81 @@ public sealed class IntakeService
         return new MailboxJobView(jobId, normalized, "Pending", null, null, null, null);
     }
 
+    /// <summary>Requests "Send a test email to me": one fixed message to the signed-in user's own address through the connection's approved SMTP details.</summary>
+    /// <param name="connectionId">The connection.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The pending SendTest job.</returns>
+    /// <remarks>
+    /// Steps (the recipient is NEVER read from the request: the route carries only the connection and the caller comes from the validated principal):
+    /// 1. Read the connection's state (a Mailbox connection of the tenant, not archived): none is audited Denied NOT_FOUND (email.sent, test, caller) and the same 404 as any missing connection.
+    /// 2. No Active revision: audited Denied CONNECTION_NOT_APPROVED, 409. Active but not set up to send: audited Denied SEND_NOT_ENABLED, 409.
+    /// 3. Read the caller's own address from the user record; none, or one that is not a valid single address: audited Denied USER_EMAIL_MISSING, 409.
+    /// 4. A SendTest job of the connection already Pending or Running: audited Denied TEST_RATE_LIMITED (before any Granted record), 429. A finished job (Completed or Expired) does not block.
+    /// 5. Write connectors.test.requested Granted (REQUIRED, kind MailboxSendTest, naming the job id), then insert the job with the SMTP snapshot and the recipient; the insert itself also refuses while another is open
+    ///    (race-safe: NOT EXISTS in the one statement), so a concurrent loser is audited Error TEST_RATE_LIMITED and answered 429; the revision gone in between: Error, 409 CONNECTION_NOT_APPROVED.
+    /// The Runner writes the email.sent record of the attempt itself (Granted before the connection is opened; Denied or Error with the stable code otherwise), with test=true and the caller's user id.
+    /// </remarks>
+    private async Task<MailboxJobView> RequestSendTestAsync(Guid connectionId, CancellationToken cancellationToken)
+    {
+        var state = await _store.FindSendTestStateAsync(_caller.TenantId, connectionId, cancellationToken).ConfigureAwait(false);
+        if (state is null)
+        {
+            await WriteUserAuditAsync(SendTestDenied(connectionId, "NOT_FOUND"), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeNotFoundException();
+        }
+
+        if (state.ActiveRevisionId is not { } revisionId)
+        {
+            await WriteUserAuditAsync(SendTestDenied(connectionId, SendTestCodes.ConnectionNotApproved), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeConflictException(SendTestCodes.ConnectionNotApproved);
+        }
+
+        if (!state.SendEnabled)
+        {
+            await WriteUserAuditAsync(SendTestDenied(connectionId, SendTestCodes.SendNotEnabled), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeConflictException(SendTestCodes.SendNotEnabled);
+        }
+
+        var recipient = (await _store.FindUserEmailAsync(_caller.TenantId, _caller.UserId, cancellationToken).ConfigureAwait(false))?.Trim();
+        if (string.IsNullOrEmpty(recipient) || !OutgoingMailRules.IsValidAddress(recipient))
+        {
+            await WriteUserAuditAsync(SendTestDenied(connectionId, SendTestCodes.UserEmailMissing), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeConflictException(SendTestCodes.UserEmailMissing);
+        }
+
+        if (await _store.HasOpenSendTestJobAsync(_caller.TenantId, connectionId, cancellationToken).ConfigureAwait(false))
+        {
+            await WriteUserAuditAsync(SendTestDenied(connectionId, SendTestCodes.TestRateLimited), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeRateLimitedException(SendTestCodes.TestRateLimited);
+        }
+
+        var jobId = Guid.NewGuid();
+        await WriteUserAuditAsync(TestRequested(connectionId, revisionId, jobId, MailboxJobKinds.SendTest, "Active", IntakeAuditEvents.Granted, null), required: true, cancellationToken).ConfigureAwait(false);
+        if (!await _store.InsertSendTestJobAsync(_caller.TenantId, connectionId, revisionId, jobId, _caller.UserId, recipient, cancellationToken).ConfigureAwait(false))
+        {
+            if (await _store.HasOpenSendTestJobAsync(_caller.TenantId, connectionId, cancellationToken).ConfigureAwait(false))
+            {
+                await WriteUserAuditAsync(TestRequested(connectionId, revisionId, jobId, MailboxJobKinds.SendTest, "Active", IntakeAuditEvents.Error, SendTestCodes.TestRateLimited), required: false, cancellationToken).ConfigureAwait(false);
+                throw new IntakeRateLimitedException(SendTestCodes.TestRateLimited);
+            }
+
+            await WriteUserAuditAsync(TestRequested(connectionId, revisionId, jobId, MailboxJobKinds.SendTest, "Active", IntakeAuditEvents.Error, SendTestCodes.ConnectionNotApproved), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeConflictException(SendTestCodes.ConnectionNotApproved);
+        }
+
+        return new MailboxJobView(jobId, MailboxJobKinds.SendTest, "Pending", null, null, null, null);
+    }
+
     /// <summary>Reads a job.</summary>
     /// <param name="connectionId">The connection.</param>
     /// <param name="jobId">The job.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>The job.</returns>
-    public async Task<MailboxJobView> GetJobAsync(Guid connectionId, Guid jobId, CancellationToken cancellationToken) =>
-        await _store.GetJobAsync(_caller.TenantId, connectionId, jobId, cancellationToken).ConfigureAwait(false) ?? throw new IntakeNotFoundException();
+    /// <returns>The job; a finished SendTest job also carries its plain Message.</returns>
+    public async Task<MailboxJobView> GetJobAsync(Guid connectionId, Guid jobId, CancellationToken cancellationToken)
+    {
+        var view = await _store.GetJobAsync(_caller.TenantId, connectionId, jobId, cancellationToken).ConfigureAwait(false) ?? throw new IntakeNotFoundException();
+        return view.Kind == MailboxJobKinds.SendTest && view.ResultCode is { } code ? view with { Message = SendTestText.For(code) } : view;
+    }
 
     /// <summary>Validates mailbox details.</summary>
     /// <param name="details">The input.</param>
@@ -558,7 +669,29 @@ public sealed class IntakeService
             throw new IntakeValidationException(problems);
         }
 
-        return new MailboxDetails(value.Protocol, value.Server, value.Port, value.Security, value.MailboxAddress);
+        MailboxSendDetails? send = null;
+        if (details?.Send is { } requested)
+        {
+            // build-send-email-step: SMTP send details ride with an IMAP revision only (Microsoft 365 sending is a follow-up) and use the one SMTP rule set.
+            var sendProblems = new List<IntakeRuleProblem>();
+            if (value.Protocol != MailboxProtocols.Imap)
+            {
+                sendProblems.Add(new IntakeRuleProblem("SEND_NOT_AVAILABLE", "send"));
+            }
+            else
+            {
+                var (smtp, smtpProblems) = SmtpDetailsRules.Check(requested.SmtpServer, requested.SmtpPort, requested.SmtpSecurity, requested.SendAs);
+                sendProblems.AddRange(smtpProblems);
+                send = smtp is null ? null : new MailboxSendDetails(smtp.Server, smtp.Port, smtp.Security, smtp.SendAs);
+            }
+
+            if (sendProblems.Count > 0)
+            {
+                throw new IntakeValidationException(sendProblems);
+            }
+        }
+
+        return new MailboxDetails(value.Protocol, value.Server, value.Port, value.Security, value.MailboxAddress, send);
     }
 
     /// <summary>Validates a write request into a row.</summary>
@@ -695,6 +828,16 @@ public sealed class IntakeService
             ["testId"] = jobId,
             ["kind"] = kind is null ? null : "Mailbox" + kind,
             ["revisionState"] = revisionState,
+        });
+
+    /// <summary>The email.sent record of a refused send-test request: Denied, test=true, the caller's user id, the connection and the stable reason (no address, no server).</summary>
+    private IntakeAuditRecord SendTestDenied(Guid connectionId, string reason) => new(
+        IntakeAuditEvents.EmailSent, _caller.TenantId, null, IntakeAuditEvents.Denied, reason, new Dictionary<string, object?>
+        {
+            ["connectionId"] = connectionId,
+            ["test"] = true,
+            ["callerUserId"] = _caller.UserId,
+            ["recipientCount"] = 0,
         });
 
     /// <summary>A lifecycle audit record.</summary>

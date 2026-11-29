@@ -92,11 +92,13 @@ WHERE c.TenantId = @TenantId AND c.ConnectionId = @ConnectionId;";
             string? linkType = null;
             string? linkScope = null;
             var replaced = false;
+            var allowSend = false;
             await using (var command = connection.CreateCommand())
             {
                 // A null project is a different WHERE, never a parameter compared with NULL: the NULL-project link is the only match for a run outside a project.
                 command.CommandText = @"
 SELECT lr.RevisionId, lr.DataScope, lr.CredentialTargetType, lr.CredentialScopeName,
+       lr.AllowSend,
        CAST(CASE WHEN EXISTS (
            SELECT 1 FROM connectors.ConnectionRevisions o
            WHERE o.TenantId = l.TenantId AND o.ConnectionId = l.ConnectionId AND o.Status IN (N'Superseded', N'Discarded')
@@ -118,8 +120,9 @@ WHERE l.TenantId = @TenantId AND l.ConnectionId = @ConnectionId AND l.RemovedAt 
                     dataScope = reader.GetString(1);
                     linkType = reader.IsDBNull(2) ? null : reader.GetString(2);
                     linkScope = reader.IsDBNull(3) ? null : reader.GetString(3);
-                    replaced = !reader.IsDBNull(4) && reader.GetBoolean(4);
-                    linkId = reader.GetGuid(5);
+                    allowSend = reader.GetBoolean(4);
+                    replaced = !reader.IsDBNull(5) && reader.GetBoolean(5);
+                    linkId = reader.GetGuid(6);
                 }
             }
 
@@ -137,7 +140,14 @@ WHERE l.TenantId = @TenantId AND l.ConnectionId = @ConnectionId AND l.RemovedAt 
                 return new ProjectLinkGateDecision(ProjectLinkGateResult.LoginInvalid, connectionName, projectId);
             }
 
-            if (string.Equals(dataScope, "Selected", StringComparison.Ordinal))
+            // build-send-email-step: sending is its own permission of the link (the email.send operation), whatever the data scope; a Selected list never covers it.
+            var isSend = string.Equals(operationKey, AgentPlatform.CredentialHosts.Domain.MailboxOperationKeys.Send, StringComparison.Ordinal);
+            if (isSend && !allowSend)
+            {
+                return new ProjectLinkGateDecision(ProjectLinkGateResult.SendNotAllowed, connectionName, projectId);
+            }
+
+            if (!isSend && string.Equals(dataScope, "Selected", StringComparison.Ordinal))
             {
                 var listed = false;
                 if (!string.IsNullOrEmpty(operationKey))

@@ -16,7 +16,7 @@ import { HubLoadNotice } from '@/features/agent-hub/HubParts';
 import { useHubLoad, type HubLoad } from '@/features/agent-hub/useHubLoad';
 import { LinkProjectDialog } from '@/features/agent-hub/connectors/links/LinkProjectDialog';
 import { LinkRowActions } from '@/features/agent-hub/connectors/links/LinkRowActions';
-import { connectionTypeWords, describeLinkFailure, linkStatusWords, loginWords } from '@/features/agent-hub/connectors/links/linkWords';
+import { connectionTypeWords, describeLinkFailure, linkStatusWords, loginWords, mailPermissionWords } from '@/features/agent-hub/connectors/links/linkWords';
 
 /**
  * Loads a project's links for the page (the tab count and the tab share one load).
@@ -114,7 +114,10 @@ export function ProjectConnectionsTab({ project, links, reload }: { project: { i
                   <tr key={r.linkId} data-testid={`project-link-${r.connection.id}`}>
                     <td className="font-medium text-ink">{r.connection.name}</td>
                     <td className="text-ink-soft">{connectionTypeWords(r.connection.typeKey)}</td>
-                    <td>{loginWords(r.login)}</td>
+                    <td>
+                      {loginWords(r.login)}
+                      {mailPermissionWords(r.connection.typeKey, r.allowSend) && <span className="block text-xs text-ink-muted">{mailPermissionWords(r.connection.typeKey, r.allowSend)}</span>}
+                    </td>
                     <td>
                       <StatusChip label={status.label} tone={status.tone} />
                     </td>

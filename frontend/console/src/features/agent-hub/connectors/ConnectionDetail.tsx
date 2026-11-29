@@ -489,7 +489,7 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
                   <Section title="Where it connects" description="The address, the credential it uses (by name only) and the limits. Changes become a new version.">
                     <HubLoadNotice loading={schema.state.status === 'loading'} error={schema.state.status === 'error' ? schema.state.error : null} noun="the definition's parameters" onRetry={schema.reload} />
                     {mailbox ? (
-                      <MailboxDetailsSection connectionId={connection.connectionId} revision={working} canManage={access.canManage && !connection.isArchived} />
+                      <MailboxDetailsSection connectionId={connection.connectionId} revision={working} canManage={access.canManage && !connection.isArchived} approved={active !== undefined && !connection.isArchived} pollMs={pollMs} />
                     ) : relational ? (
                       <RelationalDetailsSection connectionId={connection.connectionId} connectionName={connection.name} connectionDescription={connection.description} onNewDraft={onChanged} revision={working} canManage={access.canManage && !connection.isArchived} />
                     ) : (

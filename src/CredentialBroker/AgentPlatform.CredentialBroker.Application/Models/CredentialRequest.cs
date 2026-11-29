@@ -43,4 +43,6 @@ public sealed record CredentialRequest(RunId RunId, CredentialScope Scope, Broke
 /// <param name="ServerName">The relational details' server of that revision, when it has details (relational connections); otherwise null.</param>
 /// <param name="ServerPort">The relational details' port, when it has details.</param>
 /// <param name="RevisionId">The Active revision id (the credential host policy decides on the revision row).</param>
-public sealed record RunLeaseConnection(Guid ConnectionId, string? TargetType, string? ScopeName, string BaseUrl, string? ServerName = null, int? ServerPort = null, Guid? RevisionId = null);
+/// <param name="SmtpServer">build-send-email-step: the Active revision's approved SMTP server (a mailbox revision with "can send email" on), else null.</param>
+/// <param name="SmtpPort">The approved SMTP port, else null.</param>
+public sealed record RunLeaseConnection(Guid ConnectionId, string? TargetType, string? ScopeName, string BaseUrl, string? ServerName = null, int? ServerPort = null, Guid? RevisionId = null, string? SmtpServer = null, int? SmtpPort = null);

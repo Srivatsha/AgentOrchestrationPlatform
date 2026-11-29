@@ -590,6 +590,73 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         Assert.Contains(await AuditAsync(_tenant.TenantId, "connectors.test.requested"), r => r.Outcome == "Granted" && r.Attributes.Contains("MailboxTest", StringComparison.Ordinal));
     }
 
+    /// <summary>F8 over HTTP (build-send-email-step): on an approved mailbox connection that can send, "Send a test email to me" answers 202 once; a second request while that job is Pending answers 429
+    /// ProblemDetails with extensions.code TEST_RATE_LIMITED and the plain sentence in extensions.message, writes no second job, and is audited email.sent Denied TEST_RATE_LIMITED; once the first job
+    /// is finished (Completed) a new request is accepted again.</summary>
+    /// <remarks>Steps: create a mailbox connection with send details through the wizard; the maker submits and a second Admin approves; post sendTest (202); post again (429, code and sentence, one job row);
+    /// read the Denied audit record; mark the job Completed and post again (202).</remarks>
+    [Fact]
+    public async Task SendTest_WhileOneIsOpen_Is429WithCodeAndSentence_ThenAcceptedAfterItFinishes()
+    {
+        using var mailboxHost = _fixture.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+            }));
+            builder.ConfigureTestServices(services => PinEngines(services, relational: false, mailbox: true));
+        });
+        var (maker, checker, _) = await AdminsAsync(mailboxHost);
+        var created = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
+        {
+            typeKey = "mailbox", name = "mbs-" + Guid.NewGuid().ToString("N")[..10], credentialScopeName = "mailbox-intake",
+            mailbox = new
+            {
+                protocol = "imap", server = "imap.example.test", port = 993, security = "implicitTls",
+                send = new { smtpServer = "smtp.example.test", smtpPort = 587, smtpSecurity = "startTls", sendAs = "robot@example.test" },
+            },
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var connectionId = (await JsonAsync(created)).GetProperty("connectionId").GetGuid();
+        var submitted = await maker.PostAsync($"/api/v1/connections/{connectionId}/submit", null);
+        Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        var submissionId = (await JsonAsync(submitted)).GetProperty("submissionId").GetGuid();
+        var viewResponse = await checker.GetAsync($"/api/v1/connections/submissions/{submissionId}");
+        var view = await JsonAsync(viewResponse);
+        var echo = new { manifestSha256 = view.GetProperty("manifestSha256").GetString(), revisionSha256 = view.GetProperty("revisionSha256").GetString() };
+        Assert.Equal(HttpStatusCode.NoContent, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", viewResponse.Headers.ETag!.Tag, echo))).StatusCode);
+
+        // Each POST carries its own Idempotency-Key, so the second is a new request and not a replay of the first.
+        async Task<HttpResponseMessage> SendTestAsync()
+        {
+            maker.DefaultRequestHeaders.Remove("Idempotency-Key");
+            maker.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString());
+            return await maker.PostAsJsonAsync($"/api/v1/connections/{connectionId}/mailbox-jobs", new { kind = "sendTest" });
+        }
+
+        var first = await SendTestAsync();
+        Assert.Equal(HttpStatusCode.Accepted, first.StatusCode);
+        var jobId = (await JsonAsync(first)).GetProperty("jobId").GetGuid();
+
+        var limited = await SendTestAsync();
+        Assert.Equal((HttpStatusCode)429, limited.StatusCode);
+        var body = await JsonAsync(limited);
+        Assert.Equal("TEST_RATE_LIMITED", Code(body)); // ProblemDetails extensions serialise as top-level members
+        Assert.Equal("A test email is already being sent. Wait for it to finish.", body.GetProperty("message").GetString());
+        Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM intake.MailboxJobs WHERE TenantId = @T AND ConnectionId = @C AND Kind = N'SendTest';", ("@T", _tenant.TenantId), ("@C", connectionId)));
+        Assert.Contains(await AuditAsync(_tenant.TenantId, "email.sent"), r => r.Outcome == "Denied" && r.Reason == "TEST_RATE_LIMITED");
+
+        await using (var connection = new SqlConnection(TestSupport.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var finish = connection.CreateCommand();
+            finish.CommandText = "UPDATE intake.MailboxJobs SET Status = N'Completed', ClaimedAt = SYSUTCDATETIME(), CompletedAt = SYSUTCDATETIME(), ResultCode = N'OK' WHERE JobId = @J;";
+            finish.Parameters.AddWithValue("@J", jobId);
+            await finish.ExecuteNonQueryAsync();
+        }
+
+        Assert.Equal(HttpStatusCode.Accepted, (await SendTestAsync()).StatusCode);
+    }
+
     /// <summary>W19 server side over HTTP (binding rule, build-destination-simplification): the approver's credential line names the connection's own destination and says the credential goes
     /// there only, with no list to maintain; a withdrawn submission is 204 and then not approvable.</summary>
     [Fact]

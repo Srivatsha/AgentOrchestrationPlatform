@@ -13,6 +13,9 @@ export function isMailboxJobOpen(job: MailboxJob): boolean {
   return job.status === 'Pending' || job.status === 'Running';
 }
 
+/** The sentence for a send-test request refused with 429 TEST_RATE_LIMITED when the server sent none (the server's own `message` is preferred). */
+export const SEND_TEST_RATE_LIMIT_MESSAGE = 'A test email is already being sent. Wait for it to finish.';
+
 /** The sentence for a request refused with 429 TEST_RATE_LIMITED. */
 export const MAILBOX_RATE_LIMIT_MESSAGE = 'Too many tests or folder lists just now for you or for this connection. Wait a while and try again.';
 

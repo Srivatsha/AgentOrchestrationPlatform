@@ -16,8 +16,9 @@ using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 /// <param name="AssetExists">True when the Credential asset the revision names still exists in the tenant.</param>
 /// <param name="AssetProjectId">The project of that asset, or null when it is shared (tenant-level) or absent.</param>
 /// <param name="OperationKeys">The operation keys of a Selected revision (empty for All).</param>
+/// <param name="AllowSend">build-send-email-step: the revision's separate "Send email" permission.</param>
 public sealed record ProjectConnectionLinkFacts(
-    Guid LinkId, Guid RevisionId, string DataScope, string? TargetType, string? ScopeName, bool AssetExists, Guid? AssetProjectId, IReadOnlyCollection<string> OperationKeys);
+    Guid LinkId, Guid RevisionId, string DataScope, string? TargetType, string? ScopeName, bool AssetExists, Guid? AssetProjectId, IReadOnlyCollection<string> OperationKeys, bool AllowSend = false);
 
 /// <summary>What the Broker reads about a frozen pair, for the provenance and replaced-login checks (SE-P01, SE-P07).</summary>
 /// <param name="Registered">True when security.TenantCredentialScopes has a row of the tenant for the pair.</param>

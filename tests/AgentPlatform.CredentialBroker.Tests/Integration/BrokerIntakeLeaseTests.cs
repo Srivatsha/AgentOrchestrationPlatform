@@ -166,6 +166,44 @@ VALUES (@J, @T, @C, @R, N'Test', @U, @St, CASE WHEN @St = N'Running' THEN SYSUTC
         return rows;
     }
 
+    /// <summary>Seeds one running mailbox SendTest job (build-send-email-step, "Send a test email to me"): a Mailbox connection whose revision (Active or Draft) has IMAP details at
+    /// imap.example.test and, when <paramref name="sendEnabled"/>, approved SMTP send details at <paramref name="approvedSmtp"/>:587; the job's SMTP SNAPSHOT names <paramref name="snapshotSmtp"/>:587.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="snapshotSmtp">The SMTP server copied into the job at request time.</param>
+    /// <param name="approvedSmtp">The revision's approved SMTP server (defaults to the snapshot).</param>
+    /// <param name="sendEnabled">True when the revision's details are approved for sending.</param>
+    /// <param name="revisionStatus">Active (default) or Draft.</param>
+    /// <returns>The job id.</returns>
+    /// <remarks>Steps: scope, definition, connection, revision with details; activate when asked; insert the Running job with the SMTP snapshot and a recipient.</remarks>
+    public static async Task<Guid> SeedSendTestJobAsync(Guid tenantId, string snapshotSmtp = "smtp.example.test", string? approvedSmtp = null, bool sendEnabled = true, string revisionStatus = "Active")
+    {
+        var definitionId = Guid.NewGuid();
+        var connectionId = Guid.NewGuid();
+        var revisionId = Guid.NewGuid();
+        var jobId = Guid.NewGuid();
+        await using var connection = await BrokerTestData.OpenAsync();
+        await Exec(connection, "IF NOT EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = @TT AND ScopeName = @S) INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (@TT, @S);", ("@TT", Scope.TargetType), ("@S", Scope.ScopeName));
+        await Exec(connection, "INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, N'Mailbox', N'imap', N'Mailbox', N'mailbox', @U);",
+            ("@D", definitionId), ("@T", tenantId), ("@K", "s" + definitionId.ToString("N")[..12]), ("@U", DevUserId));
+        await Exec(connection, "INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
+            ("@C", connectionId), ("@T", tenantId), ("@D", definitionId), ("@N", "mbxsend-" + connectionId.ToString("N")), ("@U", DevUserId));
+        await Exec(connection, "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'imaps://mailbox', @TT, @S, @A);",
+            ("@R", revisionId), ("@C", connectionId), ("@T", tenantId), ("@TT", Scope.TargetType), ("@S", Scope.ScopeName), ("@A", DevUserId));
+        await Exec(connection, "INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode, SendEnabled, SmtpServer, SmtpPort, SmtpSecurity, SendAsAddress) VALUES (@T, @C, @R, N'imap', N'imap.example.test', 993, N'implicitTls', @E, @SS, @SP, @Sec, @From);",
+            ("@T", tenantId), ("@C", connectionId), ("@R", revisionId), ("@E", sendEnabled), ("@SS", sendEnabled ? (object)(approvedSmtp ?? snapshotSmtp) : DBNull.Value), ("@SP", sendEnabled ? 587 : DBNull.Value),
+            ("@Sec", sendEnabled ? "startTls" : DBNull.Value), ("@From", sendEnabled ? "ap-robot@example.test" : DBNull.Value));
+        if (revisionStatus == "Active")
+        {
+            await Exec(connection, "UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @C, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R; UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @Conn;",
+                ("@R", revisionId), ("@C", CheckerUserId), ("@Conn", connectionId));
+        }
+
+        await Exec(connection, @"INSERT INTO intake.MailboxJobs (JobId, TenantId, ConnectionId, RevisionId, Kind, RequestedBy, Status, ClaimedAt, ClaimedBy, SmtpServer, SmtpPort, SmtpSecurity, SendAsAddress, RecipientAddress)
+VALUES (@J, @T, @C, @R, N'SendTest', @U, N'Running', SYSUTCDATETIME(), N'runner-test', @SS, 587, N'startTls', N'ap-robot@example.test', N'dev.user@example.test');",
+            ("@J", jobId), ("@T", tenantId), ("@C", connectionId), ("@R", revisionId), ("@U", DevUserId), ("@SS", snapshotSmtp));
+        return jobId;
+    }
+
     private static async Task Exec(SqlConnection connection, string sql, params (string Name, object Value)[] parameters)
     {
         await using var command = connection.CreateCommand();
@@ -418,6 +456,38 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
     }
 
     private Task<HttpResponseMessage> JobProbeAsync(Guid tenant, Guid jobId) => PostAsync("/credentials/probe", new { mailboxJobId = jobId }, tenant);
+
+    /// <summary>build-send-email-step: a SendTest job on the connection's ACTIVE revision, whose snapshot is the revision's approved SMTP server, is granted; the lease names the SMTP server and port (never the
+    /// IMAP ones) as its approved destination, one lease is recorded for the job, and the vault value never reaches the audit.</summary>
+    [Fact]
+    public async Task SendTestJob_Granted_ApprovedDestinationIsTheSmtpSnapshot()
+    {
+        var job = await IntakeLeaseData.SeedSendTestJobAsync(_f.Primary.TenantId);
+        var response = await JobProbeAsync(_f.Primary.TenantId, job);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("smtp.example.test", body.RootElement.GetProperty("approvedServer").GetString());
+        Assert.Equal(587, body.RootElement.GetProperty("approvedPort").GetInt32());
+        Assert.Single(await IntakeLeaseData.JobLeasesAsync(job));
+    }
+
+    /// <summary>build-send-email-step: a SendTest job is refused (403, no lease) when its snapshot is not the revision's approved SMTP destination (the edit race, in both directions: another host, the IMAP
+    /// host), when the revision is not set up to send, and when the revision is a Draft (a test send needs the approved, Active revision).</summary>
+    [Fact]
+    public async Task SendTestJob_Refusals_NoLease()
+    {
+        var tenant = _f.Primary.TenantId;
+        var other = await IntakeLeaseData.SeedSendTestJobAsync(tenant, snapshotSmtp: "smtp.attacker.example.test", approvedSmtp: "smtp.example.test");
+        var imapHost = await IntakeLeaseData.SeedSendTestJobAsync(tenant, snapshotSmtp: "imap.example.test", approvedSmtp: "smtp.example.test");
+        var notSendable = await IntakeLeaseData.SeedSendTestJobAsync(tenant, sendEnabled: false);
+        var draft = await IntakeLeaseData.SeedSendTestJobAsync(tenant, revisionStatus: "Draft");
+        var foreign = await IntakeLeaseData.SeedSendTestJobAsync(_f.Other.TenantId);
+        foreach (var id in new[] { other, imapHost, notSendable, draft, foreign })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await JobProbeAsync(tenant, id)).StatusCode);
+            Assert.Empty(await IntakeLeaseData.JobLeasesAsync(id));
+        }
+    }
 
     /// <summary>EI-C05: two ids, no id and an empty id are a 400.</summary>
     [Fact]

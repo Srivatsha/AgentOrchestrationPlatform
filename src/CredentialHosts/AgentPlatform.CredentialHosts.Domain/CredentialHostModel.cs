@@ -52,6 +52,9 @@ public enum CredentialHostPurpose
 
     /// <summary>build-project-connections-b L2: a write-rights check of a project link revision's own login against the connection's Active destination (no data read). Deliberately NOT a probe purpose (never unlocks the unsubmitted-Draft Option 2) and only ever leased for an Active connection revision; the link-revision authorization is decided by the Broker before the host rule.</summary>
     LinkLoginCheck = 8,
+
+    /// <summary>build-send-email-step: one email sent by a run through a mailbox connection's SMTP destination. Decided only for an ACTIVE revision whose "can send email" details a second person approved, and only at that revision's SMTP host and port (never the IMAP one, never a Draft).</summary>
+    MailboxSend = 9,
 }
 
 /// <summary>The outcome class of a decision.</summary>
@@ -96,6 +99,16 @@ public enum CredentialHostRefusal
 
     /// <summary>The binding could not be read: fail closed.</summary>
     Unavailable = 9,
+
+    /// <summary>build-send-email-step: the revision has no approved SMTP send details (the connection cannot send email).</summary>
+    SendNotApproved = 10,
+}
+
+/// <summary>The operation keys of a mailbox connection that a project link and the Broker know by name.</summary>
+public static class MailboxOperationKeys
+{
+    /// <summary>Sending one email (build-send-email-step). A link allows it only with its separate Send permission; the Broker issues a login for it only at the approved SMTP destination.</summary>
+    public const string Send = "email.send";
 }
 
 /// <summary>Whether a credential scope is used by any connection revision of the tenant (D2).</summary>
@@ -169,10 +182,11 @@ public sealed record CredentialHostQuery(
 /// connections included (archiving leaves the Active revision and ActiveRevisionId in place). Superseded revisions are NOT here (SE-D10: a retired destination never comes back
 /// without a second person). Never merged with <paramref name="Claims"/>.
 /// </param>
+/// <param name="SendDestination">build-send-email-step: the revision's approved SMTP host and port, or null when the revision has no send details (or they do not normalise: never matches).</param>
 /// <param name="Claims">The destinations and submission times of OTHER revisions' Pending submissions on the same target type and scope (withdrawn, superseded or discarded ones never appear).</param>
 public sealed record RevisionBinding(
     string Status, string? TargetType, string? ScopeName, CredentialHost? Destination, DateTime? OpenSubmittedAt, bool ScopeEverApproved,
-    IReadOnlyList<CredentialHost?> Approved, IReadOnlyList<ScopeClaim> Claims)
+    IReadOnlyList<CredentialHost?> Approved, IReadOnlyList<ScopeClaim> Claims, CredentialHost? SendDestination = null)
 {
     /// <summary>True when the revision has a Pending submission.</summary>
     public bool HasOpenSubmission => OpenSubmittedAt is not null;

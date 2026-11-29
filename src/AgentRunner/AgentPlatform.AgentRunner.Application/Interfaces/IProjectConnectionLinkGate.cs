@@ -29,6 +29,9 @@ public enum ProjectLinkGateResult
     /// connection's current Active destination, says the login can change data: WRITABLE_LOGIN_NOT_ALLOWED. No evidence, a read-only or unknown result, or evidence for another pair or destination does NOT refuse (carried-over links keep running).
     /// </summary>
     WritableLogin,
+
+    /// <summary>build-send-email-step: the operation is email.send and the approved link revision does not carry the separate "Send email" permission: SEND_NOT_ALLOWED.</summary>
+    SendNotAllowed,
 }
 
 /// <summary>The decision of the gate, with the facts the refusal message needs.</summary>
