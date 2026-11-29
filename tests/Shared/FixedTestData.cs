@@ -10,7 +10,8 @@
 //   * LockAsync: a cross-process sp_getapplock scope on Test Settings or Test Isolation that resets the tenant's mutable state at acquire and at release.
 //   * UniqueName: a "tst-" prefixed unique name for projects and other named rows (the sweep finds them by the prefix).
 //   * CreateScope: a per-test scope that creates projects and memberships and removes every row it tracked, by id, when disposed.
-//   * SweepAsync: removes test-prefixed projects older than one hour in the three test tenants, and cancels runs left active for over an hour in them and in Acme Corp.
+//   * SweepAsync: removes test-prefixed projects older than one hour in the three test tenants, cancels runs left active for over an hour in them and in Acme Corp, and removes
+//     any LLM provider key and route of Test Main (which must hold none: tests that set provider keys or routes use a locked serialized tenant).
 // Seeding writes nothing to the audit chain: it is plain SQL into tenancy.*, which carries no audit trigger (audit rows come from IAuditWriter in application code).
 // Tests must not log through this file (it has no logger); failures are thrown or recorded in Scope.CleanupFailures.
 
@@ -281,7 +282,34 @@ internal static class FixedTestData
         }
 
         await CancelStaleRunsAsync(connection, cancellationToken).ConfigureAwait(false);
+        await RemoveMainProviderKeysAsync(connection, cancellationToken).ConfigureAwait(false);
         return removed;
+    }
+
+    /// <summary>
+    /// Removes any LLM provider key and any LLM route (with its chain entries) of Test Main. Test Main must hold none: a tenant with its own routes is a tenant with a "declared
+    /// override table", for which the Gateway refuses every hint it has no entry for, and a tenant key changes which providers are eligible, so the fake-provider tests of the shared
+    /// tenant would find "no available LLM provider". Tests that set provider keys or routes run in Test Settings or Test Isolation under their lock.
+    /// </summary>
+    /// <param name="connection">An open connection.</param>
+    /// <param name="cancellationToken">Cancels the command.</param>
+    /// <returns>A task that completes when the delete has run (a SqlException is ignored: the next process sweeps again).</returns>
+    /// <remarks>Steps: 1. Delete Test Main's project keys, tenant keys, route chain entries and routes. 2. Ignore a refusal.</remarks>
+    private static async Task RemoveMainProviderKeysAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM llm.ProjectProviderKeys WHERE TenantId = @Main; DELETE FROM llm.TenantProviderKeys WHERE TenantId = @Main; "
+                + "DELETE e FROM llm.RouteChainEntries e JOIN llm.Routes r ON r.RouteId = e.RouteId WHERE r.TenantId = @Main; DELETE FROM llm.Routes WHERE TenantId = @Main;";
+            command.Parameters.AddWithValue("@Main", TestMain);
+            command.CommandTimeout = 60;
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqlException)
+        {
+            // Left for the next process.
+        }
     }
 
     /// <summary>

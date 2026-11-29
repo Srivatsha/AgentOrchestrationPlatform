@@ -5,8 +5,7 @@
 // of another tenant. Each is refused with a clear reason and no model call is made. A third group uses reader doubles for
 // the two cases SQL itself cannot produce (the schema forbids a missing or cross-tenant pin and the publish rules forbid a
 // provider-unsafe name): a tool version that fails to resolve, and a tool name outside the provider-safe pattern.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Infrastructure;
 
@@ -131,19 +130,27 @@ public sealed class PinnedAgentLoaderTests
     public async Task PinnedToolOfAnotherTenant_IsRefused_WithNoModelCall()
     {
         await using var rig = await BuildRigAsync();
-        var other = await CreateWorldAsync();
+        var other = await CreateForeignWorldAsync();
         var (agentId, versionId, toolId, _) = await PublishedAgentAsync(rig.World);
         await ExecAsync("UPDATE agents.Tools SET TenantId = @Other WHERE ToolId = @T", ("@Other", other.TenantId), ("@T", toolId));
-        var before = rig.Llm.ReceivedRequests.Count;
+        try
+        {
+            var before = rig.Llm.ReceivedRequests.Count;
 
-        var loaded = await rig.Loader.LoadAsync(rig.World.TenantId, agentId, versionId, default);
-        var runId = await SeedRunAsync(rig.World.TenantId);
-        var result = await rig.Executor.ExecuteAsync(Context(runId, rig.World.TenantId, agentId, versionId, "Go."), default);
+            var loaded = await rig.Loader.LoadAsync(rig.World.TenantId, agentId, versionId, default);
+            var runId = await SeedRunAsync(rig.World.TenantId);
+            var result = await rig.Executor.ExecuteAsync(Context(runId, rig.World.TenantId, agentId, versionId, "Go."), default);
 
-        Assert.Null(loaded.Agent);
-        Assert.Contains("does not exist for this tenant", loaded.FailureMessage);
-        Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
-        Assert.Equal(before, rig.Llm.ReceivedRequests.Count);
+            Assert.Null(loaded.Agent);
+            Assert.Contains("does not exist for this tenant", loaded.FailureMessage);
+            Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
+            Assert.Equal(before, rig.Llm.ReceivedRequests.Count);
+        }
+        finally
+        {
+            // The tool row goes back to Test Main, so the (unpublished-elsewhere) foreign tenant keeps no catalog row and the cleanup script finds it where it belongs.
+            await ExecAsync("UPDATE agents.Tools SET TenantId = @Home WHERE ToolId = @T", ("@Home", rig.World.TenantId), ("@T", toolId));
+        }
     }
 
     /// <summary>A missing agent version, and an agent version of another tenant, are both "does not exist for this tenant".</summary>
@@ -151,7 +158,7 @@ public sealed class PinnedAgentLoaderTests
     public async Task MissingAndForeignAgentVersions_AreRefused()
     {
         await using var rig = await BuildRigAsync();
-        var other = await CreateWorldAsync();
+        var other = await CreateForeignWorldAsync(publishes: true); // publishes an agent and a tool there: Test Settings, where the cleanup script removes tst- rows
         var (foreignAgent, foreignVersion, _, _) = await PublishedAgentAsync(other);
 
         var missing = await rig.Loader.LoadAsync(rig.World.TenantId, Guid.NewGuid(), Guid.NewGuid(), default);

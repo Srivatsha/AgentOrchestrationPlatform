@@ -8,8 +8,7 @@
 //   * the executor enforces the lower of the version's cap and the tenant's CURRENT maximum, without editing any version;
 //   * another tenant's maximum has no effect.
 // The per-response cap over real provider wire formats is in AgentToolCallingGoldenPathTests.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Infrastructure;
 
@@ -41,14 +40,33 @@ public sealed class AgentToolCallCapsRunTests
 
         public required ServiceProvider Provider { get; init; }
 
-        /// <summary>Disposes the container.</summary>
-        public ValueTask DisposeAsync() => Provider.DisposeAsync();
+        /// <summary>The Test Settings lock, held by a rig whose test changes the tenant maximum; null for a rig in Test Main.</summary>
+        public SqlTestSupport.RowSet? Hold { get; init; }
+
+        /// <summary>The unique name of the tool the rig's agent pins (set by AgentAsync); the scripted call names it.</summary>
+        public string ToolName { get; set; } = string.Empty;
+
+        /// <summary>Disposes the container, then releases the Test Settings lock when held (its reset removes the tenant agent settings row the test wrote).</summary>
+        /// <returns>A task that completes when everything is released.</returns>
+        /// <remarks>Steps: 1. Dispose the container. 2. Dispose the lock-holding row set, which purges the rows, resets the tenant and releases the lock.</remarks>
+        public async ValueTask DisposeAsync()
+        {
+            await Provider.DisposeAsync();
+            if (Hold is not null)
+            {
+                await Hold.DisposeAsync();
+            }
+        }
     }
 
     /// <summary>Builds the real composition with a recording connector registry and session provider.</summary>
-    private static async Task<Rig> BuildRigAsync()
+    /// <param name="settingsLock">True for a test that changes the tenant maximum: the rig then lives in Test Settings under its lock, because the maximum is tenant-wide.</param>
+    /// <returns>The rig.</returns>
+    /// <remarks>Steps: 1. Optionally lock Test Settings and use its world, else use the Test Main world. 2. Compose the real services with the recording doubles.</remarks>
+    private static async Task<Rig> BuildRigAsync(bool settingsLock = false)
     {
-        var world = await CreateWorldAsync();
+        var held = settingsLock ? await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestSettings) : null;
+        var world = held is null ? await CreateWorldAsync() : await CreateLockedWorldAsync(held);
         var registry = new RecordingConnectorRegistry();
         var provider = BuildProvider(
             BuildConfiguration("http://localhost:1"),
@@ -62,20 +80,21 @@ public sealed class AgentToolCallCapsRunTests
             World = world,
             Executor = provider.GetServices<INodeExecutor>().OfType<AgentInvokeNodeExecutor>().Single(),
             Registry = registry,
-            Provider = provider
+            Provider = provider,
+            Hold = held
         };
     }
 
     /// <summary>The scripted line that makes the fake model call a tool again after every result (until the iteration ceiling).</summary>
-    private static string RepeatingDirective() =>
-        "FAKE_TOOL_CALL: " + JsonSerializer.Serialize(new { name = "lookup_items", arguments = new { q = "x" }, repeat = true });
+    private static string RepeatingDirective(string toolName) =>
+        "FAKE_TOOL_CALL: " + JsonSerializer.Serialize(new { name = toolName, arguments = new { q = "x" }, repeat = true });
 
     /// <summary>Runs the node once and returns (result, succeeded calls, refused calls).</summary>
     private static async Task<(NodeResult Result, int Succeeded, int Refused)> RunAsync(Rig rig, Guid agentId, Guid versionId)
     {
         var runId = await SeedRunAsync(rig.World.TenantId);
         var result = await rig.Executor.ExecuteAsync(
-            Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + RepeatingDirective()), CancellationToken.None);
+            Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + RepeatingDirective(rig.ToolName)), CancellationToken.None);
         var calls = JsonDocument.Parse(result.OutputPayloadJson!).RootElement.GetProperty("toolCalls").EnumerateArray().ToList();
         return (result, calls.Count(c => c.GetProperty("outcome").GetString() == "succeeded"), calls.Count(c => c.GetProperty("outcome").GetString() == "refused"));
     }
@@ -83,7 +102,8 @@ public sealed class AgentToolCallCapsRunTests
     /// <summary>Creates the lookup tool and a published agent version with the given caps and iteration ceiling.</summary>
     private static async Task<(Guid AgentId, Guid VersionId, Guid ToolVersion)> AgentAsync(Rig rig, AgentToolCallLimits caps, int maxIterations)
     {
-        var (_, toolVersion) = await CreateToolAsync(rig.World, "lookup_items", GetConfig, QuerySchema);
+        var (toolId, toolVersion) = await CreateToolAsync(rig.World, "lookup_items", GetConfig, QuerySchema);
+        rig.ToolName = NameOf(toolId);
         var (agentId, versionId) = await CreateAgentAsync(rig.World, "You are a helper.", null, maxIterations, 8000, new[] { toolVersion }, caps: caps);
         return (agentId, versionId, toolVersion);
     }
@@ -107,7 +127,7 @@ public sealed class AgentToolCallCapsRunTests
     [Fact]
     public async Task CapsAreDataOnTheVersion_NotTheOldFixedConstants()
     {
-        await using var rig = await BuildRigAsync();
+        await using var rig = await BuildRigAsync(settingsLock: true);
         await SetTenantMaximumAsync(rig.World, 20, 100);
         var (agentId, versionId, _) = await AgentAsync(rig, new AgentToolCallLimits(12, 12), maxIterations: 14);
 
@@ -124,7 +144,7 @@ public sealed class AgentToolCallCapsRunTests
     [Fact]
     public async Task ResumedRun_KeepsItsPinnedVersionCaps_AfterANewerVersionWithHigherCapsIsPublished()
     {
-        await using var rig = await BuildRigAsync();
+        await using var rig = await BuildRigAsync(settingsLock: true);
         await SetTenantMaximumAsync(rig.World, 20, 100);
         var (agentId, v1, toolVersion) = await AgentAsync(rig, new AgentToolCallLimits(2, 3), maxIterations: 8);
         var before = await RunAsync(rig, agentId, v1);
@@ -156,7 +176,7 @@ public sealed class AgentToolCallCapsRunTests
     [Fact]
     public async Task TenantMaximumLoweredLater_TightensTheRun_WithoutEditingTheVersion()
     {
-        await using var rig = await BuildRigAsync();
+        await using var rig = await BuildRigAsync(settingsLock: true);
         var (agentId, versionId, _) = await AgentAsync(rig, new AgentToolCallLimits(4, 5), maxIterations: 8);
         Assert.Equal(5, (await RunAsync(rig, agentId, versionId)).Succeeded);
 
@@ -173,7 +193,8 @@ public sealed class AgentToolCallCapsRunTests
     public async Task AnotherTenantsMaximum_DoesNotAffectTheRun()
     {
         await using var rig = await BuildRigAsync();
-        var other = await CreateWorldAsync();
+        await using var settings = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestSettings);
+        var other = await CreateLockedWorldAsync(settings);
         await SetTenantMaximumAsync(other, 1, 1);
         var (agentId, versionId, _) = await AgentAsync(rig, new AgentToolCallLimits(4, 4), maxIterations: 6);
 

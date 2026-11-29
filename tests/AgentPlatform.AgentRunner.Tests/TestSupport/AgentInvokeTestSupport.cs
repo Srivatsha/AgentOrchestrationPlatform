@@ -17,6 +17,7 @@
 namespace AgentPlatform.AgentRunner.Tests.TestSupport;
 
 using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Application.Services;
@@ -60,6 +61,12 @@ public static class AgentInvokeTestSupport
         /// <param name="logical">The readable scope name, for example "invoke".</param>
         /// <returns>"logical-suffix" (letters, digits and dashes only).</returns>
         public string Scope(string logical) => logical + "-" + Suffix;
+
+        /// <summary>The catalog name CreateToolAsync gives a tool of this world (tools are unique per tenant by name, and the shared tenants keep their published tools), which is also the name the model sees.</summary>
+        /// <param name="logical">The readable name a test uses for the tool, for example "lookup_items".</param>
+        /// <returns>"tst-" plus the name (underscores become dashes) and this world's suffix, so it is the same on every call for this world and different for every other world.</returns>
+        public string ToolName(string logical) =>
+            logical.StartsWith(FixedTestData.NamePrefix, StringComparison.Ordinal) ? logical : FixedTestData.NamePrefix + Regex.Replace(logical, "[^A-Za-z0-9-]", "-") + "-" + Suffix;
 
         /// <summary>The row set that removes the rows this world's tests insert (projects, workflows, runs, assets): the lock-holding set of a serialized tenant, else the process-wide set.</summary>
         public SqlTestSupport.RowSet? Rows { get; init; }
@@ -245,7 +252,7 @@ public static class AgentInvokeTestSupport
     public static async Task<(Guid ToolId, Guid ToolVersionId)> CreateToolAsync(
         World world, string name, string operationConfigJson, string inputSchemaJson, string? scope = "invoke", bool publish = true)
     {
-        var uniqueName = UniqueToolName(name);
+        var uniqueName = world.ToolName(name);
         var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, uniqueName, "A test tool for " + name), default);
         ToolNamesById[toolId] = uniqueName;
         var versionId = await world.Author.Tools.SaveDraftVersionAsync(
@@ -273,7 +280,7 @@ public static class AgentInvokeTestSupport
     /// <returns>The tool id and tool version id.</returns>
     public static async Task<(Guid ToolId, Guid ToolVersionId)> CreateConnectorToolAsync(World world, string connectorType, string operationKey, string name, bool publish = true)
     {
-        var uniqueName = UniqueToolName(name);
+        var uniqueName = world.ToolName(name);
         var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, uniqueName, "A test tool for " + name), default);
         ToolNamesById[toolId] = uniqueName;
         var versionId = await world.Author.Tools.SaveDraftVersionAsync(
@@ -288,11 +295,6 @@ public static class AgentInvokeTestSupport
 
         return (toolId, versionId);
     }
-
-    /// <summary>Makes the unique catalog name of a tool (tools are unique per tenant by name, and Test Main is shared and keeps its published tools).</summary>
-    /// <param name="name">The logical name a test uses for the tool.</param>
-    /// <returns>The name unchanged when it already carries the test prefix, else the name with the prefix and a unique suffix (tool names allow letters, digits, underscore and dash).</returns>
-    public static string UniqueToolName(string name) => name.StartsWith(FixedTestData.NamePrefix, StringComparison.Ordinal) ? name : FixedTestData.UniqueName(name.Replace('_', '-'));
 
     /// <summary>Publishes a tool version as the approver, using the row version the reviewer would have seen.</summary>
     /// <param name="writer">The tool writer.</param>

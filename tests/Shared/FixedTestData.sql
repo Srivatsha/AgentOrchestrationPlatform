@@ -160,9 +160,14 @@ COMMIT;
 -- Steps:
 -- 1. Remove the projects (and their memberships) of the tenant that a test left behind, in their own transaction with TRY/CATCH: a project a guard trigger or a child
 --    row refuses stays (and the sweep or dev-cleanup-test-data.ps1 deals with it later), so one stuck project cannot wedge every serialized test.
--- 2. Restore the quota row and the tenant name, remove the tenant's LLM tenant settings row (no row means the defaults).
+-- 2. Restore the quota row and the tenant name, remove the tenant's LLM tenant settings row, its tenant agent settings row (agents.TenantAgentSettings), its
+--    provider keys and its LLM routes (no row means the defaults).
 -- 3. Restore the fixed users of this tenant (display name) and make their memberships and persona grants exactly the fixed set; remove any other persona grant
 --    or membership in the tenant.
+DELETE FROM llm.ProjectProviderKeys WHERE TenantId = @TenantId;
+DELETE FROM llm.TenantProviderKeys WHERE TenantId = @TenantId;
+DELETE e FROM llm.RouteChainEntries e JOIN llm.Routes r ON r.RouteId = e.RouteId WHERE r.TenantId = @TenantId;
+DELETE FROM llm.Routes WHERE TenantId = @TenantId;
 SET XACT_ABORT OFF;
 BEGIN TRY
     BEGIN TRAN;
@@ -182,6 +187,7 @@ USING (SELECT @TenantId AS TenantId) s ON q.TenantId = s.TenantId
 WHEN MATCHED THEN UPDATE SET MaxActiveRuns = 50, MaxTokensPerDay = 5000000, MaxCredentialLeasesPerHour = 500, MaxQueueTriggerConcurrency = 5
 WHEN NOT MATCHED THEN INSERT (TenantId, MaxActiveRuns, MaxTokensPerDay, MaxCredentialLeasesPerHour, MaxQueueTriggerConcurrency) VALUES (s.TenantId, 50, 5000000, 500, 5);
 DELETE FROM llm.TenantSettings WHERE TenantId = @TenantId;
+DELETE FROM agents.TenantAgentSettings WHERE TenantId = @TenantId;
 
 UPDATE t SET DisplayName = s.DisplayName FROM tenancy.Users t JOIN @Users s ON s.UserId = t.UserId WHERE s.TenantId = @TenantId AND t.DisplayName <> s.DisplayName;
 

@@ -5,8 +5,7 @@
 // writers with two users (maker-checker). The only doubles are the recording connector registry and
 // session provider, used to prove a refused tool call never reaches them and that dispatch uses only
 // pinned data. The golden path with the real HttpApiConnector is in AgentInvokeGoldenPathTests.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Infrastructure;
 
@@ -142,7 +141,7 @@ public sealed class AgentInvokeExecutorTests
         var runId = await SeedRunAsync(rig.World.TenantId);
 
         var result = await rig.Executor.ExecuteAsync(
-            Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + Directive("lookup_items", argumentsJson)), CancellationToken.None);
+            Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + Directive(rig.World.ToolName("lookup_items"), argumentsJson)), CancellationToken.None);
 
         Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
         Assert.Equal("refused", OutputOf(result).GetProperty("toolCalls")[0].GetProperty("outcome").GetString());
@@ -161,7 +160,7 @@ public sealed class AgentInvokeExecutorTests
         var runId = await SeedRunAsync(rig.World.TenantId);
 
         var result = await rig.Executor.ExecuteAsync(
-            Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + Directive("lookup_items", "{\"q\":\"a b&c=d\",\"limit\":3}")), CancellationToken.None);
+            Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + Directive(rig.World.ToolName("lookup_items"), "{\"q\":\"a b&c=d\",\"limit\":3}")), CancellationToken.None);
 
         Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
         Assert.Equal(new[] { "HttpApi" }, rig.Registry.Created);
@@ -192,7 +191,7 @@ public sealed class AgentInvokeExecutorTests
         var runId = await SeedRunAsync(rig.World.TenantId);
 
         await rig.Executor.ExecuteAsync(
-            Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + Directive("create_thing", "{\"q\":\"hello\"}")), CancellationToken.None);
+            Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + Directive(rig.World.ToolName("create_thing"), "{\"q\":\"hello\"}")), CancellationToken.None);
 
         var sent = JsonDocument.Parse(Assert.Single(rig.Registry.Connector.Invocations).ArgumentsJson).RootElement;
         Assert.Equal("POST", sent.GetProperty("method").GetString());
@@ -210,7 +209,7 @@ public sealed class AgentInvokeExecutorTests
         var runId = await SeedRunAsync(rig.World.TenantId);
 
         var result = await rig.Executor.ExecuteAsync(
-            Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + Directive("open_tool", "{\"q\":\"x\"}")), CancellationToken.None);
+            Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + Directive(rig.World.ToolName("open_tool"), "{\"q\":\"x\"}")), CancellationToken.None);
 
         Assert.Equal("refused", OutputOf(result).GetProperty("toolCalls")[0].GetProperty("outcome").GetString());
         Assert.Empty(rig.Sessions.Opens);
@@ -227,7 +226,7 @@ public sealed class AgentInvokeExecutorTests
         var runId = await SeedRunAsync(rig.World.TenantId);
 
         var result = await rig.Executor.ExecuteAsync(
-            Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + Directive("lookup_items", "{\"q\":\"x\"}", repeat: true)), CancellationToken.None);
+            Context(runId, rig.World.TenantId, agentId, versionId, "Go.\n" + Directive(rig.World.ToolName("lookup_items"), "{\"q\":\"x\"}", repeat: true)), CancellationToken.None);
 
         Assert.Equal(NodeExecutionStatus.Failed, result.Status);
         Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
@@ -257,7 +256,7 @@ public sealed class AgentInvokeExecutorTests
     public async Task PinThatCannotRun_IsRefusedWithValidation()
     {
         var rig = await BuildRigAsync();
-        var other = await CreateWorldAsync();
+        var other = await CreateForeignWorldAsync();
         var (publishedAgent, publishedVersion) = await CreateAgentAsync(rig.World, "ok", null, 5, 8000, Array.Empty<Guid>());
         var (draftAgent, draftVersion) = await CreateAgentAsync(rig.World, "draft", null, 5, 8000, Array.Empty<Guid>(), publish: false);
         var (archivedAgent, archivedVersion) = await CreateAgentAsync(rig.World, "archived", null, 5, 8000, Array.Empty<Guid>());
