@@ -397,8 +397,9 @@ export function resolveNamedReferences(operations: readonly AiGraphOperation[], 
 
     const appliedId = idRemap.get(operation.nodeId) ?? operation.nodeId;
     const node = tracked.get(appliedId);
-    // The tracked type decides, never a nodeType the operation itself might carry. An unknown node gets every mapped key checked.
-    const mapping = node === undefined ? UNION_MAPPING : Object.hasOwn(NAMED_REFERENCE_TABLE, node.type) ? NAMED_REFERENCE_TABLE[node.type] : undefined;
+    // The tracked type decides, never a nodeType the operation itself might carry; an operation that claims one, or a node of unknown type, gets every mapped key checked.
+    const claimsAType = (operation as { nodeType?: unknown }).nodeType !== undefined;
+    const mapping = node === undefined || claimsAType ? UNION_MAPPING : Object.hasOwn(NAMED_REFERENCE_TABLE, node.type) ? NAMED_REFERENCE_TABLE[node.type] : undefined;
     const resolved = hasBag && mapping ? resolveProperties(rawProperties as Record<string, unknown>, mapping, node?.props ?? {}, operationIndex, true) : rawProperties;
     if (node !== undefined && resolved !== undefined && hasBag) {
       const props = { ...node.props };
