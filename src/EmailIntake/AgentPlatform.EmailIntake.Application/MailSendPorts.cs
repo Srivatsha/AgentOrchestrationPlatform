@@ -30,7 +30,7 @@ public interface IMailSender
     /// <param name="mail">The validated message.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The Message-Id and the time.</returns>
-    /// <exception cref="MailboxException">With a fixed code on any failure (SERVER_NOT_ALLOWED, ADDRESS_NOT_ALLOWED, DNS_FAILED, CONNECT_FAILED, TLS_FAILED, AUTH_FAILED, SEND_REFUSED, TIMEOUT, SECRET_SHAPE_INVALID, PROTOCOL_ERROR).</exception>
+    /// <exception cref="MailboxException">With a fixed code on any failure (SERVER_NOT_ALLOWED, ADDRESS_NOT_ALLOWED, DNS_FAILED, CONNECT_FAILED, TLS_FAILED, AUTH_FAILED, SEND_REFUSED, TIMEOUT, SECRET_SHAPE_INVALID, PROTOCOL_ERROR, OUTCOME_UNKNOWN: a timeout or I/O error after the message transfer began).</exception>
     Task<MailSendResult> SendAsync(SmtpTarget target, MailboxCredential credential, OutgoingMail mail, CancellationToken cancellationToken);
 }
 
@@ -39,6 +39,9 @@ public static class MailSendErrorCodes
 {
     /// <summary>The server refused the message, a recipient or the sender address (a 4xx or 5xx answer to MAIL, RCPT or DATA).</summary>
     public const string Refused = "SEND_REFUSED";
+
+    /// <summary>A timeout or an I/O error after the message transfer began: the server may or may not have accepted the message. It is never retried.</summary>
+    public const string OutcomeUnknown = "OUTCOME_UNKNOWN";
 }
 
 /// <summary>The plain text a send failure code stands for (the step error and the run page).</summary>
@@ -58,6 +61,7 @@ public static class MailSendErrorText
         MailboxErrorCodes.Timeout => "The mail server took too long to answer.",
         MailboxErrorCodes.SecretShapeInvalid => "The login does not have a username and password.",
         MailSendErrorCodes.Refused => "The mail server refused the message.",
+        MailSendErrorCodes.OutcomeUnknown => "The mail server did not confirm delivery; the email may or may not have been sent. It was not retried.",
         _ => "The email could not be sent.",
     };
 }

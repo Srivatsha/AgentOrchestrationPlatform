@@ -66,8 +66,8 @@ public interface ISmtpLoginSource
 /// <summary>Leases SMTP logins from the Credential Broker.</summary>
 public sealed class BrokerSmtpLoginSource : ISmtpLoginSource
 {
-    /// <summary>The longest lease the source asks for (the Broker clamps it).</summary>
-    public static readonly TimeSpan LeaseTtl = TimeSpan.FromSeconds(120);
+    /// <summary>The lease the source asks for: connect (30 s) plus sign in plus one send (60 s) with a little room, about 100 s. The Broker only clamps a request DOWN to its maximum (one hour), so the shorter ask is honoured; a lease the send never needs is not left open longer.</summary>
+    public static readonly TimeSpan LeaseTtl = TimeSpan.FromSeconds(100);
 
     private static readonly TimeSpan RevokeBudget = TimeSpan.FromSeconds(20);
     private static readonly string[] ShapeFields = { "username", "password" };

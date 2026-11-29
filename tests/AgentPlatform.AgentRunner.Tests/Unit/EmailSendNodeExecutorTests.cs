@@ -273,6 +273,30 @@ public sealed class EmailSendNodeExecutorTests
         Assert.Equal(1, rig.Sender.Calls);
     }
 
+    /// <summary>F2: a bound value holding ';', ',' or a control character inserted into To, Cc, Bcc or ReplyTo fails the step with a plain message; the author's own literal ';' still works; a clean bound value works; other fields are untouched.</summary>
+    [Theory]
+    [InlineData("To", "x@demo.local;evil@evil.test")]
+    [InlineData("Cc", "x@demo.local,evil@evil.test")]
+    [InlineData("Bcc", "x@demo.local\r\nevil@evil.test")]
+    [InlineData("ReplyTo", "x@demo.local\tevil")]
+    public void BoundAddressValue_WithSeparatorOrControl_IsRefused(string key, string injected)
+    {
+        var scope = new BindingScope(JsonSerializer.Serialize(new { who = injected }), new Dictionary<string, RetainedOutput>(), new Dictionary<string, AssetBindingValue>(), null);
+        var properties = new Dictionary<string, string>(Props((key, "{{input.who}}")));
+        Assert.False(NodeBindings.TryResolveForNode(EmailSendNodeExecutor.NodeType, properties, scope, out _, out _, out var error));
+        Assert.Contains(key, error, StringComparison.Ordinal);
+        Assert.Contains("one plain email address", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("evil", error, StringComparison.Ordinal);
+
+        var literal = new Dictionary<string, string>(Props((key, "a@demo.local; b@demo.local; {{input.ok}}")));
+        var clean = new BindingScope("{\"ok\":\"c@demo.local\"}", new Dictionary<string, RetainedOutput>(), new Dictionary<string, AssetBindingValue>(), null);
+        Assert.True(NodeBindings.TryResolveForNode(EmailSendNodeExecutor.NodeType, literal, clean, out var resolved, out _, out error), error);
+        Assert.Equal("a@demo.local; b@demo.local; c@demo.local", resolved[key]);
+
+        var subject = new Dictionary<string, string>(Props(("Subject", "Report, {{input.who}}")));
+        Assert.True(NodeBindings.TryResolveForNode(EmailSendNodeExecutor.NodeType, subject, new BindingScope("{\"who\":\"a;b,c\"}", new Dictionary<string, RetainedOutput>(), new Dictionary<string, AssetBindingValue>(), null), out _, out _, out _));
+    }
+
     /// <summary>An HTML body is sanitised (script and handlers gone) and a plain-text alternative exists; a bound value in the HTML body arrives encoded (the resolver the orchestrator uses).</summary>
     [Fact]
     public async Task Html_IsSanitised_AndBoundValuesAreEncoded()
@@ -353,6 +377,114 @@ public sealed class EmailSendNodeExecutorTests
         Assert.Contains("ATTACHMENT_TOO_LARGE", result.ErrorMessage, StringComparison.Ordinal);
         Assert.Equal(0, rig.Artifacts.PlaintextReads);
         Assert.Equal(0, rig.Sender.Calls);
+    }
+
+    /// <summary>F1: every compose refusal (a CRLF attempt, an invalid address, the subject) leaves a Denied email.sent record with the code as the reason; the record carries no count or address (the message was never composed) and never the injected text. A bad option (empty subject) is refused earlier and writes no record.</summary>
+    [Theory]
+    [InlineData("To", "a@demo.local\r\nBcc: evil@evil.test", "HEADER_INVALID")]
+    [InlineData("Cc", "a@demo.local\nBcc: evil@evil.test", "HEADER_INVALID")]
+    [InlineData("To", "Name <a@demo.local>", "ADDRESS_INVALID")]
+    [InlineData("Subject", "Hello\r\nBcc: evil@evil.test", "HEADER_INVALID")]
+    [InlineData("Subject", " ", "EMAIL_OPTIONS_INVALID")]
+    public async Task ComposeRefusals_AreAuditedDenied(string key, string value, string code)
+    {
+        var rig = new Rig();
+        var result = await rig.Executor().ExecuteAsync(Context(Guid.NewGuid(), Props((key, value))), CancellationToken.None);
+
+        Assert.Equal(NodeExecutionStatus.Failed, result.Status);
+        Assert.Equal(0, rig.Sender.Calls);
+        if (code == "EMAIL_OPTIONS_INVALID")
+        {
+            Assert.Empty(rig.Audit.Records);
+            return;
+        }
+
+        var (record, required) = Assert.Single(rig.Audit.Records);
+        Assert.False(required);
+        Assert.Equal(code, record.ReasonCode);
+        Assert.Equal(AuditOutcome.Denied, AgentPlatform.AgentRunner.Infrastructure.ExternalServices.EmailSendAudit.OutcomeOf(record.ReasonCode));
+        Assert.Equal(0, record.RecipientCount);
+        Assert.Null(record.To);
+        Assert.Null(record.RecipientListSha256);
+        Assert.DoesNotContain("evil", JsonSerializer.Serialize(record), StringComparison.Ordinal);
+    }
+
+    /// <summary>F1: the recipient bound is audited Denied too.</summary>
+    [Fact]
+    public async Task RecipientBound_IsAuditedDenied()
+    {
+        var rig = new Rig();
+        var many = string.Join(';', Enumerable.Range(0, 101).Select(i => $"u{i}@demo.local"));
+        await rig.Executor().ExecuteAsync(Context(Guid.NewGuid(), Props(("To", many))), CancellationToken.None);
+
+        var (record, _) = Assert.Single(rig.Audit.Records);
+        Assert.Equal("RECIPIENT_COUNT", record.ReasonCode);
+        Assert.Equal(AuditOutcome.Denied, AgentPlatform.AgentRunner.Infrastructure.ExternalServices.EmailSendAudit.OutcomeOf(record.ReasonCode));
+    }
+
+    /// <summary>F1: an attachment of another run (and one over 10 MB) leaves a Denied record with the code and the valid recipients' count; nothing is sent and no body or subject is recorded.</summary>
+    [Fact]
+    public async Task AttachmentRefusals_AreAuditedDenied()
+    {
+        var rig = new Rig();
+        var runId = Guid.NewGuid();
+        var foreign = rig.Artifacts.Add(Tenant, Project, Guid.NewGuid(), new byte[] { 1 }, ArtifactContentTypes.Csv);
+        var huge = rig.Artifacts.Add(Tenant, Project, runId, new byte[] { 1 }, ArtifactContentTypes.Csv, sizeBytes: (10L * 1024 * 1024) + 1);
+        await rig.Executor().ExecuteAsync(Context(runId, Props(("Attachment", foreign.ToString("D")))), CancellationToken.None);
+        await rig.Executor().ExecuteAsync(Context(runId, Props(("Attachment", huge.ToString("D")))), CancellationToken.None);
+
+        Assert.Equal(0, rig.Sender.Calls);
+        Assert.Equal(new string?[] { "ATTACHMENT_NOT_FOUND", "ATTACHMENT_TOO_LARGE" }, rig.Audit.Records.Select(r => r.Record.ReasonCode));
+        foreach (var (record, required) in rig.Audit.Records)
+        {
+            Assert.False(required);
+            Assert.Equal(AuditOutcome.Denied, AgentPlatform.AgentRunner.Infrastructure.ExternalServices.EmailSendAudit.OutcomeOf(record.ReasonCode));
+            Assert.Equal(2, record.RecipientCount);
+            Assert.False(record.HasAttachment);
+            Assert.DoesNotContain("Please review", JsonSerializer.Serialize(record), StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>F4: with 100 long addresses the audit lists are cut on an address boundary within 2,000 characters, the full count (100) and a SHA-256 of the full list are recorded.</summary>
+    [Fact]
+    public async Task AuditLists_AreCutOnAnAddressBoundary_WithCountAndHash()
+    {
+        var rig = new Rig();
+        var addresses = Enumerable.Range(0, 100).Select(i => $"recipient-number-{i:D3}@a-long-domain-name.example.com").ToArray();
+        Assert.True(string.Join(';', addresses).Length > 2000);
+        var result = await rig.Executor().ExecuteAsync(Context(Guid.NewGuid(), Props(("To", string.Join(';', addresses)))), CancellationToken.None);
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+
+        var (record, _) = Assert.Single(rig.Audit.Records);
+        Assert.Equal(100, record.RecipientCount);
+        Assert.True(record.To!.Length <= 2000);
+        var kept = record.To.Split(';');
+        Assert.All(kept, a => Assert.Contains(a, addresses));
+        Assert.True(kept.Length < 100);
+        Assert.Equal(addresses.Take(kept.Length), kept);
+        var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join(';', addresses) + "\n\n"))).ToLowerInvariant();
+        Assert.Equal(expected, record.RecipientListSha256);
+    }
+
+    /// <summary>F6: a send whose outcome is unknown fails with OUTCOME_UNKNOWN and its plain sentence, is recorded Failed, is never retried, and a re-run of the same execution returns the same sentence without sending.</summary>
+    [Fact]
+    public async Task OutcomeUnknown_IsDistinct_AndNeverRetried()
+    {
+        var rig = new Rig();
+        rig.Sender.FailWith = MailSendErrorCodes.OutcomeUnknown;
+        var runId = Guid.NewGuid();
+        var first = await rig.Executor().ExecuteAsync(Context(runId), CancellationToken.None);
+
+        const string sentence = "The mail server did not confirm delivery; the email may or may not have been sent. It was not retried.";
+        Assert.Equal(NodeErrorCategory.ToolFailure, first.ErrorCategory);
+        Assert.Equal("OUTCOME_UNKNOWN: " + sentence, first.ErrorMessage);
+        Assert.Equal(sentence, Parse(first.OutputPayloadJson).GetProperty("error").GetString());
+        Assert.Equal("Failed", rig.Store.StatusOf(runId, "send", 1));
+        Assert.Equal("OUTCOME_UNKNOWN", rig.Audit.Records.Last().Record.ReasonCode);
+
+        var second = await rig.Executor().ExecuteAsync(Context(runId), CancellationToken.None);
+        Assert.Equal(1, rig.Sender.Calls);
+        Assert.Equal("OUTCOME_UNKNOWN: " + sentence, second.ErrorMessage);
     }
 
     /// <summary>A server refusal fails the step (ToolFailure) with the fixed sentence, records Failed, writes an Error audit record after the Granted one, revokes the lease and does NOT retry.</summary>

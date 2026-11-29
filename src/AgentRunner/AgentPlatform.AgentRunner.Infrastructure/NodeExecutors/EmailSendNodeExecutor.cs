@@ -14,6 +14,11 @@
 //   6. the Broker issues the project link's login for THIS ONE send, bound to the approved SMTP destination (BrokerSmtpLoginSource); the Granted audit record email.sent is written BEFORE the
 //      connection is opened (a failed write sends nothing);
 //   7. ONE send attempt through IMailSender (the MailKit adapter, certificate validation on, bounded timeouts). The lease is revoked afterwards on every path.
+// REFUSALS ARE AUDITED (security review F1): a compose or attachment refusal (HEADER_INVALID, ADDRESS_INVALID, RECIPIENT_COUNT, SUBJECT_INVALID, BODY_INVALID, ATTACHMENT_NOT_FOUND,
+// ATTACHMENT_TOO_LARGE) writes a Denied email.sent record with the code as the reason. It never carries the body or any address that failed validation (a refused list could hold injected
+// content); the recipient count and the valid addresses are present only when the message could be composed without the refused part.
+// AUDIT LISTS (F4): each address list is cut on an address boundary (never mid-address) at 2,000 characters; the record also carries the FULL recipient count and a SHA-256 of the full list.
+// A TIMEOUT OR IO ERROR AFTER THE SEND BEGAN (F6) is OUTCOME_UNKNOWN ("may or may not have been sent"); it is recorded as a failed, non-retryable send like any other.
 // There is no retry here, no retry policy on the node (NoPolicyNodeTypes) and no DTF activity retry: a failed send fails the step (a System failure, never Business) unless the author chose
 // "Continue and record the error" (ContinueOnFailure), in which case the failure result still carries { sent: false, error } for later bindings.
 //
@@ -163,6 +168,13 @@ public sealed class EmailSendNodeExecutor : INodeExecutor
             var (loaded, problem) = await LoadAttachmentAsync(context, attachmentText, cancellationToken).ConfigureAwait(false);
             if (problem is not null)
             {
+                // F1: audit the refusal. A trial compose WITHOUT the attachment gives the recipient count and the (valid) addresses; if that fails too, the record carries neither.
+                var trial = OutgoingMailComposer.TryCompose(new OutgoingMailDraft(facts.SendAs, options.To, options.Cc, options.Bcc, options.ReplyTo, options.Subject, options.Body, options.Format), null, out var trialMail, out _) ? trialMail : null;
+                if (problem.Code is OutgoingMailCodes.AttachmentNotFound or OutgoingMailCodes.AttachmentTooLarge)
+                {
+                    await AuditAsync(context, projectId, connectionId, null, null, problem.Code, clock, null, options, trial, cancellationToken).ConfigureAwait(false);
+                }
+
                 return Fail(context, problem.Code == "ATTACHMENT_UNAVAILABLE" ? NodeErrorCategory.Transient : NodeErrorCategory.Validation, problem.Code, problem.Message);
             }
 
@@ -174,6 +186,7 @@ public sealed class EmailSendNodeExecutor : INodeExecutor
         if (!OutgoingMailComposer.TryCompose(draft, attachment, out var mail, out var composeProblem) || mail is null)
         {
             _logger.LogWarning("Node {NodeId}: email.send refused the message ({Code}).", context.NodeId, composeProblem!.Code);
+            await AuditAsync(context, projectId, connectionId, null, null, composeProblem.Code, clock, null, options, null, cancellationToken).ConfigureAwait(false);
             return Fail(context, NodeErrorCategory.Validation, composeProblem.Code, composeProblem.Message);
         }
 
@@ -195,7 +208,9 @@ public sealed class EmailSendNodeExecutor : INodeExecutor
                 _logger.LogInformation("Node {NodeId}: email.send found its recorded result; nothing was sent again.", context.NodeId);
                 return NodeResult.Succeeded(context.NodeId, claim.ResultJson, SummaryOf(mail.RecipientCount));
             case EmailSendClaim.AlreadyFailed:
-                return Fail(context, NodeErrorCategory.ToolFailure, claim.ErrorCode ?? OutgoingMailCodes.AlreadyAttempted, "An earlier attempt of this step failed and the email was not sent again.", recipientCount: mail.RecipientCount);
+                return claim.ErrorCode == MailSendErrorCodes.OutcomeUnknown
+                    ? Fail(context, NodeErrorCategory.ToolFailure, MailSendErrorCodes.OutcomeUnknown, MailSendErrorText.For(MailSendErrorCodes.OutcomeUnknown), recipientCount: mail.RecipientCount)
+                    : Fail(context, NodeErrorCategory.ToolFailure, claim.ErrorCode ?? OutgoingMailCodes.AlreadyAttempted, "An earlier attempt of this step failed and the email was not sent again.", recipientCount: mail.RecipientCount);
             case EmailSendClaim.InDoubt:
             case EmailSendClaim.AlreadySent:
                 _logger.LogWarning("Node {NodeId}: email.send found an earlier attempt with no recorded outcome; nothing was sent again.", context.NodeId);
@@ -373,18 +388,51 @@ public sealed class EmailSendNodeExecutor : INodeExecutor
     private static EmailSendAuditRecord BuildAudit(NodeContext context, Guid? projectId, Guid connectionId, Guid? linkId, Guid? linkRevisionId, string? code, Stopwatch clock, OutgoingMail? mail, EmailSendNodeOptions options) =>
         new(
             context.TenantId, context.RunId, context.NodeId, projectId, connectionId, linkId, linkRevisionId, code, (int)Math.Min(clock.ElapsedMilliseconds, int.MaxValue), mail?.RecipientCount ?? 0,
-            Joined(mail?.To), Joined(mail?.Cc), Joined(mail?.Bcc), mail?.Attachment is not null, string.Equals(options.Format, OutgoingMailComposer.FormatHtml, StringComparison.Ordinal));
+            Joined(mail?.To), Joined(mail?.Cc), Joined(mail?.Bcc), mail?.Attachment is not null, string.Equals(options.Format, OutgoingMailComposer.FormatHtml, StringComparison.Ordinal),
+            RecipientListSha256: mail is null ? null : ListHash(mail));
 
-    /// <summary>Joins addresses with ';' and cuts the text at 2,000 characters; null for none.</summary>
-    private static string? Joined(IReadOnlyList<string>? addresses)
+    /// <summary>The SHA-256 (lower-case hex) of the FULL recipient lists: To, Cc and Bcc joined with ';' and separated by a line feed. It lets an investigator prove which list was sent when the stored text was cut.</summary>
+    /// <param name="mail">The composed message.</param>
+    /// <returns>64 hex characters.</returns>
+    /// <remarks>Steps: join each list with ';', join the three with a line feed, hash the UTF-8 bytes.</remarks>
+    internal static string ListHash(OutgoingMail mail)
+    {
+        var full = string.Join('\n', string.Join(';', mail.To), string.Join(';', mail.Cc), string.Join(';', mail.Bcc));
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(full))).ToLowerInvariant();
+    }
+
+    /// <summary>The longest address list text the audit record keeps (the catalog's attribute limit).</summary>
+    internal const int MaxAuditListChars = 2000;
+
+    /// <summary>Joins addresses with ';' and cuts the text on an ADDRESS BOUNDARY at no more than 2,000 characters (never in the middle of an address); null for none.</summary>
+    /// <param name="addresses">The addresses.</param>
+    /// <returns>The joined text, or null when there are none.</returns>
+    /// <remarks>Steps: add whole addresses in order while the text, with its separators, stays within the limit; the first address that would not fit ends the list. The full count and a hash of the full list are separate fields.</remarks>
+    internal static string? Joined(IReadOnlyList<string>? addresses)
     {
         if (addresses is null || addresses.Count == 0)
         {
             return null;
         }
 
-        var text = string.Join(';', addresses);
-        return text.Length <= 2000 ? text : text[..2000];
+        var builder = new System.Text.StringBuilder();
+        foreach (var address in addresses)
+        {
+            var needed = address.Length + (builder.Length == 0 ? 0 : 1);
+            if (builder.Length + needed > MaxAuditListChars)
+            {
+                break;
+            }
+
+            if (builder.Length > 0)
+            {
+                builder.Append(';');
+            }
+
+            builder.Append(address);
+        }
+
+        return builder.Length == 0 ? null : builder.ToString();
     }
 
     /// <summary>The summary line of a sent email (a count only: addresses are personal data and summaries are surfaced in run history).</summary>

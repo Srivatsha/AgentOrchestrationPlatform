@@ -237,9 +237,22 @@ public static class NodeBindings
             // build-send-email-step: a binding inserted into an HTML body is HTML-encoded (the author's own template text is sanitised later by the executor), so a value can never form markup.
             var htmlBody = nodeType == EmailSendNodeType && key == "Body"
                 && properties.TryGetValue("Format", out var format) && string.Equals(format?.Trim(), "html", StringComparison.OrdinalIgnoreCase);
-            if (!BindingResolver.TryResolveText(value, scope, htmlBody ? System.Net.WebUtility.HtmlEncode : null, out var text, out error))
+            // Security review F2: a value inserted by a binding into To, Cc, Bcc or Reply-to must be ONE plain value: it may not hold a list separator (';' or ',') or a control character, so
+            // data can never add a recipient. The author's own literal ';' separators are not inserted values and still work.
+            var addressField = nodeType == EmailSendNodeType && key is "To" or "Cc" or "Bcc" or "ReplyTo";
+            var unsafeInsertedValue = false;
+            Func<string, string>? encoder = htmlBody
+                ? System.Net.WebUtility.HtmlEncode
+                : addressField ? inserted => { unsafeInsertedValue |= HasListSeparatorOrControl(inserted); return inserted; } : null;
+            if (!BindingResolver.TryResolveText(value, scope, encoder, out var text, out error))
             {
                 error = $"Property '{key}': {error}";
+                return false;
+            }
+
+            if (unsafeInsertedValue)
+            {
+                error = $"Property '{key}': a bound value contains a ';' or ',' separator or a control character (such as a line break). A bound value must be one plain email address, so the email was not sent.";
                 return false;
             }
 
@@ -253,6 +266,23 @@ public static class NodeBindings
         }
 
         return true;
+    }
+
+    /// <summary>True when an inserted binding value holds ';', ',' or a control character (a C0 or C1 control, DEL, or a Unicode line or paragraph separator).</summary>
+    /// <param name="value">The value one binding inserted into an address field.</param>
+    /// <returns>True when the value must be refused.</returns>
+    /// <remarks>Steps: scan the characters once; any ';' or ',' or control character returns true.</remarks>
+    private static bool HasListSeparatorOrControl(string value)
+    {
+        foreach (var c in value)
+        {
+            if (c is ';' or ',' or '\u2028' or '\u2029' or '\u0085' || char.IsControl(c))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Most fields one transform node may define.</summary>

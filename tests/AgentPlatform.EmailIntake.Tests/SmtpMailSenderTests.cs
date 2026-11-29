@@ -142,6 +142,29 @@ public sealed class SmtpMailSenderTests
         Assert.Empty(refusing.Received);
     }
 
+    /// <summary>F6: a connection dropped after DATA was accepted is OUTCOME_UNKNOWN (not a plain failure), with its plain sentence, and nothing is retried (one connection).</summary>
+    [Fact]
+    public async Task ConnectionDroppedAfterData_IsOutcomeUnknown_AndNotRetried()
+    {
+        await using var server = new FakeSmtpServer(62573) { DropAfterData = true };
+        var ex = await Assert.ThrowsAsync<MailboxException>(() => Sender(server).SendAsync(Target(server), Credential(), Mail(), CancellationToken.None));
+
+        Assert.Equal(MailSendErrorCodes.OutcomeUnknown, ex.Code);
+        Assert.Equal("The mail server did not confirm delivery; the email may or may not have been sent. It was not retried.", MailSendErrorText.For(ex.Code));
+        Assert.Equal(1, server.Connections);
+        Assert.Empty(server.Received);
+    }
+
+    /// <summary>Every message carries Auto-Submitted: auto-generated, so autoresponders do not answer it (mail loops).</summary>
+    [Fact]
+    public async Task EveryMessage_CarriesAutoSubmitted()
+    {
+        await using var server = new FakeSmtpServer(62574);
+        await Sender(server).SendAsync(Target(server), Credential(), Mail(), CancellationToken.None);
+
+        Assert.Contains("Auto-Submitted: auto-generated", Assert.Single(server.Received).Data, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Nothing listens on the port: CONNECT_FAILED.</summary>
     [Fact]
     public async Task ConnectionRefused_IsConnectFailed()

@@ -70,7 +70,7 @@ public sealed class EmailSendAuditTests
         Assert.Contains("\"linkRevisionId\"", validated.AttributesJson, StringComparison.Ordinal);
         Assert.DoesNotContain("\"cc\":", validated.AttributesJson, StringComparison.Ordinal);
         var names = new EmailSendAuditEventTypes().Definitions.Single().Attributes.Select(a => a.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
-        Assert.Equal(new[] { "bcc", "callerUserId", "cc", "connectionId", "hasAttachment", "html", "linkId", "linkRevisionId", "recipientCount", "test", "to" }, names);
+        Assert.Equal(new[] { "bcc", "callerUserId", "cc", "connectionId", "hasAttachment", "html", "linkId", "linkRevisionId", "recipientCount", "recipientListSha256", "test", "to" }, names);
     }
 
     /// <summary>The outcome follows the reason: refusals of authority are Denied, every other failure is Error.</summary>
@@ -82,6 +82,9 @@ public sealed class EmailSendAuditTests
     [InlineData("LOGIN_REFUSED", AuditOutcome.Denied)]
     [InlineData("LOGIN_NOT_IN_VAULT", AuditOutcome.Denied)]
     [InlineData("HOST_MISMATCH", AuditOutcome.Denied)]
+    [InlineData("HEADER_INVALID", AuditOutcome.Denied)]
+    [InlineData("ATTACHMENT_NOT_FOUND", AuditOutcome.Denied)]
+    [InlineData("OUTCOME_UNKNOWN", AuditOutcome.Error)]
     [InlineData("SEND_REFUSED", AuditOutcome.Error)]
     [InlineData("CONNECT_FAILED", AuditOutcome.Error)]
     [InlineData("AUTH_FAILED", AuditOutcome.Error)]

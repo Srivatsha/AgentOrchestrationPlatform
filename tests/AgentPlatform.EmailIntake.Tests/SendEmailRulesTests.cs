@@ -19,6 +19,7 @@ public sealed class OutgoingMailRulesTests
     [InlineData("first.last+tag@sub.example.org")]
     [InlineData("o'brien@example.com")]
     [InlineData("x_y-z@my-host.example.com")]
+    [InlineData("bounce=user@example.com")]
     public void ValidAddresses_AreAccepted(string address) => Assert.True(OutgoingMailRules.IsValidAddress(address));
 
     /// <summary>Anything that is not one plain mailbox is refused.</summary>
@@ -38,6 +39,13 @@ public sealed class OutgoingMailRulesTests
     [InlineData("ä@example.com")]
     [InlineData("a@example.com (comment)")]
     [InlineData("")]
+    [InlineData("a|b@example.com")]
+    [InlineData("a`b@example.com")]
+    [InlineData("a$b@example.com")]
+    [InlineData("a{b}@example.com")]
+    [InlineData("a/b@example.com")]
+    [InlineData("a%b@example.com")]
+    [InlineData("a!b@example.com")]
     public void InvalidAddresses_AreRefused(string address) => Assert.False(OutgoingMailRules.IsValidAddress(address));
 
     /// <summary>A line break or another control character in any address field, or in the subject, is refused as HEADER_INVALID and the message is never composed.</summary>

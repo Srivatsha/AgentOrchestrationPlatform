@@ -2,8 +2,10 @@
 // The platform audit of the "Send email" step (build-send-email-step, owner audit rule 2026-11-18): the event type email.sent (category "email") and the writer over the shared
 // platform audit (IAuditWriter). One record per send attempt, granted and denied alike:
 //   * Granted: written BEFORE the connection is opened (a required write; a failed write means nothing is sent). It records who sends what where: run, node, tenant, project, connection,
-//     link id and revision, recipient count and the To, Cc and Bcc addresses (each list cut at 2,000 characters), whether a file was attached and whether the message is HTML.
-//   * Denied (best effort): not linked, the link does not allow sending, the connection is not approved for sending, the login was refused. Error (best effort): the server refused or
+//     link id and revision, the FULL recipient count and the To, Cc and Bcc addresses (each list cut on an address boundary at 2,000 characters, never mid-address), a SHA-256 of the full
+//     lists (recipientListSha256), whether a file was attached and whether the message is HTML.
+//   * Denied (best effort): not linked, the link does not allow sending, the connection is not approved for sending, the login was refused, or the message was refused before sending
+//     (header injection, an invalid address, the recipient bound, the subject, the body, an attachment that is not this run's file or is too large; security review F1). Error (best effort): the server refused or
 //     the connection failed after the Granted record. The reason code is the stable code of the failure.
 //   * NEVER the body, the subject, the attachment content or name, a secret, a token, a vault path or a key id.
 // The caller is the Runner's registered service client acting for the tenant, built explicitly because an activity has no HTTP request. A connection test send (no run) is correlated by
@@ -39,6 +41,7 @@ public sealed class EmailSendAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Text("to", 2000),
             AuditAttributeSpec.Text("cc", 2000),
             AuditAttributeSpec.Text("bcc", 2000),
+            AuditAttributeSpec.Text("recipientListSha256", 64),
             AuditAttributeSpec.Flag("hasAttachment", loggable: true),
             AuditAttributeSpec.Flag("html", loggable: true),
             AuditAttributeSpec.Flag("test", loggable: true),
@@ -94,6 +97,7 @@ public sealed class EmailSendAudit : IEmailSendAudit
         Put(attributes, "to", record.To);
         Put(attributes, "cc", record.Cc);
         Put(attributes, "bcc", record.Bcc);
+        Put(attributes, "recipientListSha256", record.RecipientListSha256);
         Put(attributes, "hasAttachment", record.HasAttachment);
         Put(attributes, "html", record.IsHtml);
         Put(attributes, "test", record.IsTest ? true : null);
@@ -130,7 +134,8 @@ public sealed class EmailSendAudit : IEmailSendAudit
     public static AuditOutcome OutcomeOf(string? reasonCode) => reasonCode switch
     {
         null => AuditOutcome.Granted,
-        "PROJECT_NOT_LINKED" or "SEND_NOT_ALLOWED" or "OPERATION_NOT_ALLOWED" or "CONNECTION_NOT_SENDABLE" or "LINK_LOGIN_INVALID" or "LOGIN_REFUSED" or "LOGIN_NOT_IN_VAULT" or "HOST_NOT_LISTED" or "HOST_MISMATCH" => AuditOutcome.Denied,
+        "PROJECT_NOT_LINKED" or "SEND_NOT_ALLOWED" or "OPERATION_NOT_ALLOWED" or "CONNECTION_NOT_SENDABLE" or "LINK_LOGIN_INVALID" or "LOGIN_REFUSED" or "LOGIN_NOT_IN_VAULT" or "HOST_NOT_LISTED" or "HOST_MISMATCH"
+            or "HEADER_INVALID" or "ADDRESS_INVALID" or "RECIPIENT_COUNT" or "SUBJECT_INVALID" or "BODY_INVALID" or "ATTACHMENT_NOT_FOUND" or "ATTACHMENT_TOO_LARGE" => AuditOutcome.Denied,
         _ => AuditOutcome.Error,
     };
 

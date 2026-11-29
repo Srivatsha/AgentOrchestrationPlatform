@@ -92,6 +92,7 @@ public sealed class BrokerSmtpLoginSourceTests
         Assert.Equal(Connection, request.ConnectionId);
         Assert.Equal(MailboxOperationKeys.Send, request.OperationKey);
         Assert.Equal("Mailbox", request.Scope.TargetType);
+        Assert.Equal(TimeSpan.FromSeconds(100), request.RequestedTtl);
         Assert.Equal("u", result.Lease!.Credential.Get("username"));
         Assert.NotNull(result.Lease.LinkId);
 

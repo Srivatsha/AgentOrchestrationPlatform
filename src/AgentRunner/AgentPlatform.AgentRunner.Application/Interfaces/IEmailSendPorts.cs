@@ -105,16 +105,17 @@ public interface IEmailSendStore
 /// <param name="ReasonCode">Null when sent; otherwise the stable code (SEND_NOT_ALLOWED, PROJECT_NOT_LINKED, LOGIN_REFUSED, SERVER_REFUSED ...).</param>
 /// <param name="DurationMs">Elapsed milliseconds.</param>
 /// <param name="RecipientCount">Recipients in To, Cc and Bcc (0 when the message was never composed).</param>
-/// <param name="To">The To addresses ("a@x;b@y"), cut at 2,000 characters; null when none.</param>
-/// <param name="Cc">The Cc addresses, cut at 2,000 characters; null when none.</param>
-/// <param name="Bcc">The Bcc addresses, cut at 2,000 characters; null when none.</param>
+/// <param name="To">The To addresses ("a@x;b@y"), cut on an address boundary at 2,000 characters; null when none.</param>
+/// <param name="Cc">The Cc addresses, cut on an address boundary at 2,000 characters; null when none.</param>
+/// <param name="Bcc">The Bcc addresses, cut on an address boundary at 2,000 characters; null when none.</param>
 /// <param name="HasAttachment">True when a file was attached.</param>
 /// <param name="IsHtml">True for an HTML message.</param>
 /// <param name="IsTest">True for the connection page's "send a test email to me".</param>
 /// <param name="CallerUserId">For a test send: the signed-in user it was sent for; null for a run.</param>
+/// <param name="RecipientListSha256">SHA-256 (lower-case hex) of the FULL To, Cc and Bcc lists, so a list cut for storage can still be proven; null when the message was not composed.</param>
 public sealed record EmailSendAuditRecord(
     Guid TenantId, Guid RunId, string? NodeId, Guid? ProjectId, Guid ConnectionId, Guid? LinkId, Guid? LinkRevisionId, string? ReasonCode, int DurationMs, int RecipientCount,
-    string? To = null, string? Cc = null, string? Bcc = null, bool HasAttachment = false, bool IsHtml = false, bool IsTest = false, Guid? CallerUserId = null);
+    string? To = null, string? Cc = null, string? Bcc = null, bool HasAttachment = false, bool IsHtml = false, bool IsTest = false, Guid? CallerUserId = null, string? RecipientListSha256 = null);
 
 /// <summary>Records sends in the platform audit.</summary>
 public interface IEmailSendAudit

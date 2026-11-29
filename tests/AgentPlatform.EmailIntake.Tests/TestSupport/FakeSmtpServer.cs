@@ -3,7 +3,7 @@
 // external tool. It speaks enough ESMTP for the REAL MailKit adapter to run end to end against it: greeting, EHLO, STARTTLS (a self-signed certificate whose SPKI the test pins through the
 // Development option) or implicit TLS from the first byte, AUTH PLAIN and AUTH LOGIN against one configured user, MAIL FROM, RCPT TO, DATA with dot-unstuffing, RSET and QUIT.
 // It records every accepted message (envelope sender, envelope recipients, authenticated user, raw data) so a test can assert what really reached the server, including that Bcc never
-// appears in the data. Behaviour switches: a refused recipient, a refused DATA, a wrong password. Never used outside tests.
+// appears in the data. Behaviour switches: a refused recipient, a refused DATA, a connection dropped right after DATA is accepted, a wrong password. Never used outside tests.
 
 using System.Net;
 using System.Net.Security;
@@ -65,6 +65,9 @@ public sealed class FakeSmtpServer : IAsyncDisposable
 
     /// <summary>True to answer DATA with 554 (the server refuses the message).</summary>
     public bool RefuseData { get; set; }
+
+    /// <summary>True to answer DATA with 354 and then close the connection without reading the data or answering (the client cannot know whether the message was accepted).</summary>
+    public bool DropAfterData { get; set; }
 
     /// <summary>The messages accepted so far.</summary>
     public IReadOnlyList<ReceivedMail> Received
@@ -234,6 +237,11 @@ public sealed class FakeSmtpServer : IAsyncDisposable
                     }
 
                     await WriteAsync(stream, "354 End data with <CR><LF>.<CR><LF>").ConfigureAwait(false);
+                    if (DropAfterData)
+                    {
+                        return;
+                    }
+
                     var data = new StringBuilder();
                     while (true)
                     {

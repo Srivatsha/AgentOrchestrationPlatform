@@ -10,6 +10,10 @@
 //   5. The message is built by MimeKit from the VALIDATED OutgoingMail: no header is built by string concatenation, Bcc is never written into the message, the Message-Id is generated here
 //      from the From domain (the machine name is not leaked), and the EHLO name is the From domain.
 //   6. ONE send attempt. A failure is mapped to a fixed MailboxException code (SEND_REFUSED for a 4xx or 5xx answer to the sender, a recipient or the data); server text is never logged or returned.
+//   7. A timeout, dropped connection or I/O error from the moment the message transfer starts (MAIL, RCPT, DATA and the data itself) is OUTCOME_UNKNOWN, not CONNECT_FAILED or TIMEOUT: the server
+//      may have accepted the message before the answer was lost. A server ANSWER (4xx, 5xx) stays SEND_REFUSED. (MailKit exposes no "DATA began" signal without a protocol logger, which is forbidden;
+//      the boundary is the start of the send call, which is conservative: an unknown outcome is never reported as a plain failure.)
+//   8. Every message carries Auto-Submitted: auto-generated (RFC 3834), so autoresponders and mail loops do not answer it.
 // There is no retry here and none in the caller: a repeated send could duplicate an email.
 
 using System.Net;
@@ -68,6 +72,7 @@ public sealed class SmtpMailSender : IMailSender
         var fromDomain = mail.From[(mail.From.IndexOf('@') + 1)..];
         var (socket, address) = await ConnectSocketAsync(host, target.Port, cancellationToken).ConfigureAwait(false);
         var client = new SmtpClient();
+        var transferStarted = false;
         try
         {
             client.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
@@ -102,6 +107,7 @@ public sealed class SmtpMailSender : IMailSender
             using (var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
                 budget.CancelAfter(SendBudget);
+                transferStarted = true;
                 await client.SendAsync(message, budget.Token).ConfigureAwait(false);
             }
 
@@ -115,7 +121,13 @@ public sealed class SmtpMailSender : IMailSender
                 throw;
             }
 
-            throw ex as MailboxException ?? new MailboxException(MapFailure(ex));
+            var code = ex is MailboxException known ? known.Code : MapFailure(ex);
+            if (transferStarted && code is MailboxErrorCodes.Timeout or MailboxErrorCodes.ConnectFailed or MailboxErrorCodes.ProtocolError)
+            {
+                code = MailSendErrorCodes.OutcomeUnknown;
+            }
+
+            throw ex is MailboxException same && same.Code == code ? same : new MailboxException(code);
         }
         finally
         {
@@ -154,6 +166,7 @@ public sealed class SmtpMailSender : IMailSender
         }
 
         message.Subject = mail.Subject;
+        message.Headers.Add("Auto-Submitted", "auto-generated");
         message.MessageId = MimeUtils.GenerateMessageId(fromDomain);
         message.Date = DateTimeOffset.UtcNow;
         var body = new BodyBuilder { TextBody = mail.TextBody };

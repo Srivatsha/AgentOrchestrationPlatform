@@ -92,7 +92,8 @@ public sealed record OutgoingMailProblem(string Code, string Message);
 /// <summary>Address and header rules of the send step.</summary>
 public static class OutgoingMailRules
 {
-    private const string LocalPartSpecials = "!#$%&'*+/=?^_`{|}~.-";
+    /// <summary>The punctuation allowed in a local part besides letters and digits: dot, hyphen, underscore, plus (tags), equals (bounce and forwarding forms) and apostrophe (O'Brien). The rest of RFC 5322's atom specials (! # $ % & * / ? ^ ` { | } ~) are refused: they are legal but almost never used, and several are shell, URL or SQL metacharacters a downstream system might mishandle.</summary>
+    private const string LocalPartSpecials = "._-+='";
 
     /// <summary>True when the text holds a control character (a C0 or C1 control, DEL, or a Unicode line or paragraph separator): CR and LF included.</summary>
     /// <param name="value">The header text.</param>
@@ -115,7 +116,7 @@ public static class OutgoingMailRules
     /// <returns>True when it is exactly one plain, ASCII mailbox.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. At most 254 characters, no control character, exactly one '@', ASCII letters, digits and the dot-atom specials only (no space, quote, angle bracket, comma, colon, parenthesis or backslash).
+    /// 1. At most 254 characters, no control character, exactly one '@', ASCII letters, digits and the short safe set in LocalPartSpecials only (no space, quote, angle bracket, comma, colon, parenthesis or backslash).
     /// 2. The local part is 1 to 64 characters, with no leading, trailing or doubled dot.
     /// 3. The domain is 1 to 253 characters of dot-separated labels (letters, digits and hyphen, no label starting or ending with a hyphen, each at most 63), with at least one dot, or a bracketed
     ///    address literal is refused (only host names are accepted).
