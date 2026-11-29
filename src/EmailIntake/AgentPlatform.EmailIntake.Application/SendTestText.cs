@@ -16,6 +16,9 @@ public static class SendTestCodes
     /// <summary>The signed-in user has no usable email address on record.</summary>
     public const string UserEmailMissing = "USER_EMAIL_MISSING";
 
+    /// <summary>A test email is already Pending or Running for the connection (HTTP 429).</summary>
+    public const string TestRateLimited = "TEST_RATE_LIMITED";
+
     /// <summary>The kind of job requested.</summary>
     public const string RequestKind = "sendTest";
 }
@@ -34,6 +37,7 @@ public static class SendTestText
         SendTestCodes.ConnectionNotApproved => "This connection has not been approved yet, so it cannot send email. A second person must approve it first.",
         SendTestCodes.SendNotEnabled => "This connection is not set up to send email. Turn on \"This connection can send email\" and have the change approved first.",
         SendTestCodes.UserEmailMissing => "Your user account has no email address on record, so there is nowhere to send the test. Ask an administrator to add it.",
+        SendTestCodes.TestRateLimited => "A test email is already being sent. Wait for it to finish.",
         "DETAILS_MISSING" => "The connection's send details could not be found.",
         "HOST_NOT_LISTED" or "HOST_MISMATCH" => "The mail server is not the one approved for this connection, so no login was used.",
         "LEASE_UNAVAILABLE" or "LOGIN_REFUSED" => "The connection's login could not be obtained, so nothing was sent.",

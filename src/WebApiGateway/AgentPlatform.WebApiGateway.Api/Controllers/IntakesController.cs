@@ -1,6 +1,6 @@
 // File: IntakesController.cs
 // HTTP entry points of email intake (build-email-intake; threat model email-intake.md 5.6, controls EI-C03, EI-C37, EI-C39). No business logic here: every action calls
-// IntakeService, and its exceptions become status codes (IntakeNotFoundException 404, IntakeValidationException 400 with codes, IntakeConflictException 409,
+// IntakeService, and its exceptions become status codes (IntakeNotFoundException 404, IntakeValidationException 400 with codes, IntakeConflictException 409, IntakeRateLimitedException 429,
 // IntakeForbiddenException 403). All routes are USER routes (a service principal is refused); the tenant and user come from the validated principal only; an
 // unreachable project, a foreign intake and a missing intake return the same 404. Routes:
 //   GET    api/v1/projects/{projectId}/intakes                                list (workflows.view)
@@ -134,7 +134,7 @@ public sealed class IntakesController : ControllerBase
     /// <summary>Maps the service's exceptions to status codes.</summary>
     /// <param name="action">The action.</param>
     /// <returns>The result.</returns>
-    /// <remarks>Steps: not found 404 (fixed text); validation 400 with code and field per problem; conflict 409 and forbidden 403 with the code; nothing else is caught.</remarks>
+    /// <remarks>Steps: not found 404 (fixed text); validation 400 with code and field per problem; conflict 409, rate limited 429 and forbidden 403 with the code (429 and the send-test 409s also carry the plain sentence as extensions.message); nothing else is caught.</remarks>
     private async Task<IActionResult> RunAsync(Func<Task<IActionResult>> action)
     {
         try
@@ -160,6 +160,17 @@ public sealed class IntakesController : ControllerBase
             }
 
             return Conflict(conflict);
+        }
+        catch (IntakeRateLimitedException ex)
+        {
+            var limited = new ProblemDetails { Status = 429, Title = "Too many requests.", Detail = ex.Code };
+            limited.Extensions["code"] = ex.Code; // build-send-email-step (F8): a test email is already open for the connection
+            if (SendTestText.For(ex.Code) is { } sentence)
+            {
+                limited.Extensions["message"] = sentence;
+            }
+
+            return StatusCode(429, limited);
         }
         catch (IntakeForbiddenException ex)
         {

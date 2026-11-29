@@ -236,6 +236,9 @@ public interface IIntakeApiStore
 
     /// <summary>build-send-email-step: inserts a SendTest job for the connection's Active revision while it is still Active and can send, copying its approved SMTP details and the recipient into the job's snapshot; false when it no longer qualifies.</summary>
     Task<bool> InsertSendTestJobAsync(Guid tenantId, Guid connectionId, Guid revisionId, Guid jobId, Guid userId, string recipient, CancellationToken cancellationToken);
+
+    /// <summary>build-send-email-step (F8): whether a SendTest job of the connection (same tenant) is still Pending or Running.</summary>
+    Task<bool> HasOpenSendTestJobAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken);
 }
 
 /// <summary>The intake (or project, or connection) is not reachable: always a 404.</summary>
@@ -267,6 +270,18 @@ public sealed class IntakeConflictException : Exception
     /// <param name="code">The code.</param>
     public IntakeConflictException(string code)
         : base("Conflict: " + code) => Code = code;
+
+    /// <summary>The code.</summary>
+    public string Code { get; }
+}
+
+/// <summary>A request refused because one of its kind is already open (a send-test job still Pending or Running): a 429 with a code.</summary>
+public sealed class IntakeRateLimitedException : Exception
+{
+    /// <summary>Creates the exception.</summary>
+    /// <param name="code">The code.</param>
+    public IntakeRateLimitedException(string code)
+        : base("Rate limited: " + code) => Code = code;
 
     /// <summary>The code.</summary>
     public string Code { get; }
@@ -575,7 +590,9 @@ public sealed class IntakeService
     /// 1. Read the connection's state (a Mailbox connection of the tenant, not archived): none is audited Denied NOT_FOUND (email.sent, test, caller) and the same 404 as any missing connection.
     /// 2. No Active revision: audited Denied CONNECTION_NOT_APPROVED, 409. Active but not set up to send: audited Denied SEND_NOT_ENABLED, 409.
     /// 3. Read the caller's own address from the user record; none, or one that is not a valid single address: audited Denied USER_EMAIL_MISSING, 409.
-    /// 4. Write connectors.test.requested Granted (REQUIRED, kind MailboxSendTest, naming the job id), then insert the job with the SMTP snapshot and the recipient; the revision gone in between: Error, 409 CONNECTION_NOT_APPROVED.
+    /// 4. A SendTest job of the connection already Pending or Running: audited Denied TEST_RATE_LIMITED (before any Granted record), 429. A finished job (Completed or Expired) does not block.
+    /// 5. Write connectors.test.requested Granted (REQUIRED, kind MailboxSendTest, naming the job id), then insert the job with the SMTP snapshot and the recipient; the insert itself also refuses while another is open
+    ///    (race-safe: NOT EXISTS in the one statement), so a concurrent loser is audited Error TEST_RATE_LIMITED and answered 429; the revision gone in between: Error, 409 CONNECTION_NOT_APPROVED.
     /// The Runner writes the email.sent record of the attempt itself (Granted before the connection is opened; Denied or Error with the stable code otherwise), with test=true and the caller's user id.
     /// </remarks>
     private async Task<MailboxJobView> RequestSendTestAsync(Guid connectionId, CancellationToken cancellationToken)
@@ -606,10 +623,22 @@ public sealed class IntakeService
             throw new IntakeConflictException(SendTestCodes.UserEmailMissing);
         }
 
+        if (await _store.HasOpenSendTestJobAsync(_caller.TenantId, connectionId, cancellationToken).ConfigureAwait(false))
+        {
+            await WriteUserAuditAsync(SendTestDenied(connectionId, SendTestCodes.TestRateLimited), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeRateLimitedException(SendTestCodes.TestRateLimited);
+        }
+
         var jobId = Guid.NewGuid();
         await WriteUserAuditAsync(TestRequested(connectionId, revisionId, jobId, MailboxJobKinds.SendTest, "Active", IntakeAuditEvents.Granted, null), required: true, cancellationToken).ConfigureAwait(false);
         if (!await _store.InsertSendTestJobAsync(_caller.TenantId, connectionId, revisionId, jobId, _caller.UserId, recipient, cancellationToken).ConfigureAwait(false))
         {
+            if (await _store.HasOpenSendTestJobAsync(_caller.TenantId, connectionId, cancellationToken).ConfigureAwait(false))
+            {
+                await WriteUserAuditAsync(TestRequested(connectionId, revisionId, jobId, MailboxJobKinds.SendTest, "Active", IntakeAuditEvents.Error, SendTestCodes.TestRateLimited), required: false, cancellationToken).ConfigureAwait(false);
+                throw new IntakeRateLimitedException(SendTestCodes.TestRateLimited);
+            }
+
             await WriteUserAuditAsync(TestRequested(connectionId, revisionId, jobId, MailboxJobKinds.SendTest, "Active", IntakeAuditEvents.Error, SendTestCodes.ConnectionNotApproved), required: false, cancellationToken).ConfigureAwait(false);
             throw new IntakeConflictException(SendTestCodes.ConnectionNotApproved);
         }

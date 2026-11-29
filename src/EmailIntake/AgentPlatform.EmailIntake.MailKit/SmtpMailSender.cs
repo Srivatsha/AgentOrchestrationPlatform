@@ -112,7 +112,8 @@ public sealed class SmtpMailSender : IMailSender
             }
 
             await client.DisconnectAsync(true, CancellationToken.None).ConfigureAwait(false);
-            return new MailSendResult(message.MessageId, _time.GetUtcNow());
+            // Build always sets the Message-Id; the fallback only satisfies the nullable contract of MimeMessage.MessageId and never reports an empty id.
+            return new MailSendResult(message.MessageId ?? MimeUtils.GenerateMessageId(fromDomain), _time.GetUtcNow());
         }
         catch (Exception ex)
         {

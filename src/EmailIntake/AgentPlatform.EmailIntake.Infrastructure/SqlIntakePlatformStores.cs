@@ -383,7 +383,8 @@ FROM connectors.ConnectionRevisions r
 JOIN connectors.Connections c ON c.ConnectionId = r.ConnectionId AND c.TenantId = r.TenantId
 JOIN connectors.ConnectorDefinitions def ON def.DefinitionId = c.DefinitionId AND def.TenantId = c.TenantId AND def.EngineType = N'Mailbox'
 JOIN connectors.MailboxConnectionDetails d ON d.TenantId = r.TenantId AND d.ConnectionId = r.ConnectionId AND d.RevisionId = r.RevisionId AND d.SendEnabled = 1
-WHERE r.TenantId = @T AND r.ConnectionId = @C AND r.RevisionId = @R AND c.ArchivedAt IS NULL AND r.RevisionId = c.ActiveRevisionId AND r.Status = N'Active';";
+WHERE r.TenantId = @T AND r.ConnectionId = @C AND r.RevisionId = @R AND c.ArchivedAt IS NULL AND r.RevisionId = c.ActiveRevisionId AND r.Status = N'Active'
+  AND NOT EXISTS (SELECT 1 FROM intake.MailboxJobs o WHERE o.TenantId = @T AND o.ConnectionId = @C AND o.Kind = N'SendTest' AND o.Status IN (N'Pending', N'Running'));";
         command.Add("@J", SqlDbType.UniqueIdentifier, jobId);
         command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
         command.Add("@C", SqlDbType.UniqueIdentifier, connectionId);
@@ -392,6 +393,11 @@ WHERE r.TenantId = @T AND r.ConnectionId = @C AND r.RevisionId = @R AND c.Archiv
         command.Add("@Rcpt", SqlDbType.NVarChar, recipient, 320);
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
     }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: one EXISTS over intake.MailboxJobs for the tenant and connection, kind SendTest, status Pending or Running.</remarks>
+    public Task<bool> HasOpenSendTestJobAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken) =>
+        ExistsAsync("SELECT 1 WHERE EXISTS (SELECT 1 FROM intake.MailboxJobs WHERE TenantId = @T AND ConnectionId = @C AND Kind = N'SendTest' AND Status IN (N'Pending', N'Running'));", tenantId, connectionId, cancellationToken);
 
     /// <summary>Runs an EXISTS-style query with @T and @C.</summary>
     private async Task<bool> ExistsAsync(string sql, Guid tenantId, Guid id, CancellationToken cancellationToken)

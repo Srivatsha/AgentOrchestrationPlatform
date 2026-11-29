@@ -174,6 +174,65 @@ public sealed class SendTestJobTests
         await AssertNoSendTestJobAsync(seed.ConnectionId);
     }
 
+    /// <summary>F8: while a SendTest job of the connection is Pending or Running a second request is refused (IntakeRateLimitedException TEST_RATE_LIMITED, the plain sentence), audited email.sent Denied test=true with NO connectors.test.requested Granted record, and no second job row is written.</summary>
+    /// <remarks>Steps: request a job; ask again while Pending (refused); mark the job Running (claimed) and ask again (refused); count the rows (one).</remarks>
+    [Fact]
+    public async Task SecondRequest_WhileOneIsPendingOrRunning_Refused429_AuditedDenied_NoSecondJob()
+    {
+        await using var seed = await SendEmailSeed.CreateAsync(IntakeHarness.ConnectionString, smtpServer: Server);
+        var first = await Service(SendEmailSeed.TenantId, SendEmailSeed.MakerId, new RecordingAudit()).RequestJobAsync(seed.ConnectionId, "sendTest", CancellationToken.None);
+        try
+        {
+            var audit = new RecordingAudit();
+            var refusal = await Assert.ThrowsAsync<IntakeRateLimitedException>(() => Service(SendEmailSeed.TenantId, SendEmailSeed.MakerId, audit).RequestJobAsync(seed.ConnectionId, "sendTest", CancellationToken.None));
+
+            Assert.Equal(SendTestCodes.TestRateLimited, refusal.Code);
+            Assert.Equal("A test email is already being sent. Wait for it to finish.", SendTestText.For(refusal.Code));
+            AssertDenied(audit, seed.ConnectionId, SendTestCodes.TestRateLimited, SendEmailSeed.MakerId);
+            Assert.DoesNotContain(audit.Records, r => r.EventType == IntakeAuditEvents.TestRequested);
+
+            await IntakeHarness.ExecAsync("UPDATE intake.MailboxJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N'f8' WHERE JobId = @J;", c => c.Parameters.Add("@J", SqlDbType.UniqueIdentifier).Value = first.JobId);
+            await Assert.ThrowsAsync<IntakeRateLimitedException>(() => Service(SendEmailSeed.TenantId, SendEmailSeed.MakerId, new RecordingAudit()).RequestJobAsync(seed.ConnectionId, "sendTest", CancellationToken.None));
+
+            Assert.Equal(1, await IntakeHarness.ScalarAsync<int>("SELECT COUNT(*) FROM intake.MailboxJobs WHERE ConnectionId = @C AND Kind = N'SendTest';", c => c.Parameters.Add("@C", SqlDbType.UniqueIdentifier).Value = seed.ConnectionId));
+        }
+        finally
+        {
+            await Remove(first.JobId);
+        }
+    }
+
+    /// <summary>F8: a finished job (Completed, then Expired) does not block a new request.</summary>
+    /// <remarks>Steps: request a job and complete it; request again (accepted); expire that one; request again (accepted); remove all three.</remarks>
+    [Fact]
+    public async Task FinishedJob_DoesNotBlockANewRequest()
+    {
+        await using var seed = await SendEmailSeed.CreateAsync(IntakeHarness.ConnectionString, smtpServer: Server);
+        var service = Service(SendEmailSeed.TenantId, SendEmailSeed.MakerId, new RecordingAudit());
+        var jobs = new List<Guid>();
+        try
+        {
+            var first = await service.RequestJobAsync(seed.ConnectionId, "sendTest", CancellationToken.None);
+            jobs.Add(first.JobId);
+            await IntakeHarness.ExecAsync("UPDATE intake.MailboxJobs SET Status = N'Completed', ClaimedAt = SYSUTCDATETIME(), CompletedAt = SYSUTCDATETIME(), ResultCode = N'OK' WHERE JobId = @J;", c => c.Parameters.Add("@J", SqlDbType.UniqueIdentifier).Value = first.JobId);
+
+            var second = await service.RequestJobAsync(seed.ConnectionId, "sendTest", CancellationToken.None);
+            jobs.Add(second.JobId);
+            await IntakeHarness.ExecAsync("UPDATE intake.MailboxJobs SET Status = N'Expired', CompletedAt = SYSUTCDATETIME() WHERE JobId = @J;", c => c.Parameters.Add("@J", SqlDbType.UniqueIdentifier).Value = second.JobId);
+
+            var third = await service.RequestJobAsync(seed.ConnectionId, "sendTest", CancellationToken.None);
+            jobs.Add(third.JobId);
+            Assert.Equal("Pending", third.Status);
+        }
+        finally
+        {
+            foreach (var job in jobs)
+            {
+                await Remove(job);
+            }
+        }
+    }
+
     /// <summary>The Runner's claim returns the job with the SMTP snapshot as the dial target (never the IMAP details), the recipient and the requesting user; completing it makes a polled job carry the plain sentence of its code.</summary>
     [Fact]
     public async Task Claim_ReturnsTheSmtpSnapshot_AndTheFinishedJobCarriesAPlainMessage()
