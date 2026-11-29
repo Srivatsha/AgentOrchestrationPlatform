@@ -65,7 +65,7 @@ Three executables, one per trust zone (since the Platform API consolidation, `bu
   - versions: list, head, get, restore
   - promotions overview and `promotion-check`
   - promote and rollback
-  - triggers: list, create (Cron, Webhook, and **Queue**, not yet merged), enable, and (not yet merged) change a Queue trigger's limit and delete
+  - triggers: list, create (Cron, Webhook and **Queue**), enable, and change a Queue trigger's limit and delete
   - webhook fire
   - `GET /api/v1/workflows/release-overview?projectId=&pageSize=&cursor=` (since `b12d733`): per workflow in the caller's tenant, the latest draft and the live version in each environment (version, promoted at, promoted by), plus `draftAheadOfLive`. Environments are read from `ref.EnvironmentCodes` and returned in the response. Paged: default 25, 1–100, an opaque `nextCursor`, and 400 for a bad cursor. Soft-deleted workflows are excluded. Needs `workflows.view`.
 - **Design system (since `84ac4e7`):**
@@ -389,7 +389,7 @@ ADR 0002. Phase 1 is the templates, the use flow and the Console tab; example wo
   - queue counts refresh only after an action;
   - nothing consumes queue items until `build-queue-consumer` merges (see the next section).
 
-### Queue step 13: work queue data, bulk add, results, failure categories and CSV export (NOT YET MERGED (branch `merge/queue-dispatch`); chunk `build-queue-dispatch`; migrations `0075`, `0076` and `0077`; the last migration on this branch is `0077`)
+### Queue step 13: work queue data, bulk add, results, failure categories and CSV export (merged 2026-11-29, 49cffffd, branch `merge/queue-dispatch`; chunk `build-queue-dispatch`; migrations `0075`, `0076` and `0077`; the last migration on this branch is `0077`)
 This section extends "Queue dispatch and run results" below with the owner additions of 2026-11-28. These are WORK queues (workflow data), never machine or runner queues. The Console screens (Runs > Work queues, item detail, Studio editors) are built in the same branch.
 - **Routes:**
   - `POST /internal/v1/runs/{runId}/queue-items/bulk` (`svc.queues.add-from-run`, agent-runner only): one item per row of a list, 1 to 500 rows, each at most 64 KB, all rows validated first, all inserted in ONE transaction (all or nothing). `onDuplicate` is `skip` (default) or `fail`. 201 `{ added, skipped, duplicate:false, itemIds }`, 200 for an exact replay (same ids, nothing added), 409 `QUEUE_REFERENCE_EXISTS` (fail mode) or `QUEUE_KEY_REUSED`, 422 `QUEUE_ROW_INVALID` / `QUEUE_FIELD_INVALID` (names the row number and the rule or field, never a value) and `QUEUE_RUN_LIMIT`, 413 over 8 MiB, 429 `QUEUE_BACKLOG_FULL`, 503 `QUEUE_UNAVAILABLE` (nothing was added), and the same identical empty 404 as the single add. Each row is keyed `nodeKey/r<row>`.
@@ -408,7 +408,7 @@ This section extends "Queue dispatch and run results" below with the owner addit
 - **Known limits:** hand-dragged layouts are never moved by the loop frame fix; the item Content field is never redacted; the trigger tests skip until `0077` is applied; nested and empty-body loop frames are unchecked; the "Check data" step is not built; reports are step 18; a crash between the outcome write and the history end write leaves the item finished with an open last attempt entry (best effort); the Console and email intake adds do not take the per-run and backlog locks.
 - **Tests (OwnerTest, fixed tenants):** QueuesService; QueueConsumer including real-SQL attempts history (parallel updates, replay, stale claim, later-attempt output, tenant isolation); Platform API Queue* host tests (bulk audit rollback and re-send, backlog boundary and parallel bulks, per-run cap race, parallel skip and fail with overlapping references); AgentRunner Queue, Terminal, Descriptor and Binding; WorkflowRegistry promotion.
 
-### Queue dispatch and run results (not yet merged: branch `feat/queue-dispatch`, chunk `build-queue-dispatch`, queue step 13; migration `0075`; backend only, no Console screen)
+### Queue dispatch and run results (merged 2026-11-29, 49cffffd as part of queue step 13, branch `feat/queue-dispatch`, chunk `build-queue-dispatch`, queue step 13; migration `0075`; backend only, no Console screen)
 - **Pattern:** dispatcher workflow (Read table > For Each > **Add to queue**), performer workflow (the existing Queue trigger, one run per item), summary workflow (a schedule trigger > **Read queue items** > report). Guide: `docs/queue-dispatch.md`.
 - **Steps (node types, group Actions):**
   - `queue.add_item` "Add to queue": one item per row into a queue of the run's own project. `QueueId` is pinned and not bindable. `Content` (a JSON mapping, like an agent's input mapping), `Reference` and `BatchId` are bindable. Output `{ itemId, duplicate, queueId, batchId, reference }`.
