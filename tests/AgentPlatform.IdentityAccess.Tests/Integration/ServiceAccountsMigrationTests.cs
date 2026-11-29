@@ -66,6 +66,9 @@ public sealed class ServiceAccountsMigrationTests
             "agent-runner|svc.credentials.lease",
             "agent-runner|svc.credentials.probe",
             "agent-runner|svc.credentials.revoke",
+            // queue dispatch (migration 0075, QD-C01): the Runner adds items to, and reads items of, a queue of the run's own project; migration 0076 grants no further code.
+            "agent-runner|svc.queues.add-from-run",
+            "agent-runner|svc.queues.read-from-run",
             "trigger-scheduler|svc.runs.start-for-trigger",
         }, rows);
     }

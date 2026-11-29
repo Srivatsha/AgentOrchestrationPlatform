@@ -49,6 +49,8 @@ public static class QueueConsumerServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IQueueTriggerSource>(_ => new SqlQueueTriggerSource(connectionString));
         services.AddSingleton<IQueueConsumerScope, QueueConsumerScope>();
+        services.AddSingleton<IQueueRunFactsReader>(_ => new SqlQueueRunFactsReader(connectionString)); // build-queue-dispatch: version and approvals of a finished run
+        services.AddSingleton<IQueueItemHistoryStore>(_ => new SqlQueueItemHistoryStore(connectionString)); // build-queue-dispatch: the only writer of AttemptsData
         services.AddScoped<QueueConsumerCycle>();
         return services;
     }

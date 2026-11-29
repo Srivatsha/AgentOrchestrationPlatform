@@ -16,6 +16,10 @@
 // replaces "retry loop", which stays for every other loop), the line leaving the loop "after all rows"; "item" instead
 // of "row" when the step before is not a Read table. The branch word still leads ("No · next row").
 //
+// Updated 2026-11-29 (run page loop frame fix): the "next row" word sits on the outer side of its line (below it in horizontal
+// layout, left of it in vertical) and the "after all rows" word sits mid-line, so neither lands on the frame; GraphCanvas routes the
+// exit line around the frame (bypass lane).
+//
 // Run view keeps today's meaning: a taken edge is accent and thick, an untaken one muted, thin and dashed
 // (thickness and dash come from the package's run state, so the meaning never relies on colour alone).
 
@@ -180,7 +184,10 @@ export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['
     color,
     labelColor,
     label,
-    labelPosition: isLoopClose || facts.loopRole === 'loop-back' ? 'middle' : 'source',
+    // The loop-back and exit lines run beside the frame, so their word sits mid-line on the side away from it (below a horizontal run, left of a vertical one).
+    // "each row" also sits mid-line in horizontal flow (the line is short and level, and a word centred near the source would sit under the For Each box).
+    labelPosition: isLoopClose || facts.loopRole === 'loop-back' || facts.loopRole === 'exit' || (facts.loopRole === 'body-entry' && direction === 'horizontal') ? 'middle' : 'source',
+    labelSide: facts.loopRole === 'loop-back' ? (direction === 'horizontal' ? 'after' : 'before') : undefined,
     dashed: tone === 'error' || facts.loopRole === 'loop-back',
     sourcePort: isLoopClose ? undefined : sourcePortFor(edge.conditionType, sourceTypeId, direction, facts.crossOffset, facts.yesInLine),
     targetPort: intoJoin ? (direction === 'horizontal' ? 'left' : 'top') : undefined,

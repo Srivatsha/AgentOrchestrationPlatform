@@ -1,31 +1,36 @@
 /**
  * File: QueueItemsPanel.tsx
- * The expanded, in-place item list for one queue row on `QueuesPage` -- fetched on demand (only
+ * The expanded, in-place item list for one work queue row on `QueuesPage` -- fetched on demand (only
  * when a queue is expanded), not pre-fetched for every queue on the page.
  *
- * Updated 2026-11-08 (build-queue-operations): server paging and a status filter, per-item last error /
- * start / end / retry count (the item's current RetryCount and last ExceptionMessage only -- there is no
- * per-attempt history), a re-queue action for Failed or Abandoned items, an add-item dialog, and live
+ * Updated 2026-11-08 (build-queue-operations): server paging and a status filter, a re-queue action for Failed or Abandoned items, an add-item dialog, and live
  * reconciliation by item that never resets the page or filter (see `useQueueItems`).
  *
- * Updated 2026-11-20 (build-queue-consumer): a Run column (link to the item's most recent run, keeping the project scope
- * in the URL, plus the number of runs started) and a last error that is plain text, truncated with an expand control.
+ * Updated 2026-11-20 (build-queue-consumer): the item's latest run is linked, and a last error is plain text, truncated with an expand control.
  *
- * Updated 2026-11-08 (build-console-design-system): the filter row is a shared `Toolbar`, buttons use the
- * shared `Button`, and Add item and Re-queue are offered only to people holding the queue-management permission
- * (UX only: the Gateway still decides).
+ * Updated 2026-11-08 (build-console-design-system): the filter row is a shared `Toolbar`, buttons use the shared `Button`, and Add item and Re-queue are offered only to people
+ * holding the queue-management permission (UX only: the Gateway still decides).
+ *
+ * Updated 2026-11-28 (build-queue-dispatch; mockup tab 4): the table has the columns Reference, Status, Batch, Added by (the run link and a source badge), Result (the result as
+ * "key: value", or a failure's Business or System badge and reason code) and Updated; filters Status, Batch and Category; an Export CSV button that keeps those filters; and each
+ * reference opens the item's detail (content-free metadata, attempts, output) in place. Every value is drawn as plain text.
  */
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useProjectScope } from '@/features/projects/useProjectScope';
 import { useClients } from '@/shared/api/ClientProvider';
 import { useQueueItems } from '../hooks/useQueueItems';
 import { ApiError } from '@/shared/api/errors';
-import type { QueueItemStatus, QueueItemSummary } from '@/shared/api/IQueueClient';
+import type { QueueFailureCategory, QueueItemStatus, QueueItemSummary } from '@/shared/api/IQueueClient';
 import { Dialog } from '@/shared/ui/Dialog';
 import { IconPlus } from '@/shared/ui/icons';
 import { Button, Pager, Toolbar, ToolbarGroup, pagingFrom } from '@/shared/ui';
 import { ACTION_PERMISSIONS, useCanDo } from '@/features/auth/permissionMatrix';
+import { ItemErrorText } from './ItemErrorText';
+import { QueueExportButton } from './QueueExportButton';
+import { QueueItemDetail } from './QueueItemDetail';
+import { QueueResultCell } from './QueueResultCell';
+import { shortRunLabel, sourceBadge } from './queueItemView';
 
 const STATUS_TONE: Record<QueueItemSummary['statusName'], string> = {
   New: 'bg-accent-tint text-accent',
@@ -58,45 +63,42 @@ function describeFailure(e: unknown, action: string): string {
   return `Could not ${action}.`;
 }
 
-/** Longest error shown before the text is cut and an expand control appears. */
-export const ERROR_PREVIEW_CHARS = 120;
+/** Formats the Updated cell: the end time when the item ended, else its start, else when it was added. */
+function updatedText(item: QueueItemSummary): string {
+  return new Date(item.endedAt ?? item.startedAt ?? item.createdAt).toLocaleString();
+}
 
 /**
- * A queue item's last error as plain text. React renders the string as text (never HTML); a long one is cut with
- * an ellipsis, the full text is the tooltip, and "Show more" / "Show less" expands it in place.
- * @param text The error message, or null/empty for none.
+ * The "Added by" cell: the run link and the source badge.
+ * @param item The item.
+ * @param scopeProjectId The selected project, kept in the run link.
  */
-export function ItemErrorText({ text }: { text: string | null }) {
-  const [expanded, setExpanded] = useState(false);
-  if (!text) return <>—</>;
-  const long = text.length > ERROR_PREVIEW_CHARS;
+function AddedByCell({ item, scopeProjectId }: { item: QueueItemSummary; scopeProjectId: string | null }) {
+  const runId = item.addedBy?.runId ?? item.addedByRunId ?? null;
+  const badge = sourceBadge(item.addedBy?.source ?? item.inputMetadata?.source ?? (runId ? 'workflow' : null));
   return (
-    <span title={long ? text : undefined} data-testid="item-error">
-      {long && !expanded ? `${text.slice(0, ERROR_PREVIEW_CHARS)}…` : text}
-      {long && (
-        <button type="button" className="ml-1 text-accent hover:underline" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
-          {expanded ? 'Show less' : 'Show more'}
-        </button>
+    <span className="flex flex-wrap items-center gap-1.5">
+      {runId && (
+        <Link to={`/runs/${encodeURIComponent(runId)}${scopeProjectId ? `?projectId=${encodeURIComponent(scopeProjectId)}` : ''}`} className="font-mono text-accent hover:underline" aria-label={`Open the run that added ${item.reference || item.itemId}`}>
+          {shortRunLabel(runId)}
+        </Link>
       )}
+      {badge && <span className="rounded-full bg-surface-2 px-2 py-0.5 text-ink-muted">{badge}</span>}
+      {!runId && !badge && '—'}
     </span>
   );
 }
 
-/** Formats an optional timestamp for a table cell. */
-function when(value: string | null): string {
-  return value ? new Date(value).toLocaleString() : '—';
-}
-
 /**
- * The item table for one queue.
+ * The item table for one work queue.
  * @param queueId The queue whose items are shown.
  * @param onChanged Called after an item is added or re-queued so the parent can refresh the queue's counts.
  * @remarks
  * Steps:
- * 1. Own the page and filter in state; changing the filter returns to the first page.
+ * 1. Own the page and filters (Status, Batch, Category) in state; changing a filter returns to the first page. The Batch text is applied on Enter or when the box loses focus.
  * 2. Read the page through `useQueueItems`, which polls without touching either value.
- * 3. Render loading, error (403 gets its own wording), empty (filtered or not) or the table.
- * 4. Re-queue posts then refreshes; the add dialog posts then refreshes.
+ * 3. Render loading, error (403 gets its own wording), empty (filtered or not) or the table; a reference opens that item's detail under its row.
+ * 4. Export CSV downloads with the same filters; Re-queue posts then refreshes; the add dialog posts then refreshes.
  * 5. Offer Add item and Re-queue only when the permission matrix allows `queue.addItem` / `queue.requeueItem`.
  */
 export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onChanged?: () => void }) {
@@ -108,10 +110,16 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(QUEUE_ITEMS_PAGE_SIZE);
   const [status, setStatus] = useState<QueueItemStatus | null>(null);
-  const { items, totalCount, isLoading, error, refresh } = useQueueItems(queueId, page, pageSize, status);
+  const [batchDraft, setBatchDraft] = useState('');
+  const [batch, setBatch] = useState('');
+  const [category, setCategory] = useState<QueueFailureCategory | null>(null);
+  const filter = { batchId: batch || null, category };
+  const { items, totalCount, isLoading, error, refresh } = useQueueItems(queueId, page, pageSize, status, undefined, filter);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyItem, setBusyItem] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
+  const [openItem, setOpenItem] = useState<string | null>(null);
+  const filtered = status !== null || batch !== '' || category !== null;
 
   // The shared Pager is 1-based; this panel keeps its own page in state (several panels can be open, so not the URL).
   const paging = pagingFrom({
@@ -140,39 +148,67 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
     }
   }
 
-  /** Changes the filter and returns to the first page. */
+  /** Changes the status filter and returns to the first page. */
   function changeStatus(value: string) {
     setStatus(value === '' ? null : (value as QueueItemStatus));
     setPage(0);
   }
 
+  /** Changes the category filter and returns to the first page. */
+  function changeCategory(value: string) {
+    setCategory(value === '' ? null : (value as QueueFailureCategory));
+    setPage(0);
+  }
+
+  /** Applies the batch text (Enter or leaving the box) and returns to the first page. */
+  function applyBatch(event?: FormEvent) {
+    event?.preventDefault();
+    const next = batchDraft.trim();
+    if (next !== batch) {
+      setBatch(next);
+      setPage(0);
+    }
+  }
+
   return (
     <div className="border-t border-line bg-bg px-4 py-3">
-      <Toolbar label="Queue item controls" className="mb-2 justify-between">
+      <Toolbar label="Work queue item controls" className="mb-2 justify-between">
         <ToolbarGroup>
           <label className="text-xs text-ink-muted" htmlFor={`status-${queueId}`}>
             Status
           </label>
-          <select
-            id={`status-${queueId}`}
-            className="field-input w-auto py-1 text-xs"
-            value={status ?? ''}
-            onChange={(e) => changeStatus(e.target.value)}
-          >
-            <option value="">All</option>
+          <select id={`status-${queueId}`} className="field-input w-auto py-1 text-xs" value={status ?? ''} onChange={(e) => changeStatus(e.target.value)}>
+            <option value="">Any</option>
             {STATUSES.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
             ))}
           </select>
+          <label className="text-xs text-ink-muted" htmlFor={`batch-${queueId}`}>
+            Batch
+          </label>
+          <form onSubmit={applyBatch}>
+            <input id={`batch-${queueId}`} className="field-input w-40 py-1 text-xs" value={batchDraft} onChange={(e) => setBatchDraft(e.target.value)} onBlur={() => applyBatch()} placeholder="Batch name" />
+          </form>
+          <label className="text-xs text-ink-muted" htmlFor={`category-${queueId}`}>
+            Category
+          </label>
+          <select id={`category-${queueId}`} className="field-input w-auto py-1 text-xs" value={category ?? ''} onChange={(e) => changeCategory(e.target.value)}>
+            <option value="">Any</option>
+            <option value="Business">Business</option>
+            <option value="System">System</option>
+          </select>
         </ToolbarGroup>
-        {canAddItem && (
-          <Button onClick={() => setShowAdd(true)}>
-            <IconPlus size={14} />
-            Add item
-          </Button>
-        )}
+        <ToolbarGroup>
+          <QueueExportButton queueId={queueId} status={status} filter={filter} />
+          {canAddItem && (
+            <Button onClick={() => setShowAdd(true)}>
+              <IconPlus size={14} />
+              Add item
+            </Button>
+          )}
+        </ToolbarGroup>
       </Toolbar>
 
       {actionError && (
@@ -184,13 +220,11 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
       {isLoading && <p className="py-2 text-xs text-ink-soft">Loading items…</p>}
       {!isLoading && error && (
         <p className="py-2 text-xs text-danger" role="alert">
-          {error.status === 403 ? 'You do not have permission to view this queue’s items.' : error.message}
+          {error.status === 403 ? 'You do not have permission to view this work queue’s items.' : error.message}
         </p>
       )}
       {!isLoading && !error && items.length === 0 && (
-        <p className="py-2 text-xs text-ink-soft">
-          {status ? `No ${status} items in this queue.` : 'No items in this queue yet.'}
-        </p>
+        <p className="py-2 text-xs text-ink-soft">{status !== null && batch === '' && category === null ? `No ${status} items in this work queue.` : filtered ? 'No items in this work queue match these filters.' : 'No items in this work queue yet.'}</p>
       )}
 
       {!isLoading && items.length > 0 && (
@@ -198,15 +232,12 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
           <table className="data-table text-xs">
             <thead>
               <tr className="text-left text-ink-muted">
-                <th className="pb-1.5 pr-3 font-medium">Status</th>
                 <th className="pb-1.5 pr-3 font-medium">Reference</th>
-                <th className="pb-1.5 pr-3 font-medium">Priority</th>
-                <th className="pb-1.5 pr-3 font-medium">Retries</th>
-                <th className="pb-1.5 pr-3 font-medium">Run</th>
-                <th className="pb-1.5 pr-3 font-medium">Created</th>
-                <th className="pb-1.5 pr-3 font-medium">Started</th>
-                <th className="pb-1.5 pr-3 font-medium">Ended</th>
-                <th className="pb-1.5 pr-3 font-medium">Last error</th>
+                <th className="pb-1.5 pr-3 font-medium">Status</th>
+                <th className="pb-1.5 pr-3 font-medium">Batch</th>
+                <th className="pb-1.5 pr-3 font-medium">Added by</th>
+                <th className="pb-1.5 pr-3 font-medium">Result</th>
+                <th className="pb-1.5 pr-3 font-medium">Updated</th>
                 <th className="pb-1.5 font-medium">
                   <span className="sr-only">Actions</span>
                 </th>
@@ -215,47 +246,48 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
             <tbody>
               {items.map((item) => {
                 const requeueable = item.statusName === 'Failed' || item.statusName === 'Abandoned';
+                const open = openItem === item.itemId;
+                const label = item.reference || item.itemId;
                 return (
-                  <tr key={item.itemId} className="border-t border-line/60 align-top">
-                    <td className="py-1.5 pr-3">
-                      <span className={`inline-flex rounded-sm px-1.5 py-0.5 font-medium ${STATUS_TONE[item.statusName]}`}>
-                        {item.statusName}
-                      </span>
-                    </td>
-                    <td className="py-1.5 pr-3 font-mono text-ink-soft">{item.reference || '—'}</td>
-                    <td className="py-1.5 pr-3 text-ink-soft">{item.priority}</td>
-                    <td className="py-1.5 pr-3 text-ink-soft">{item.retryCount}</td>
-                    <td className="py-1.5 pr-3 text-ink-soft" data-testid={`item-run-${item.itemId}`}>
-                      {item.lastRunId ? (
-                        <Link
-                          to={`/runs/${encodeURIComponent(item.lastRunId)}${scopeProjectId ? `?projectId=${encodeURIComponent(scopeProjectId)}` : ''}`}
-                          className="font-mono text-accent hover:underline"
-                          aria-label={`Open the last run of ${item.reference || item.itemId}`}
-                        >
-                          Open run
-                        </Link>
-                      ) : (
-                        '—'
-                      )}
-                      {(item.runAttempts ?? 0) > 0 && <span className="ml-1">({item.runAttempts} {item.runAttempts === 1 ? 'attempt' : 'attempts'})</span>}
-                    </td>
-                    <td className="py-1.5 pr-3 text-ink-soft">{new Date(item.createdAt).toLocaleString()}</td>
-                    <td className="py-1.5 pr-3 text-ink-soft">{when(item.startedAt)}</td>
-                    <td className="py-1.5 pr-3 text-ink-soft">{when(item.endedAt)}</td>
-                    <td className="max-w-xs break-words py-1.5 pr-3 text-ink-soft"><ItemErrorText text={item.exceptionMessage} /></td>
-                    <td className="py-1.5">
-                      {requeueable && canRequeue && (
-                        <Button
-                          size="sm"
-                          disabled={busyItem === item.itemId}
-                          aria-label={`Re-queue ${item.reference || item.itemId}`}
-                          onClick={() => void handleRequeue(item)}
-                        >
-                          {busyItem === item.itemId ? 'Re-queuing…' : 'Re-queue'}
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
+                  <ItemRows key={item.itemId} open={open}>
+                    <tr className="border-t border-line/60 align-top" data-testid={`item-row-${item.itemId}`}>
+                      <td className="py-1.5 pr-3 font-mono">
+                        <button type="button" className="text-left text-accent hover:underline" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} details of ${label}`} onClick={() => setOpenItem(open ? null : item.itemId)}>
+                          {item.reference || '—'}
+                        </button>
+                      </td>
+                      <td className="py-1.5 pr-3">
+                        <span className={`inline-flex rounded-sm px-1.5 py-0.5 font-medium ${STATUS_TONE[item.statusName]}`}>{item.statusName}</span>
+                      </td>
+                      <td className="py-1.5 pr-3 text-ink-soft">{item.batchId || item.inputMetadata?.batch || '—'}</td>
+                      <td className="py-1.5 pr-3 text-ink-soft" data-testid={`item-added-by-${item.itemId}`}>
+                        <AddedByCell item={item} scopeProjectId={scopeProjectId} />
+                      </td>
+                      <td className="max-w-sm break-words py-1.5 pr-3 text-ink-soft" data-testid={`item-result-${item.itemId}`}>
+                        <QueueResultCell item={item} />
+                        {item.statusName === 'Failed' && !item.category && item.exceptionMessage && (
+                          <div>
+                            <ItemErrorText text={item.exceptionMessage} />
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-1.5 pr-3 text-ink-soft">{updatedText(item)}</td>
+                      <td className="py-1.5">
+                        {requeueable && canRequeue && (
+                          <Button size="sm" disabled={busyItem === item.itemId} aria-label={`Re-queue ${label}`} onClick={() => void handleRequeue(item)}>
+                            {busyItem === item.itemId ? 'Re-queuing…' : 'Re-queue'}
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                    {open && (
+                      <tr className="border-t border-line/60 bg-surface">
+                        <td colSpan={7} className="px-3 py-3">
+                          <QueueItemDetail queueId={queueId} itemId={item.itemId} />
+                        </td>
+                      </tr>
+                    )}
+                  </ItemRows>
                 );
               })}
             </tbody>
@@ -277,6 +309,11 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
       )}
     </div>
   );
+}
+
+/** Groups an item's row and its optional detail row under one key (a fragment). */
+function ItemRows({ children }: { children: React.ReactNode; open: boolean }) {
+  return <>{children}</>;
 }
 
 /**
@@ -311,7 +348,7 @@ function AddItemDialog({ queueId, onClose, onAdded }: { queueId: string; onClose
       await queueClient.addItem(queueId, content, reference.trim() || null, Number(priority) || 0);
       onAdded();
     } catch (e) {
-      setFormError(describeFailure(e, 'add items to this queue'));
+      setFormError(describeFailure(e, 'add items to this work queue'));
       setSubmitting(false);
     }
   }
@@ -323,14 +360,7 @@ function AddItemDialog({ queueId, onClose, onAdded }: { queueId: string; onClose
           <label className="field-label" htmlFor="item-content">
             Content (JSON)
           </label>
-          <textarea
-            id="item-content"
-            className="field-input font-mono"
-            rows={5}
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-            autoFocus
-          />
+          <textarea id="item-content" className="field-input font-mono" rows={5} value={content} onChange={(e) => setContent(e.target.value)} autoFocus />
         </div>
         <div>
           <label className="field-label" htmlFor="item-reference">
@@ -342,13 +372,7 @@ function AddItemDialog({ queueId, onClose, onAdded }: { queueId: string; onClose
           <label className="field-label" htmlFor="item-priority">
             Priority
           </label>
-          <input
-            id="item-priority"
-            type="number"
-            className="field-input"
-            value={priority}
-            onChange={(e) => setPriority(e.target.value)}
-          />
+          <input id="item-priority" type="number" className="field-input" value={priority} onChange={(e) => setPriority(e.target.value)} />
         </div>
         {formError && (
           <p className="text-sm text-danger" role="alert">

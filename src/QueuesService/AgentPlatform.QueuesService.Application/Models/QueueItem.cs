@@ -27,4 +27,6 @@ public sealed record QueueItem(
     Guid ProcessedByConsumerId,
     DateTimeOffset CreatedAt,
     DateTimeOffset StartedAt,
-    DateTimeOffset? DueDate);
+    DateTimeOffset? DueDate,
+    string? BatchId = null,
+    Guid? AddedByRunId = null);

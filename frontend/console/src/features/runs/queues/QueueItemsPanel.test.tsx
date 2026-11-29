@@ -75,7 +75,7 @@ describe('QueueItemsPanel states', () => {
   it('shows loading, then the empty state', async () => {
     renderPanel();
     expect(screen.getByText('Loading items…')).toBeInTheDocument();
-    expect(await screen.findByText('No items in this queue yet.')).toBeInTheDocument();
+    expect(await screen.findByText('No items in this work queue yet.')).toBeInTheDocument();
   });
 
   it('shows an error alert when the load fails', async () => {
@@ -88,18 +88,16 @@ describe('QueueItemsPanel states', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/do not have permission/i);
   });
 
-  it('shows last error, start, end and retry count per item', async () => {
+  it('has the work queue columns and shows a failed item with its category, reason code and last error', async () => {
     renderPanel({
       listItems: vi.fn(async () =>
-        pageOf([item({ statusName: 'Failed', retryCount: 3, lastRunId: 'run-1', exceptionMessage: 'Timeout calling ERP', startedAt: '2026-11-07T01:00:00Z', endedAt: '2026-11-07T01:05:00Z' })]),
+        pageOf([item({ statusName: 'Failed', retryCount: 3, lastRunId: 'run-1', exceptionMessage: 'Timeout calling ERP', category: 'System', reasonCode: 'ERP_UNREACHABLE', errorMessage: 'The ERP could not be reached.' })]),
       ),
     });
-    expect(await screen.findByText('Timeout calling ERP')).toBeInTheDocument();
-    const row = screen.getByText('Timeout calling ERP').closest('tr')!;
-    expect(within(row).getByText('3')).toBeInTheDocument();
-    expect(within(row).queryAllByText('—')).toHaveLength(0);
-    expect(screen.getByRole('columnheader', { name: 'Started' })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Ended' })).toBeInTheDocument();
+    const failure = await screen.findByTestId('item-failure');
+    expect(failure).toHaveTextContent('System');
+    expect(failure).toHaveTextContent('ERP_UNREACHABLE');
+    expect(['Reference', 'Status', 'Batch', 'Added by', 'Result', 'Updated'].every((h) => screen.getByRole('columnheader', { name: h }))).toBe(true);
   });
 });
 
@@ -154,7 +152,7 @@ describe('QueueItemsPanel re-queue', () => {
 describe('QueueItemsPanel add item', () => {
   it('adds an item with content, reference and priority, then refreshes', async () => {
     const { client, onChanged } = renderPanel();
-    await screen.findByText('No items in this queue yet.');
+    await screen.findByText('No items in this work queue yet.');
     fireEvent.click(screen.getByRole('button', { name: /add item/i }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Content (JSON)'), { target: { value: '{"a":1}' } });
@@ -168,7 +166,7 @@ describe('QueueItemsPanel add item', () => {
 
   it('rejects non-JSON content without calling the client', async () => {
     const { client } = renderPanel();
-    await screen.findByText('No items in this queue yet.');
+    await screen.findByText('No items in this work queue yet.');
     fireEvent.click(screen.getByRole('button', { name: /add item/i }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Content (JSON)'), { target: { value: '{nope' } });
@@ -179,7 +177,7 @@ describe('QueueItemsPanel add item', () => {
 
   it('keeps the dialog open and shows a 403', async () => {
     renderPanel({ addItem: vi.fn(async () => { throw new ApiError('Forbidden', 403, 'forbidden'); }) });
-    await screen.findByText('No items in this queue yet.');
+    await screen.findByText('No items in this work queue yet.');
     fireEvent.click(screen.getByRole('button', { name: /add item/i }));
     const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add item' }));
@@ -210,7 +208,7 @@ describe('QueueItemsPanel filter and paging', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await screen.findByText('page-1');
     fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'Failed' } });
-    await screen.findByText('No Failed items in this queue.');
+    await screen.findByText('No Failed items in this work queue.');
     expect(listItems).toHaveBeenLastCalledWith('q1', 0, 25, 'Failed');
   });
 });
@@ -362,23 +360,23 @@ describe('QueueItemsPanel permission gating', () => {
 });
 
 describe('QueueItemsPanel run link and last error', () => {
-  it('links to the last run keeping the project scope, and shows the attempt count', async () => {
+  it('links to the run that added the item keeping the project scope, with the workflow badge', async () => {
     renderPanel(
-      { listItems: vi.fn(async () => pageOf([item({ itemId: 'i-r', reference: 'inv-9', statusName: 'Failed', lastRunId: 'run-77', runAttempts: 3 })])) },
+      { listItems: vi.fn(async () => pageOf([item({ itemId: 'i-r', reference: 'inv-9', statusName: 'Successful', addedByRunId: 'run-77', addedBy: { runId: 'run-77', source: 'workflow' } })])) },
       vi.fn(),
       [PERMISSIONS.queuesManage],
       '/runs?tab=queues&projectId=p1',
     );
-    const link = await screen.findByRole('link', { name: 'Open the last run of inv-9' });
+    const link = await screen.findByRole('link', { name: 'Open the run that added inv-9' });
     expect(link.getAttribute('href')).toBe('/runs/run-77?projectId=p1');
-    expect(screen.getByTestId('item-run-i-r').textContent).toMatch(/3 attempts/);
+    expect(screen.getByTestId('item-added-by-i-r')).toHaveTextContent('Added by a workflow');
   });
 
-  it('shows no link and no attempts for an item that never started a run', async () => {
-    renderPanel({ listItems: vi.fn(async () => pageOf([item({ itemId: 'i-n', lastRunId: null, runAttempts: 0 })])) });
-    await screen.findByTestId('item-run-i-n');
+  it('shows no link for an item no run added, and the Console badge for a Console item', async () => {
+    renderPanel({ listItems: vi.fn(async () => pageOf([item({ itemId: 'i-n', addedBy: { runId: null, source: 'console' } })])) });
+    await screen.findByTestId('item-added-by-i-n');
     expect(screen.queryByRole('link')).toBeNull();
-    expect(screen.getByTestId('item-run-i-n').textContent).not.toMatch(/attempt/);
+    expect(screen.getByTestId('item-added-by-i-n')).toHaveTextContent('Added in the Console');
   });
 
   it('renders the last error as text, never HTML, truncated with an expand control', async () => {

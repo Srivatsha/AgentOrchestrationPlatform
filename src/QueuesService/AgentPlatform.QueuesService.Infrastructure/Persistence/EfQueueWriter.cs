@@ -80,6 +80,7 @@ public sealed class EfQueueWriter : IQueueWriter
     /// 2. Resolve queueId through the ambient-tenant-filtered `_db.WorkQueues` DbSet; a queue
     ///    belonging to a different tenant or that does not exist throws QueueNotFoundException -
     ///    both cases collapse to the same result, by design.
+    /// 2b. The new item carries InputMetadata with source "console" (written once; nothing updates it later).
     /// 3. If Reference is null, this is the ordinary, unlimited case: insert a brand-new row and
     ///    return its new ItemId.
     /// 4. If Reference is supplied, attempt the same insert first. A UNIQUE-index violation on
@@ -111,6 +112,8 @@ public sealed class EfQueueWriter : IQueueWriter
             CreatedAt = _timeProvider.GetUtcNow().UtcDateTime,
             DueDate = dueDate,
         };
+        record.InputMetadata = AgentPlatform.QueuesService.Application.Dispatch.QueueInputMetadata.Build(
+            AgentPlatform.QueuesService.Application.Dispatch.QueueInputMetadata.SourceConsole, null, null, null, null, null, record.CreatedAt, null);
 
         _db.QueueItems.Add(record);
 
