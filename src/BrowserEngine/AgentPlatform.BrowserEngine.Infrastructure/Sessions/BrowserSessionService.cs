@@ -127,6 +127,7 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
             throw;
         }
 
+        session.Lost += () => _ = CloseLostAsync(handle, binding, mode == BrowserSessionMode.PerNode ? nodeId : null); // a lost browser closes what is left at once (registry entry, proxy, profile folder, one close audit); nothing reopens it
         var entry = new BrowserSessionEntry(handle, binding, revisionId, nodeId, mode, session, profile, () => proxy.DisposeAsync().AsTask(), observer, DateTime.UtcNow);
         _registry.Add(entry);
         try
@@ -146,7 +147,30 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
             throw;
         }
 
+        _registry.ForgetLost(binding.RunId, binding.ConnectionId); // a fresh session for this run and connection: an earlier crash no longer speaks for it
         return new OpenedBrowserSession(entry);
+    }
+
+    /// <summary>Closes a session whose browser was lost; a no-op when it is already closed. Never throws.</summary>
+    /// <param name="handle">The session handle.</param>
+    /// <param name="binding">What the session was bound to.</param>
+    /// <remarks>
+    /// Steps:
+    /// 0. Remember the handle as lost (so the next call that names it is a platform fault, not "no such session").
+    /// 1. Remove the entry, close the session, stop the proxy, delete the profile folder and record ONE close with the reason "failure" (the same path as every close).
+    /// 2. A failure is logged by type only; the next command on the handle is refused as a missing session or answered BROWSER_SESSION_LOST.
+    /// </remarks>
+    private async Task CloseLostAsync(string handle, BrowserSessionBinding binding, string? lostNodeId)
+    {
+        try
+        {
+            _registry.MarkLost(handle, binding, lostNodeId);
+            await CloseAsync(handle, "failure").ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Closing a lost browser session raised {FailureType}.", ex.GetType().Name);
+        }
     }
 
     /// <summary>Writes the coalesced outbound-refusal audit event; a failure is logged by type and never reaches the page or the step.</summary>
@@ -181,15 +205,20 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
         {
             await CloseAsync(entry.Handle, reason).ConfigureAwait(false);
         }
+
+        _registry.ForgetLost(runId);
     }
 
     /// <inheritdoc/>
+    /// <remarks>Steps: close every live PerNode session of the node; then drop the lost markers that node's crashed PerNode sessions left (they are already closed, so the loop above never sees them), so a later node of the run is not answered with a stale platform fault.</remarks>
     public async Task CloseNodeAsync(Guid runId, string nodeId)
     {
         foreach (var entry in _registry.ForNode(runId, nodeId))
         {
             await CloseAsync(entry.Handle, "nodeEnd").ConfigureAwait(false);
         }
+
+        _registry.ForgetLostForNode(runId, nodeId);
     }
 
     /// <summary>Closes every session that outlived its idle time or its maximum lifetime.</summary>

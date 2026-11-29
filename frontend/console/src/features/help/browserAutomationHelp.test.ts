@@ -19,6 +19,16 @@ describe('Browser automation help', () => {
     expect(page!.markdown).toMatch(/engine must be switched on/i);
   });
 
+  it('explains the browser crash rule: retried by the step settings, not after a click unless ticked, sign-in clicks count', () => {
+    const md = page!.markdown;
+    expect(page!.headings.map((h) => h.id)).toContain('if-the-browser-crashes');
+    expect(md).toContain('Retry after a browser crash, even after a click');
+    expect(md).toContain('**Max attempts** and **Backoff** settings');
+    expect(md).toContain('**already clicked or submitted**');
+    expect(md).toContain('is **not retried**');
+    expect(md).toContain('**Sign-in clicks count**');
+  });
+
   it('explains the Credential asset for secure text, never a secret box, and no allowed-host list', () => {
     const md = page!.markdown;
     expect(md).toContain('**Credential asset**');
