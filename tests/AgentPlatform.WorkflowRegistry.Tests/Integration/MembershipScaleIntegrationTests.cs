@@ -37,14 +37,15 @@ public sealed class MembershipScaleIntegrationTests : IAsyncLifetime
     /// <summary>Removes the workflows, versions, projects, members, users and tenant.</summary>
     public async Task DisposeAsync()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = @"DELETE FROM registry.WorkflowVersions WHERE WorkflowId IN (SELECT WorkflowId FROM registry.WorkflowDefinitions WHERE TenantId = @T);
-                                DELETE FROM registry.WorkflowDefinitions WHERE TenantId = @T;";
-        command.Parameters.AddWithValue("@T", _seed.TenantId);
-        await command.ExecuteNonQueryAsync();
-        await _seed.CleanupAsync(new[] { _memberUser });
+        // The seed holds the tenant lock until CleanupAsync: it must run even when the purge fails, or every later holder waits for a lock that is never released.
+        try
+        {
+            await LockedTenantPurge.PurgeAsync(_seed.TenantId);
+        }
+        finally
+        {
+            await _seed.CleanupAsync(new[] { _memberUser });
+        }
     }
 
     /// <summary>The workflow list (EfWorkflowDefinitionStore.ListAsync) with 2,300 accessible projects returns the member workflow only.</summary>
