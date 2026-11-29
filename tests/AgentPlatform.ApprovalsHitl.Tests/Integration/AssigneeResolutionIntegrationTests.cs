@@ -76,7 +76,8 @@ public sealed class AssigneeResolutionIntegrationTests : IClassFixture<AssigneeR
 
         var match = Assert.Single(resolved);
         Assert.Equal(_fixture.ApproverUserId, match.UserId.Value);
-        Assert.Contains("@example.com", match.Email);
+        Assert.Contains("@", match.Email);
+        Assert.StartsWith("fixed-settings-approver@", match.Email);
     }
 
     /// <summary>A "role:Approver" rule scoped to a DIFFERENT tenant (that the same user is not a member of) resolves to nobody - role membership is genuinely per-tenant, not global.</summary>

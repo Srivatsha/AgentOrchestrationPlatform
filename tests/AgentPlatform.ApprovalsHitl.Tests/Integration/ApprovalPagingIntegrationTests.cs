@@ -51,17 +51,15 @@ public sealed class ApprovalPagingIntegrationTests : IAsyncLifetime
     /// <summary>Removes the tasks, runs, workflows and the seeded tenant data.</summary>
     public async Task DisposeAsync()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = @"
-            DELETE FROM hitl.ApprovalTasks WHERE RunId IN (SELECT RunId FROM execution.RunHistory WHERE TenantId = @T);
-            DELETE FROM execution.RunHistory WHERE TenantId = @T;
-            DELETE FROM registry.WorkflowVersions WHERE WorkflowId IN (SELECT WorkflowId FROM registry.WorkflowDefinitions WHERE TenantId = @T);
-            DELETE FROM registry.WorkflowDefinitions WHERE TenantId = @T;";
-        command.Parameters.AddWithValue("@T", _seed.TenantId);
-        await command.ExecuteNonQueryAsync();
-        await _seed.CleanupAsync(new[] { _user });
+        // The seed holds the Test Settings lock until CleanupAsync: it must run even when the purge fails, or every later holder waits for a lock that is never released.
+        try
+        {
+            await LockedTenantPurge.PurgeAsync(_seed.TenantId);
+        }
+        finally
+        {
+            await _seed.CleanupAsync(new[] { _user });
+        }
     }
 
     /// <summary>Pending: page 2 of size 25 is 25 rows of a 150 total, with the scope and the assignee rule applied before the count.</summary>
