@@ -31,6 +31,12 @@ public static class PromotionGraphValidator
     /// <summary>The node type whose own item limit bounds the loop it forms with its body.</summary>
     private const string ForEachNodeType = "loop.foreach";
 
+    /// <summary>The Add to queue node type.</summary>
+    private const string QueueAddNodeType = "queue.add_item";
+
+    /// <summary>The Read queue items node type.</summary>
+    private const string QueueReadNodeType = "queue.read_items";
+
     /// <summary>Every node type that can run, with the properties it can't run without.</summary>
     private static readonly IReadOnlyDictionary<string, string[]> RequiredPropertiesByNodeType = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
@@ -51,6 +57,9 @@ public static class PromotionGraphValidator
         ["transform.set"] = new[] { "Fields" },
         // Agent contracts (ADR 0002): a deterministic JSON mapping (see AgentContractRules for what is checked beyond presence).
         ["data.transform"] = new[] { "Mapping" },
+        // build-queue-dispatch (queue step 13): both queue steps need their pinned queue; CheckQueueNodes also requires it to be a well-formed GUID of a queue in the workflow's own project.
+        [QueueAddNodeType] = new[] { "QueueId", "Content" },
+        [QueueReadNodeType] = new[] { "QueueId" },
         ["wait.timer"] = new[] { "Duration" },
         ["workflow.call"] = new[] { "TargetWorkflowId" },
     };
@@ -58,6 +67,7 @@ public static class PromotionGraphValidator
     /// <summary>Checks a graph against every promotion rule, returning all the problems rather than stopping at the first.</summary>
     /// <param name="graph">The graph about to be promoted.</param>
     /// <param name="allowedScopes">The credential scopes a workflow may use, from <c>registry.AllowedCredentialScopes</c>.</param>
+    /// <param name="queuesOfWorkflowProject">The ids of the queues of the workflow's own project that the graph's queue steps name (build-queue-dispatch); null means none was found, so a queue step is refused.</param>
     /// <returns>The blocking problems; empty if the graph may be promoted.</returns>
     /// <remarks>
     /// Steps:
@@ -74,7 +84,8 @@ public static class PromotionGraphValidator
         IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins = null,
         IReadOnlyDictionary<string, ToolkitNodeAvailability>? toolkitNodes = null,
         IReadOnlyDictionary<Guid, ResolvedToolPin>? toolRunPins = null,
-        Guid? workflowProjectId = null)
+        Guid? workflowProjectId = null,
+        IReadOnlyCollection<Guid>? queuesOfWorkflowProject = null)
     {
         var issues = new List<PromotionIssue>();
 
@@ -101,6 +112,8 @@ public static class PromotionGraphValidator
         issues.AddRange(CheckAgentPins(graph, agentPins));
         issues.AddRange(CheckToolkitNodes(graph, toolkitNodes));
         issues.AddRange(CheckToolRunNodes(graph, toolRunPins, workflowProjectId));
+        issues.AddRange(CheckQueueNodes(graph, queuesOfWorkflowProject));
+        issues.AddRange(CheckQueueStepProperties(graph));
         // Agent contracts (ADR 0002): typed agent inputs against the pinned versions' input schemas (AGENT_INPUT_MISMATCH) and data.transform mappings.
         issues.AddRange(AgentContractRules.CheckAgentInputs(graph, agentPins));
         issues.AddRange(AgentContractRules.CheckTransformNodes(graph));
@@ -127,6 +140,163 @@ public static class PromotionGraphValidator
         }
 
         return issues;
+    }
+
+    /// <summary>
+    /// Checks the queue steps (build-queue-dispatch, threat note QD-C20 and amendment QD-A10): the pinned QueueId must be a well-formed GUID and a queue of the workflow's own project.
+    /// </summary>
+    /// <param name="graph">The graph about to be promoted.</param>
+    /// <param name="queuesOfWorkflowProject">The queue ids of the workflow's project that exist (null: none).</param>
+    /// <returns>One issue per queue step that fails.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. For each queue.add_item and queue.read_items node, parse QueueId as a GUID (a missing one is already MISSING_REQUIRED_PROPERTY); a value that is not one GUID, or contains a binding, is QUEUE_ID_INVALID.
+    /// 2. A well-formed id that is not among the project's queues is QUEUE_NOT_IN_PROJECT. This check is REQUIRED, not conditional: without the lookup result every queue step is refused.
+    /// </remarks>
+    private static IEnumerable<PromotionIssue> CheckQueueNodes(WorkflowGraphDocument graph, IReadOnlyCollection<Guid>? queuesOfWorkflowProject)
+    {
+        foreach (var node in graph.Nodes.Where(n => n.NodeType is QueueAddNodeType or QueueReadNodeType))
+        {
+            if (!node.Properties.TryGetValue("QueueId", out var text) || string.IsNullOrWhiteSpace(text))
+            {
+                continue;
+            }
+
+            if (!Guid.TryParseExact(text.Trim(), "D", out var queueId) || queueId == Guid.Empty)
+            {
+                yield return new PromotionIssue("QUEUE_ID_INVALID", $"{Name(node)} has a QueueId that is not one queue id.", node.NodeId);
+            }
+            else if (queuesOfWorkflowProject is null || !queuesOfWorkflowProject.Contains(queueId))
+            {
+                // The text matches the Studio warning (owner-approved mockup): one plain sentence, naming what to do.
+                yield return new PromotionIssue("QUEUE_NOT_IN_PROJECT", "The saved work queue isn't in this project. Choose a work queue of this project before promoting.", node.NodeId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Checks the new properties of the work queue steps and the End step (build-queue-dispatch, owner decisions of 2026-11-28). Mirrors what the Runner enforces at run time so a bad value is refused at promotion.
+    /// </summary>
+    /// <param name="graph">The graph about to be promoted.</param>
+    /// <returns>One issue per problem; a message names the property and never a value.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. queue.add_item: Mode is single or bulk (blank is single); Content is required in both modes (the table above); in bulk mode Rows is required, OnDuplicate is skip or fail and MaxRows is a whole number 1 to 500.
+    /// 2. queue.add_item and terminal: ReportingFields, when set, is a JSON list of at most 30 objects with exactly name, type and value; names are letters, digits and underscore (1 to 64) and unique ignoring case; type is text, number, date or boolean.
+    /// 3. terminal: ReasonCode, when set, is 1 to 50 capital letters, digits and underscores (and holds no binding); ErrorMessage, when set and free of bindings, is at most 500 characters.
+    /// </remarks>
+    private static IEnumerable<PromotionIssue> CheckQueueStepProperties(WorkflowGraphDocument graph)
+    {
+        foreach (var node in graph.Nodes)
+        {
+            var properties = node.Properties;
+            if (node.NodeType == QueueAddNodeType)
+            {
+                var mode = Trimmed(properties, "Mode");
+                if (mode is not null && mode is not ("single" or "bulk"))
+                {
+                    yield return new PromotionIssue("QUEUE_MODE_INVALID", $"{Name(node)} has a Mode that is not single or bulk.", node.NodeId);
+                }
+
+                if (mode == "bulk")
+                {
+                    if (Trimmed(properties, "Rows") is null)
+                    {
+                        yield return new PromotionIssue("QUEUE_ROWS_REQUIRED", $"{Name(node)} adds in bulk but has no Rows. Bind Rows to a list, for example the rows of a Read table step.", node.NodeId);
+                    }
+
+                    var onDuplicate = Trimmed(properties, "OnDuplicate");
+                    if (onDuplicate is not null && onDuplicate is not ("skip" or "fail"))
+                    {
+                        yield return new PromotionIssue("QUEUE_ON_DUPLICATE_INVALID", $"{Name(node)} has an OnDuplicate that is not skip or fail.", node.NodeId);
+                    }
+
+                    var maxRows = Trimmed(properties, "MaxRows");
+                    if (maxRows is not null && (!int.TryParse(maxRows, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var rows) || rows < 1 || rows > 500))
+                    {
+                        yield return new PromotionIssue("QUEUE_MAX_ROWS_INVALID", $"{Name(node)} has a MaxRows that is not a whole number from 1 to 500.", node.NodeId);
+                    }
+                }
+            }
+
+            if (node.NodeType is QueueAddNodeType or TerminalNodeType && Trimmed(properties, "ReportingFields") is { } fields && !ReportingFieldsAreWellFormed(fields))
+            {
+                yield return new PromotionIssue("QUEUE_FIELDS_INVALID", $"{Name(node)} has Reporting fields that are not valid: use a list of at most 30 entries with a name (letters, digits and underscore, no repeats), a type (text, number, date or boolean) and a value.", node.NodeId);
+            }
+
+            if (node.NodeType == TerminalNodeType)
+            {
+                var reason = Trimmed(properties, "ReasonCode");
+                if (reason is not null && (reason.Length > 50 || !reason.All(c => (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')))
+                {
+                    yield return new PromotionIssue("TERMINAL_REASON_CODE_INVALID", $"{Name(node)} has a Reason code that is not 1 to 50 capital letters, digits and underscores.", node.NodeId);
+                }
+
+                var message = Trimmed(properties, "ErrorMessage");
+                if (message is not null && !message.Contains("{{", StringComparison.Ordinal) && message.Length > 500)
+                {
+                    yield return new PromotionIssue("TERMINAL_ERROR_MESSAGE_TOO_LONG", $"{Name(node)} has an Error message longer than 500 characters.", node.NodeId);
+                }
+            }
+        }
+    }
+
+    /// <summary>Returns a property's trimmed text, or null when it is missing or blank.</summary>
+    private static string? Trimmed(IReadOnlyDictionary<string, string> properties, string key) =>
+        properties.TryGetValue(key, out var text) && !string.IsNullOrWhiteSpace(text) ? text.Trim() : null;
+
+    /// <summary>True when the text is a JSON list of at most 30 { name, type, value } entries with safe unique names and a known type.</summary>
+    private static bool ReportingFieldsAreWellFormed(string text)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(text);
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array || document.RootElement.GetArrayLength() > 30)
+            {
+                return false;
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in document.RootElement.EnumerateArray())
+            {
+                if (entry.ValueKind != System.Text.Json.JsonValueKind.Object)
+                {
+                    return false;
+                }
+
+                string? name = null, type = null;
+                var hasValue = false;
+                foreach (var member in entry.EnumerateObject())
+                {
+                    switch (member.Name)
+                    {
+                        case "name" when member.Value.ValueKind == System.Text.Json.JsonValueKind.String:
+                            name = member.Value.GetString();
+                            break;
+                        case "type" when member.Value.ValueKind == System.Text.Json.JsonValueKind.String:
+                            type = member.Value.GetString();
+                            break;
+                        case "value":
+                            hasValue = true;
+                            break;
+                        default:
+                            return false;
+                    }
+                }
+
+                if (name is null || type is null || !hasValue || name.Length is < 1 or > 64 || !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') || !seen.Add(name)
+                    || !(type.ToLowerInvariant() is "text" or "number" or "date" or "boolean"))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

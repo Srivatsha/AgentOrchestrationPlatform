@@ -53,6 +53,16 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
     [GeneratedRegex(@"(?i:([?&](?:access_token|token|api[_-]?key|apikey|key|sig|signature|secret|password|code)=))[^&\s""'<>]+")]
     private static partial Regex QuerySecretPattern();
 
+    /// <summary>One sentence: the compiled pattern matching the password in a URL user part (scheme://user:password@host, the user may be empty), group 1 keeping the scheme and user.</summary>
+    /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
+    /// <remarks>
+    /// Steps: the password runs greedily (any character except whitespace, '"', '&lt;' and '&gt;') up to the LAST '@' of the
+    /// whitespace-delimited token, so a password holding '@' or '/' is masked whole. The cost is deliberate over-masking: a later '@'
+    /// in the path or query ("?email=a@b.com") pulls the host and path into the masked span. Leaking a password is worse than losing a host.
+    /// </remarks>
+    [GeneratedRegex(@"(?i)\b([a-z][a-z0-9+.\-]*://[^/\s:@]*:)[^\s""<>]+@")]
+    private static partial Regex UrlCredentialPattern();
+
     /// <summary>One sentence: the compiled pattern matching 13-16 digit, credit-card-shaped digit runs.</summary>
     /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
     [GeneratedRegex(@"\b(?:\d[ -]?){13,16}\b")]
@@ -91,7 +101,26 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
             return content;
         }
 
-        var redacted = EmailPattern().Replace(content, "[REDACTED_EMAIL]");
+        // The URL password is masked first so "svc:pw@host.example.com" is not read as an email address.
+        var withoutUrlPasswords = UrlCredentialPattern().Replace(content, "$1[REDACTED_SECRET]@");
+        return RedactSecrets(EmailPattern().Replace(withoutUrlPasswords, "[REDACTED_EMAIL]"));
+    }
+
+    /// <summary>
+    /// Applies only the secret and card-number patterns (everything in <see cref="Redact"/> except the email step).
+    /// Used by <see cref="SecretsOnlyRedactionFilter"/> for queue item data, where email addresses are kept.
+    /// </summary>
+    /// <param name="content">The raw text to scan. Null or empty returns unchanged.</param>
+    /// <returns>The text with secrets replaced.</returns>
+    /// <remarks>Steps: run the JWT, provider key, URL secret, assignment, bearer, basic and card patterns in the order Redact uses them.</remarks>
+    public string RedactSecrets(string content)
+    {
+        if (string.IsNullOrEmpty(content))
+        {
+            return content;
+        }
+
+        var redacted = UrlCredentialPattern().Replace(content, "$1[REDACTED_SECRET]@");
         redacted = JwtPattern().Replace(redacted, "[REDACTED_SECRET]");
         redacted = ProviderKeyPattern().Replace(redacted, "[REDACTED_SECRET]");
         redacted = QuerySecretPattern().Replace(redacted, "$1[REDACTED_SECRET]");

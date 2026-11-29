@@ -18,6 +18,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\PlatformApi\AgentPlatform.PlatformApi\AgentPlatform.PlatformApi.csproj" />
+    <!-- build-queue-dispatch: the Runner's real HTTP client and executors are exercised against the real routes (QueueDispatchRoutesHostTests). -->
+    <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Infrastructure\AgentPlatform.AgentRunner.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Coordination\AgentPlatform.Coordination.Application\AgentPlatform.Coordination.Application.csproj" />
     <ProjectReference Include="..\..\src\Coordination\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Infrastructure\AgentPlatform.WorkflowRegistry.Infrastructure.csproj" />

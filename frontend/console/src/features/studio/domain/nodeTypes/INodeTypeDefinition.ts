@@ -21,6 +21,8 @@ export interface JsonSchemaProperty {
   readonly default?: string;
   /** Only present when type is "enum" -- the allowed values, e.g. populated from the real connector catalog for toolkit.http's ConnectorType field. */
   readonly enumValues?: readonly string[];
+  /** Optional readable labels for the allowed values (the value is saved, the label is shown), for example single shown as "One item (use inside For Each)". */
+  readonly enumLabels?: Readonly<Record<string, string>>;
   /** Short help text shown under the field in PropertyEditor. */
   readonly description?: string;
   /**
@@ -67,7 +69,14 @@ export interface JsonSchemaProperty {
   readonly requiredMessage?: string;
   /** 'file' adds the file quick picks (first email attachment, the current loop item's file) to this property's binding picker. */
   readonly quickPicks?: 'file';
-  readonly picker?: 'agent' | 'agentVersion' | 'connector' | 'connectorOperation' | 'tool' | 'toolVersion' | 'toolArguments' | 'agentInput' | 'table' | 'tableOption';
+  /** Smallest and largest whole value a number property accepts; the editor sets them on the input and the node type's validate() enforces them. */
+  readonly min?: number;
+  readonly max?: number;
+  /** 'checkbox' draws a true/false enum as one checkbox (values "true" and "false"). */
+  readonly control?: 'checkbox';
+  /** A caution shown in a warning box under the field (for example that a value is untrusted data). */
+  readonly warning?: string;
+  readonly picker?: 'agent' | 'agentVersion' | 'connector' | 'connectorOperation' | 'tool' | 'toolVersion' | 'toolArguments' | 'agentInput' | 'table' | 'tableOption' | 'workQueue' | 'fieldsMapping' | 'reportingFields';
 }
 
 /** A node type's full property schema: one entry per property key. */
@@ -87,6 +96,8 @@ export type AgentPinStatus = 'published' | 'draft' | 'not-found';
 export interface NodeValidationContext {
   /** The id of the workflow definition being edited -- lets workflow.call reject a self-call at authoring time. */
   readonly currentWorkflowId?: string;
+  /** True when the workflow has a Queue trigger (so it is a work queue performer and its End step offers a Result). Absent means not known. */
+  readonly hasQueueTrigger?: boolean;
   /**
    * What the Agent Catalog says about each pinned agent version, keyed by lower-case agentVersionId.
    * Absent (or a version missing from the map) means "not known yet", so the pin check is skipped
@@ -152,12 +163,18 @@ export interface INodeTypeDefinition {
    */
   getOutputSchema?(node?: GraphNode): JsonSchema;
 
+  /** An optional plain sentence shown under the Output list (how to use the output, for example looping over items). */
+  readonly outputNote?: string;
+
   /**
    * Whether one schema property applies to this node as configured (added 2026-11-15). The property
    * editor hides a property that does not apply (toolkit.http's Url, Method and Body belong to the
    * HttpApi request operation only); its stored value is never removed. Omit when every property always applies.
    */
-  isPropertyApplicable?(node: GraphNode, key: string, context?: Pick<NodeValidationContext, 'agentContracts'>): boolean;
+  isPropertyApplicable?(node: GraphNode, key: string, context?: Pick<NodeValidationContext, 'agentContracts' | 'hasQueueTrigger'>): boolean;
+
+  /** Whether one schema property is shown but cannot be edited right now (Read work queue items: From while the last-N-hours value is set). Its value is kept. Omit when no property is ever disabled. */
+  isPropertyDisabled?(node: GraphNode, key: string): boolean;
 
   /**
    * Validates one node instance beyond generic schema validation.

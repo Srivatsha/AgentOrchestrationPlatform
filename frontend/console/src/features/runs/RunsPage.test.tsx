@@ -31,7 +31,7 @@ function UrlProbe() {
 
 /** Renders the Runs page at `url` with faked clients. */
 function renderRuns(url: string, listQueues: IQueueClient['listQueues'], codes: readonly string[] = ALL_CODES) {
-  const queueClient = { listQueues, createQueue: vi.fn(), listItems: vi.fn(), requeueItem: vi.fn(), addItem: vi.fn() } as IQueueClient;
+  const queueClient = { listQueues, createQueue: vi.fn(), listItems: vi.fn(), requeueItem: vi.fn(), addItem: vi.fn(), getItem: vi.fn(), exportItems: vi.fn() } as IQueueClient;
   const workflowRunReadClient: IWorkflowRunReadClient = {
     listRuns: vi.fn(async () => ({ items: [makeRun()], nextCursor: null })),
     getRunDetail: vi.fn(),
@@ -56,22 +56,22 @@ describe('RunsPage tabs', () => {
   it('offers Runs and Queues tabs, with Runs selected by default', async () => {
     renderRuns('/runs', vi.fn(async () => []));
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Runs', 'Queues']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['Runs', 'Work queues']);
     expect(screen.getByRole('tab', { name: 'Runs' })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('table')).toBeInTheDocument();
   });
 
   it('opens the Queues tab from a deep link, with the full queues page (list and New queue)', async () => {
     renderRuns('/runs?tab=queues', vi.fn(async () => [queue('invoices', null)]));
-    expect(screen.getByRole('tab', { name: 'Queues' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Work queues' })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByText('invoices')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /New queue/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /New work queue/ })).toBeInTheDocument();
   });
 
   it('holds the tab in the URL and keeps the project scope across a tab switch', async () => {
     const listQueues = vi.fn(async () => [queue('claims-q', 'p-1')]);
     renderRuns('/runs?projectId=p-1', listQueues);
-    fireEvent.click(screen.getByRole('tab', { name: 'Queues' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Work queues' }));
     await waitFor(() => expect(listQueues).toHaveBeenCalledWith('p-1'));
     expect(screen.getByTestId('url').textContent).toBe('/runs?projectId=p-1&tab=queues');
     fireEvent.click(screen.getByRole('tab', { name: 'Runs' }));
@@ -91,7 +91,7 @@ describe('RunsPage tabs', () => {
     renderRuns('/runs?tab=queues&shared=1', listQueues);
     expect(await screen.findByText('tenant-q')).toBeInTheDocument();
     expect(screen.queryByText('claims-q')).toBeNull();
-    expect(screen.getByText('Showing shared queues (not tied to a project).')).toBeInTheDocument();
+    expect(screen.getByText('Showing shared work queues (not tied to a project).')).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Current project' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'All projects' }));
@@ -104,12 +104,12 @@ describe('RunsPage permission gating (unchanged)', () => {
   it('hides New queue without queue.create but still lists queues', async () => {
     renderRuns('/runs?tab=queues', vi.fn(async () => [queue('invoices', null)]), [PERMISSIONS.runsView]);
     expect(await screen.findByText('invoices')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /New queue/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /New work queue/ })).toBeNull();
   });
 
   it('offers only the Queues tab to a user without runs.view', async () => {
     renderRuns('/runs', vi.fn(async () => [queue('invoices', null)]), []);
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Queues']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Work queues']);
     expect(await screen.findByText('invoices')).toBeInTheDocument();
   });
 });
@@ -120,8 +120,8 @@ describe('RunsPage header band (polish part 3)', () => {
     const band = screen.getByRole('banner');
     expect(within(band).getByRole('tablist', { name: 'Runs sections' })).toBeInTheDocument();
     expect(within(band).getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Queues' }));
-    await waitFor(() => expect(within(screen.getByRole('banner')).getByRole('heading', { level: 1, name: 'Queues' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('tab', { name: 'Work queues' }));
+    await waitFor(() => expect(within(screen.getByRole('banner')).getByRole('heading', { level: 1, name: 'Work queues' })).toBeInTheDocument());
     expect(screen.getAllByRole('tablist')).toHaveLength(1);
   });
 });

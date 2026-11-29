@@ -290,11 +290,11 @@ public sealed class QueueEmailGrantHostTests : IClassFixture<QueueEmailGrantHost
         return (reader.GetByte(0), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2));
     }
 
-    private static Task FinishRunAsync(Guid runId, string status, string? outputJson) => ExecAsync(@"
+    private static Task FinishRunAsync(Guid runId, string status, string? outputJson, string? errorDetail = null) => ExecAsync(@"
         UPDATE execution.RunHistory SET Status = @S, StartedAt = COALESCE(StartedAt, SYSUTCDATETIME()), CompletedAt = COALESCE(CompletedAt, SYSUTCDATETIME())
         WHERE RunId = @R AND Status NOT IN ('Completed', 'Failed', 'Cancelled');
-        IF @O IS NOT NULL AND NOT EXISTS (SELECT 1 FROM execution.RunOutputs WHERE RunId = @R) INSERT INTO execution.RunOutputs (RunId, OutputPayloadJson) VALUES (@R, @O);",
-        ("@R", runId), ("@S", status), ("@O", outputJson));
+        IF (@O IS NOT NULL OR @D IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM execution.RunOutputs WHERE RunId = @R) INSERT INTO execution.RunOutputs (RunId, OutputPayloadJson, ErrorCategory, ErrorDetail) VALUES (@R, @O, CASE WHEN @D IS NULL THEN NULL ELSE 'ToolFailure' END, @D);",
+        ("@R", runId), ("@S", status), ("@O", outputJson), ("@D", errorDetail));
 
     private static Task<int> AuditCountAsync(Guid tenantId, string eventType, string? outcome = null) =>
         ScalarAsync<int>("SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = @E AND (@O IS NULL OR Outcome = @O);", ("@T", tenantId), ("@E", eventType), ("@O", outcome));
@@ -402,7 +402,7 @@ public sealed class QueueEmailGrantHostTests : IClassFixture<QueueEmailGrantHost
 
         await CycleAsync();
         var first = Assert.Single(await RunsOfItemAsync(itemId));
-        await FinishRunAsync(first, "Completed", "{\"FinalNodeId\":\"reject\",\"Succeeded\":false,\"OutputSummary\":\"no\"}");
+        await FinishRunAsync(first, "Failed", null, "no");
         await CycleAsync();   // fails the item (retry) and claims it again with a new run
 
         var runs = await RunsOfItemAsync(itemId);

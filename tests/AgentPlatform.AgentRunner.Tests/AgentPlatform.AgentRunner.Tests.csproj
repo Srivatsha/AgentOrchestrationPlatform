@@ -62,6 +62,7 @@
 
     <!-- build-asset-secrets revision 2: the real-engine proof reads a real run back through the Gateway's own trace source, masker factory and read services. -->
     <ProjectReference Include="..\..\src\WebApiGateway\AgentPlatform.WebApiGateway.Domain\AgentPlatform.WebApiGateway.Domain.csproj" />
+    <ProjectReference Include="..\..\src\QueueConsumer\AgentPlatform.QueueConsumer.Application\AgentPlatform.QueueConsumer.Application.csproj" />
     <ProjectReference Include="..\..\src\WebApiGateway\AgentPlatform.WebApiGateway.Application\AgentPlatform.WebApiGateway.Application.csproj" />
     <ProjectReference Include="..\..\src\WebApiGateway\AgentPlatform.WebApiGateway.Infrastructure\AgentPlatform.WebApiGateway.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Observability\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
