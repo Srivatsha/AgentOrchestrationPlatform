@@ -168,6 +168,15 @@ describe('FlowCanvas with frames', () => {
     expect(frameAt).toBeLessThan(order.indexOf('node-a'));
   });
 
+  it('draws the frame header above the lines and below the nodes, so no line strikes through the title', () => {
+    renderCanvas(frameData({ memberNodeIds: ['a', 'b'] }));
+    const order = Array.from(screen.getByTestId('flow-canvas').querySelectorAll('[data-testid]')).map((el) => el.getAttribute('data-testid'));
+    const headAt = order.indexOf('flow-frame-head-f1');
+    expect(headAt).toBeGreaterThan(order.indexOf('edge-in'));
+    expect(headAt).toBeGreaterThan(order.indexOf('edge-back'));
+    expect(headAt).toBeLessThan(order.indexOf('node-a'));
+  });
+
   it('does not block a click on a node that sits inside the frame', () => {
     const { onSelectNode, onSelectFrameOwner } = renderCanvas(frameData({ memberNodeIds: ['a', 'b'] }));
     fireEvent.click(screen.getByTestId('node-a'));

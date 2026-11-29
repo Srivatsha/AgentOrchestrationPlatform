@@ -57,6 +57,7 @@ public static class ObservabilityServiceCollectionExtensions
         ObservabilityActivitySource.EnsureListenerRegistered();
 
         services.TryAddSingleton<IRedactionFilter, DefaultRedactionFilter>();
+        services.TryAddSingleton<ISecretsOnlyRedactionFilter, SecretsOnlyRedactionFilter>(); // queue item data only (emails kept)
         services.TryAddSingleton<ISamplingPolicy, AlwaysKeepErrorsSamplingPolicy>();
 
         services.AddKeyedSingleton<ITelemetryExporter>("general", (sp, _) =>

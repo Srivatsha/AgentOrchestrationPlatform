@@ -1002,6 +1002,7 @@ export function WorkflowStudioPage() {
               {selectedNode && (
                 <BoundNodePropertyEditor
                   node={selectedNode}
+                  workflowId={workflowId || undefined}
                   definition={nodeTypes?.get(selectedNode.nodeType)}
                   graph={store.graph}
                   registry={nodeTypes}

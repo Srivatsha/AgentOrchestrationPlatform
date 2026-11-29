@@ -16,6 +16,7 @@ import { harnessTurnNodeType } from './harnessTurnNodeType';
 import type { INodeTypeDefinition } from './INodeTypeDefinition';
 import { notifyWebhookNodeType } from './notifyWebhookNodeType';
 import { readTableNodeType } from './readTableNodeType';
+import { queueAddNodeType, queueReadNodeType } from './queueStepNodeTypes';
 import { parallelForkNodeType } from './parallelForkNodeType';
 import { parallelJoinNodeType } from './parallelJoinNodeType';
 import { subWorkflowNodeType } from './subWorkflowNodeType';
@@ -51,6 +52,8 @@ export function buildNodeTypeRegistry(catalogConnectorTypes: readonly string[], 
     agentInvokeNodeType,
     toolRunNodeType,
     readTableNodeType,
+    queueAddNodeType,
+    queueReadNodeType,
     notifyWebhookNodeType,
     decisionNodeType,
     approvalHumanNodeType,

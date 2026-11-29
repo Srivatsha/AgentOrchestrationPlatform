@@ -1,11 +1,14 @@
 // File: QueueRunInput.cs
 // Builds the input document of the run started for a queue item (build-queue-consumer, threat note QC1 and QC2). The shape is the contract the help page documents:
 //
-//   { "item":    { "id": "<item guid>", "queueId": "<queue guid>", "reference": "<reference or null>", "attempt": 1 },
+//   { "item":    { "id": "<item guid>", "queueId": "<queue guid>", "reference": "<reference or null>", "attempt": 1,
+//                  "source": "run" | "other", "addedByRunId": "<guid or null>", "batchId": "<text or null>" },
 //     "payload": <the item's SpecificContent as a JSON value> }
 //
 // The payload is DATA: it is parsed and written back as a JSON value under "payload", never concatenated into text, a template or a prompt, so nothing in it can add a
-// sibling key (a payload containing "item" stays inside "payload"; the real item block comes from database columns only). A payload that is not valid JSON is passed as a
+// sibling key (a payload containing "item" stays inside "payload"; the real item block comes from database columns only).
+// build-queue-dispatch (QD-A06): the item block also says where the item came from, from COLUMNS only: source "run" when a run's Add to queue step created it (AddedByRunId set), else
+// "other"; addedByRunId; batchId. This is provenance, NOT trust: a run-added item's content was bound from data the author may not have written. A payload that is not valid JSON is passed as a
 // JSON string. A payload over the size limit is refused for this attempt. Pure and deterministic (no I/O), so it is the same on a replay.
 
 namespace AgentPlatform.QueueConsumer.Application;
@@ -60,6 +63,25 @@ public static class QueueRunInput
             }
 
             writer.WriteNumber("attempt", attempt);
+            writer.WriteString("source", item.AddedByRunId is null ? "other" : "run");
+            if (item.AddedByRunId is { } addedBy)
+            {
+                writer.WriteString("addedByRunId", addedBy);
+            }
+            else
+            {
+                writer.WriteNull("addedByRunId");
+            }
+
+            if (item.BatchId is null)
+            {
+                writer.WriteNull("batchId");
+            }
+            else
+            {
+                writer.WriteString("batchId", item.BatchId);
+            }
+
             writer.WriteEndObject();
 
             writer.WritePropertyName("payload");

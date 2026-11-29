@@ -37,6 +37,33 @@ describe('layout around For Each frames', () => {
     expect(frameIsClear(rowsLoopGraph(), 'vertical')).toBe(true);
   });
 
+  it.each(['horizontal', 'vertical'] as const)('keeps the For Each off its frame header and leaves room for the words, %s layout', (direction) => {
+    const graph = rowsLoopGraph();
+    const positions = computeLayout(graph, direction);
+    const m = deriveLoopMemberships(graph)[0];
+    // The frame as the run page draws it (with progress) and as Studio draws it (without): the same bounds.
+    const base: FlowFrameData = { id: 'loop', variant: 'loop', ownerNodeId: 'loop', memberNodeIds: m.memberIds, collapsed: false, header: { title: 'For each row' } };
+    const watched = { ...base, progress: { value: 8, max: 8, text: 'Row 8 of 8, 8 done, 0 failed' } };
+    const rect = computeFrameBounds([base], positions, direction).get('loop')!;
+    expect(computeFrameBounds([watched], positions, direction).get('loop')).toEqual(rect);
+    // The For Each box overlaps neither the header band nor any other part of the frame.
+    const owner = positions.get('loop')!;
+    expect(rectsIntersect(rect, { x: owner.x, y: owner.y, width: NODE_WIDTH, height: NODE_HEIGHT })).toBe(false);
+    // The gap between the For Each and the frame holds the "each row" word (at least 24 units clear).
+    const clear = direction === 'vertical' ? rect.y - (owner.y + NODE_HEIGHT) : rect.x - (owner.x + NODE_WIDTH);
+    expect(clear).toBeGreaterThanOrEqual(24);
+    // The header, the exit line lane (above or right of the frame) and the loop-back line (below or left) stay on the canvas.
+    expect(rect.y).toBeGreaterThanOrEqual(direction === 'horizontal' ? 56 : 0);
+    const leftmostBody = Math.min(...m.memberIds.map((id) => positions.get(id)!.x));
+    if (direction === 'vertical') expect(leftmostBody).toBeGreaterThanOrEqual(120);
+  });
+
+  it('is deterministic, so Studio and the run page start from the same layout', () => {
+    const a = computeLayout(rowsLoopGraph(), 'vertical');
+    const b = computeLayout(rowsLoopGraph(), 'vertical');
+    expect([...a]).toEqual([...b]);
+  });
+
   it('reserves a column for an empty frame so the after-loop step does not sit on it', () => {
     expect(frameIsClear(emptyLoopGraph(), 'horizontal')).toBe(true);
     const h = computeLayout(emptyLoopGraph(), 'horizontal');

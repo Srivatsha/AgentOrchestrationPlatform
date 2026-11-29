@@ -20,6 +20,7 @@ import { ArtifactLinks } from '@/features/agent-hub/connectors/ArtifactParts';
 import { parseToolResultEnvelope, ToolResultSummary } from './ToolResultSummary';
 import { BrowserEvidence, findBrowserEvidence } from './BrowserEvidence';
 import { parseReadTableOutput, ReadTableSummary } from './ReadTableSummary';
+import { parseQueueAddOutput, QueueAddSummary } from './QueueAddSummary';
 
 /** Gateway cut length, named in the shortened notice. */
 const CUT_CHARS = '8,000';
@@ -259,6 +260,7 @@ export function StepDetailsSections({ runId, nodeId, visit }: StepDetailsSection
   const d: RunStepDetailsDto = result.details;
   const envelope = d.outputWithheld ? null : parseToolResultEnvelope(d.output, d.outputTruncated);
   const readTable = d.outputWithheld ? null : parseReadTableOutput(d.output, d.outputTruncated);
+  const queueAdd = d.outputWithheld ? null : parseQueueAddOutput(d.output, d.outputTruncated);
   const evidence = findBrowserEvidence(d.outputWithheld ? null : d.output, d.outputTruncated, d.attempts.map((a) => a.errorMessage));
   return (
     <>
@@ -266,6 +268,7 @@ export function StepDetailsSections({ runId, nodeId, visit }: StepDetailsSection
       <Payload title="Output" testId="drawer-step-output" text={d.output} truncated={d.outputTruncated} withheld={d.outputWithheld} />
       {!d.outputWithheld && (envelope ? <ToolResultSummary result={envelope} /> : <ArtifactLinks text={d.output} />)}
       {readTable && <ReadTableSummary result={readTable} errorMessages={d.attempts.map((a) => a.errorMessage)} />}
+      {queueAdd && <QueueAddSummary result={queueAdd} />}
       <BrowserEvidence evidence={evidence} />
       <Attempts attempts={d.attempts} />
       <Usage recorded={d.usageRecorded} usage={d.usage} />

@@ -12,8 +12,10 @@ namespace AgentPlatform.QueuesService.Infrastructure.DependencyInjection;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 using AgentPlatform.MultiTenancy.Infrastructure.Persistence; // for UseTenantAwareModelCaching
+using AgentPlatform.QueuesService.Application.Dispatch;
 using AgentPlatform.QueuesService.Application.Interfaces;
 using AgentPlatform.QueuesService.Infrastructure.Context;
 using AgentPlatform.QueuesService.Infrastructure.Persistence;
@@ -68,10 +70,29 @@ public static class QueuesServiceCollectionExtensions
         services.AddScoped<IQueueMaintenanceService>(sp => sp.GetRequiredService<EfQueueMaintenanceService>());
         services.AddScoped<IQueueStaleClaimRecovery>(sp => sp.GetRequiredService<EfQueueMaintenanceService>());
         services.AddScoped<IWorkQueueManagementService, EfWorkQueueManagementService>();
+        services.AddScoped<IQueueItemExporter, EfQueueItemExporter>(); // build-queue-dispatch: CSV export of a queue's items
 
         // build-queue-consumer: the item-to-run link (system-level raw SQL; its tenant comes from each item's own queue row).
         services.AddScoped<IQueueRunLinkStore>(sp => new SqlQueueRunLinkStore(connectionString, sp.GetRequiredService<TimeProvider>()));
 
+        return services;
+    }
+
+    /// <summary>
+    /// Registers queue dispatch (build-queue-dispatch): the scope reader, the store and the service behind the two internal routes. The audit port
+    /// (<see cref="IQueueDispatchAudit"/>) and <see cref="IRunProjectValidator"/> are the host's. Called by the Platform API's composition root only.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="connectionString">Resolves the platform connection string lazily (after the vault overlay).</param>
+    /// <param name="options">The lower-only caps (validated here).</param>
+    /// <returns>The same collection.</returns>
+    public static IServiceCollection AddQueueDispatch(this IServiceCollection services, Func<IServiceProvider, string> connectionString, QueueDispatchOptions options)
+    {
+        options.Validate();
+        services.AddSingleton(options);
+        services.AddScoped<IRunQueueScopeReader>(sp => new SqlRunQueueScopeReader(connectionString(sp)));
+        services.AddScoped<IRunQueueDispatchStore>(sp => new SqlRunQueueDispatchStore(connectionString(sp), sp.GetRequiredService<ILogger<SqlRunQueueDispatchStore>>()));
+        services.AddScoped<IRunQueueDispatchService, RunQueueDispatchService>();
         return services;
     }
 }

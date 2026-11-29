@@ -34,7 +34,7 @@ cd frontend/console; npm run build; npx vitest run
 ```
 - **Locked files:** when the dev services are running, `dotnet build` in the main folder fails with MSB3027 "file is locked" errors. These are not compile errors. Stop the services, or build in a separate worktree.
 - **Test database:** integration tests refuse to run unless `AGENTPLATFORM_TEST_DATABASE` names a test database, and they always refuse `AgentPlatformDev`. Every run uses `AgentPlatformOwnerTest` (`$env:AGENTPLATFORM_TEST_DATABASE='AgentPlatformOwnerTest'`). **Only two databases exist, `AgentPlatformDev` and `AgentPlatformOwnerTest` (owner, 2026-11-20): never create, recreate or drop a database.**
-- **Fixed test tenants and users (owner, 2026-11-28):** tests work inside a fixed set of 4 to 5 tenants and at most 20 fixed users (one per persona combination needed) in OwnerTest, and never create new tenants or users. New tests must use them; existing tests that create their own are being moved over (queue step 16). Inside a fixed tenant, a test creates its own uniquely named projects and rows and removes them when it ends.
+- **Fixed test tenants and users (owner, 2026-11-28):** tests work inside a fixed set of 4 to 5 tenants and at most 25 fixed users (one per persona combination needed; cap raised from 20, owner 2026-11-29) in OwnerTest, and never create new tenants or users. New tests must use them; existing tests that create their own are being moved over (queue step 16). Inside a fixed tenant, a test creates its own uniquely named projects and rows and removes them when it ends.
 - **Expected test failures:** none. The persona seed tests look up role IDs by name, so the whole suite passes on any migrated and seeded database. The Console suite runs on 4 workers with a 30s timeout (`VITEST_MAX_WORKERS` overrides) and is stable on this machine; always run vitest from an upper-case `C:\` path.
 - **Before merging:** any chunk that touches approvals, permissions, project membership, service tokens, orchestration or the Runner must run the **full AgentRunner suite**, not only its own suites. Its crash-recovery (replay) tests resolve approvals end to end. On 2026-11-18 a membership change broke them, and nobody noticed because the suite wasn't run. The suite needs port 8843 free (its test Credential Broker), and it builds the Broker in its own folder, so run it from a worktree, not the main folder while services are up. Side-port test runs put their Broker on 8844, never 8843.
 
@@ -55,7 +55,7 @@ cd frontend/console; npm run build; npx vitest run
 5. Never push and never merge to `master`; the owner approves merges.
 
 ## Rules that bite
-- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0074`.
+- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0077`.
 - **Documentation:** every file gets a header comment, and every method gets a doc comment, with a "Steps:" walkthrough when it has logic. Architects reject chunks that miss this.
 - **Logging:** use NLog only. No `Console.WriteLine` and no `AddConsole()`.
 - **Tenancy:** never trust a client-supplied tenant, user or resolver ID. Validate project IDs with `IProjectReader`.

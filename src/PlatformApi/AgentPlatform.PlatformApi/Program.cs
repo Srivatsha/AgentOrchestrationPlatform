@@ -31,6 +31,7 @@ using AgentPlatform.PlatformApi.Security.Authentication;
 using AgentPlatform.PlatformApi.Security.Authorization;
 using AgentPlatform.PlatformApi.Security.Principals;
 using AgentPlatform.QueueConsumer.Infrastructure;
+using AgentPlatform.QueuesService.Infrastructure.DependencyInjection;
 using AgentPlatform.Secrets.Application;
 using AgentPlatform.Secrets.Domain;
 using AgentPlatform.Secrets.Infrastructure;
@@ -206,6 +207,18 @@ builder.Services.AddScoped<AgentPlatform.QueueConsumer.Application.IRunEngineRec
 builder.Services.AddScoped<AgentPlatform.QueueConsumer.Application.IQueueItemRunStartHook, QueueEmailArtifactGrantHook>(); // email attachment grant before dispatch (QC26 to QC31)
 builder.Services.AddQueueConsumer(builder.Configuration);
 
+// build-queue-dispatch (queue step 13): the two service-only routes (POST /internal/v1/runs/{runId}/queue-items and .../read) the Runner's Add to queue and Read queue items steps call.
+// The host supplies the audit port over the shared writer and registers its event types; the caps are lower-only (QueueDispatch section, validated at start).
+var queueDispatchOptions = new AgentPlatform.QueuesService.Application.Dispatch.QueueDispatchOptions();
+builder.Configuration.GetSection(AgentPlatform.QueuesService.Application.Dispatch.QueueDispatchOptions.SectionName).Bind(queueDispatchOptions);
+builder.Services.AddQueueDispatch(
+    sp => sp.GetRequiredService<IConfiguration>().GetConnectionString("Gateway") ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required."),
+    queueDispatchOptions);
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.PlatformApi.QueueDispatchAuditEventTypes>();
+builder.Services.AddScoped<AgentPlatform.QueuesService.Application.Interfaces.IQueueDispatchAudit, AgentPlatform.PlatformApi.QueueDispatchAuditAdapter>();
+builder.Services.AddScoped<AgentPlatform.QueuesService.Application.Interfaces.IQueueTextRedactor, AgentPlatform.PlatformApi.QueueTextRedactorAdapter>(); // secrets-only redaction (emails kept) for item data; failure text uses the full filter
+builder.Services.AddScoped<AgentPlatform.QueuesService.Application.Interfaces.IRunProjectValidator, AgentPlatform.PlatformApi.RunProjectValidator>(); // project of the run, tenant-filtered, no membership question
+
 // build-email-intake: the intake routes (project-scoped user routes through IProjectAccessPolicy) and the dispatcher that turns stored messages into queue items or
 // runs as the email-intake SERVICE ACCOUNT (database-checked per message, idempotent by email:<MessageId>), under the SQL lease platformapi:intake-dispatcher and
 // gated by EmailIntake:Enabled (default false). No mail library, mail server or Broker is reached from this host (EI-C03).
@@ -319,6 +332,7 @@ app.MapPromotionEndpoints();
 app.MapTriggerAdminEndpoints();
 app.MapWebhookEndpoints();
 app.MapApprovalTaskEndpoints();
+AgentPlatform.PlatformApi.QueueDispatchEndpoints.MapQueueDispatchEndpoints(app);
 
 // Explicitly anonymous: the health endpoint (real-dependency checks, no data).
 app.MapHealthChecks("/health").AllowAnonymous();

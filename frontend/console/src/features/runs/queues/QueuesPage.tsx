@@ -1,5 +1,6 @@
 /**
  * File: QueuesPage.tsx
+ * Updated 2026-11-28 (build-queue-dispatch): the page and its tab say "Work queues" (workflow data queues, not the machine queues); item list, filters, detail and CSV export are in QueueItemsPanel.
  * The Queues module: list/create queues, expand a row to see its items, add an item -- against
  * the real build-queues-service (Tier 4) endpoints, including the real claim-race fix proven in
  * `EfQueueConsumer.cs`.
@@ -92,17 +93,17 @@ export function QueuesPage({
     <div className="flex flex-col gap-4">
       <PageHeader
         help="queues"
-        title="Queues"
-        subtitle="Transactional work-item queues for high-volume automation."
+        title="Work queues"
+        subtitle="Work queues of workflow data: dispatcher workflows add items, performer workflows handle them, summaries read them back."
         className="mb-0"
         actions={
           <>
             {!fixedProjectId && !sharedOnly && <ProjectDropdown />}
             {canCreate && (
-              <Toolbar label="Queue actions">
+              <Toolbar label="Work queue actions">
                 <Button variant="primary" onClick={() => setShowCreate(true)}>
                   <IconPlus size={16} />
-                  New queue
+                  New work queue
                 </Button>
               </Toolbar>
             )}
@@ -110,9 +111,9 @@ export function QueuesPage({
         }
       />
 
-      {readOnly && <ReadOnlyNote>You can view queues, but your personas do not allow creating them.</ReadOnlyNote>}
+      {readOnly && <ReadOnlyNote>You can view work queues, but your personas do not allow creating them.</ReadOnlyNote>}
 
-      {isLoading && <p className="text-sm text-ink-soft">Loading queues…</p>}
+      {isLoading && <p className="text-sm text-ink-soft">Loading work queues…</p>}
       {error && (
         <p className="text-sm text-danger" role="alert">
           {error.message}
@@ -122,7 +123,7 @@ export function QueuesPage({
       {!isLoading && !error && queues.length === 0 && (
         <EmptyState
           icon={<IconQueues size={28} />}
-          title="No queues yet"
+          title="No work queues yet"
           description="Create one to start distributing work items."
         />
       )}
@@ -160,7 +161,7 @@ export function QueuesPage({
       {queues.length > 0 && <Pager paging={paging} label="Queues pages" />}
 
       {showCreate && (
-        <Dialog title="New queue" onClose={() => setShowCreate(false)}>
+        <Dialog title="New work queue" onClose={() => setShowCreate(false)}>
           <div className="flex flex-col gap-3">
             <div>
               <label className="field-label" htmlFor="queue-name">
@@ -189,7 +190,7 @@ export function QueuesPage({
             <div className="flex justify-end gap-2 pt-1">
               <Button onClick={() => setShowCreate(false)}>Cancel</Button>
               <Button variant="primary" disabled={!name.trim() || submitting} onClick={handleCreate}>
-                {submitting ? 'Creating…' : 'Create queue'}
+                {submitting ? 'Creating…' : 'Create work queue'}
               </Button>
             </div>
           </div>

@@ -18,7 +18,7 @@ import { PERMISSIONS, usePermissionAnswer } from '@/features/auth/permissions';
 /** The Runs page's two tabs. */
 const RUNS_TABS = [
   { id: 'runs', label: 'Runs' },
-  { id: 'queues', label: 'Queues' },
+  { id: 'queues', label: 'Work queues' },
 ] as const;
 
 /**
@@ -58,13 +58,13 @@ export function RunsPage() {
 
   return (
     <PageHeaderTabsProvider value={<Tabs label="Runs sections" tabs={tabs} urlParam="tab" />}>
-      <div role="tabpanel" aria-label={active === 'queues' ? 'Queues' : 'Runs'}>
+      <div role="tabpanel" aria-label={active === 'queues' ? 'Work queues' : 'Runs'}>
         {active === 'queues' ? (
             <div className="flex flex-col gap-4">
               {shared && (
                 <div className="flex items-center gap-3 rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-ink-soft" role="status">
                   <IconProjects size={16} aria-hidden="true" />
-                  <span>Showing shared queues (not tied to a project).</span>
+                  <span>Showing shared work queues (not tied to a project).</span>
                   <Button size="sm" onClick={showAllProjects}>
                     All projects
                   </Button>

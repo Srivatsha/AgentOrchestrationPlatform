@@ -6,7 +6,14 @@
  * were added in part 2a, step 2, with mocked workflow, run and project data). It lives outside `src` and is never built
  * into the Console.
  */
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { NodePropertyEditor } from '@/features/studio/components/PropertyEditor/NodePropertyEditor';
+import { queueAddNodeType, queueReadNodeType } from '@/features/studio/domain/nodeTypes/queueStepNodeTypes';
+import { terminalNodeType } from '@/features/studio/domain/nodeTypes/terminalNodeType';
+import { RunsPage } from '@/features/runs/RunsPage';
+import type { QueueItemDetail, QueueItemSummary, WorkQueueSummary } from '@/shared/api/IQueueClient';
+import type { GraphNode } from '@/features/studio/domain/types';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import '@/shared/theme/fonts.css';
 import '@/index.css';
@@ -16,7 +23,7 @@ import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { WorkflowReleasePage } from '@/features/release/pages/WorkflowReleasePage';
 import { RunDetailPage } from '@/features/runs/RunDetailPage';
 import { ProjectsPage } from '@/features/projects/ProjectsPage';
-import { FakeProjectClient } from '@/shared/test/fakeClients';
+import { FakeProjectClient, FakeQueueClient } from '@/shared/test/fakeClients';
 import { VIZ_GRAPH, makeRun, makeStep, makeStepDetails, makeTimeline } from '@/shared/test/runFixtures';
 import { AuthContextTestHarness, ALL_CODES } from '@/features/auth/testHarness';
 import { TenantProvider } from '@/features/auth/TenantContext';
@@ -142,7 +149,86 @@ const urls: Record<string, string> = {
   project: '/projects/p-1?tab=queues',
 };
 
-createRoot(document.getElementById('root')!).render(
+// Step 13 (queue dispatch) screens: `?screen=qd-add|qd-add-bulk|qd-read|qd-end|qd-queue|qd-item` (qd-queue and qd-item need the clicks shoot.mjs does).
+const QD_PROJECT = 'p-1';
+const qdQueue = (queueId: string, name: string, counts: Partial<WorkQueueSummary> = {}): WorkQueueSummary => ({ queueId, name, projectId: QD_PROJECT, maxRetries: 3, createdAt: '2026-11-01T00:00:00Z', newCount: 0, inProgressCount: 0, successfulCount: 0, failedCount: 0, abandonedCount: 0, ...counts });
+const QD_QUEUES = [
+  qdQueue('11111111-1111-1111-1111-111111111111', 'Invoice processing', { newCount: 12, inProgressCount: 2, successfulCount: 318, failedCount: 9 }),
+  qdQueue('22222222-2222-2222-2222-222222222222', 'Vendor updates', { newCount: 3, successfulCount: 41 }),
+];
+const QD_RUN_A = '7c1e0000-0000-4000-8000-000000000001';
+const QD_RUN_B = '91ab0000-0000-4000-8000-000000000002';
+const QD_RUN_C = '55d00000-0000-4000-8000-000000000003';
+const qdItem = (over: Partial<QueueItemSummary>): QueueItemSummary => ({ itemId: 'i1', queueId: QD_QUEUES[0].queueId, statusName: 'Successful', priority: 0, reference: 'INV-10421', retryCount: 0, createdAt: '2026-11-28T14:00:00Z', startedAt: null, endedAt: '2026-11-28T14:02:00Z', exceptionMessage: null, ...over });
+const qdItems: QueueItemSummary[] = [
+  qdItem({ itemId: 'a', reference: 'INV-10421', batchId: 'March invoices', addedByRunId: QD_RUN_A, addedBy: { runId: QD_RUN_A, source: 'workflow' }, output: { outcome: 'Successful', result: { entryNumber: '4711', readBack: true } } }),
+  qdItem({ itemId: 'b', reference: 'INV-10422', statusName: 'Failed', batchId: 'March invoices', category: 'Business', reasonCode: 'NO_PO', errorMessage: 'Invoice has no PO number', addedBy: { runId: null, source: 'console' } }),
+  qdItem({ itemId: 'c', reference: 'INV-10423', statusName: 'Failed', batchId: 'March invoices', category: 'System', reasonCode: 'ERP_UNREACHABLE', errorMessage: 'The ERP could not be reached.', retryCount: 3, addedBy: { runId: QD_RUN_A, source: 'workflow' } }),
+  qdItem({ itemId: 'd', reference: 'INV-10424', statusName: 'New', batchId: 'March invoices', endedAt: null, addedBy: { runId: null, source: 'email' } }),
+  qdItem({ itemId: 'e', reference: 'INV-10425', statusName: 'Successful', batchId: 'March invoices', addedBy: { runId: QD_RUN_A, source: 'workflow' }, output: { outcome: 'Successful', result: { entryNumber: '4712', readBack: true } } }),
+  qdItem({ itemId: 'f', reference: 'INV-10426', statusName: 'New', batchId: 'March invoices', endedAt: null, addedBy: { runId: QD_RUN_A, source: 'workflow' } }),
+];
+const qdDetail: QueueItemDetail = {
+  item: qdItem({
+    itemId: 'a', reference: 'INV-10421', batchId: 'March invoices', lastRunId: QD_RUN_B, addedBy: { runId: QD_RUN_A, source: 'workflow' }, retryCount: 1,
+    inputMetadata: { v: 1, source: 'workflow', runId: QD_RUN_A, workflowVersionId: 'v3-id', step: 'Add invoices', batch: 'March invoices', row: 12, addedAt: '2026-11-28T14:00:12Z', fields: { vendor: 'Acme Industrial Supply', amount: 1250, invoiceNumber: 'INV-10421' } },
+    attemptsSummary: { attempts: 2, waitSeconds: 100, handlingSeconds: 145, neededPerson: true },
+    output: { v: 1, outcome: 'Successful', result: { entryNumber: '4711', readBack: true }, fields: { exceptionType: 'price' } },
+  }),
+  attempts: {
+    summary: { attempts: 2, waitSeconds: 100, handlingSeconds: 145, neededPerson: true },
+    attempts: [
+      { n: 1, runId: QD_RUN_C, claimedAt: '2026-11-28T14:01:52Z', endedAt: '2026-11-28T14:02:12Z', outcome: 'Failed', category: 'System', reasonCode: 'ERP_UNREACHABLE', errorMessage: 'The ERP could not be reached.', lastStep: 'post_entry' },
+      { n: 2, runId: QD_RUN_B, claimedAt: '2026-11-28T14:02:30Z', endedAt: '2026-11-28T14:04:35Z', outcome: 'Successful', lastStep: 'end_success', approvals: { count: 1, waitSeconds: 360 } },
+    ],
+  },
+  content: { vendor: 'Acme Industrial Supply', invoiceNumber: 'INV-10421', amount: 1250, currency: 'USD', poNumber: 'PO-88231' },
+};
+const qdClient = new FakeQueueClient(QD_QUEUES, { page: 0, pageSize: 25, totalCount: qdItems.length, items: qdItems });
+qdClient.detail = qdDetail;
+const addProps = { QueueId: QD_QUEUES[0].queueId, Reference: '{{trigger.invoiceNumber}}' };
+const qdNodes: Record<string, { def: never; node: GraphNode; queueTrigger?: boolean }> = {
+  'qd-add': { def: queueAddNodeType as never, node: { nodeId: 'add1', nodeType: 'queue.add_item', properties: { ...addProps, Mode: 'single', Content: '{"vendor":"{{trigger.vendor}}","invoiceNumber":"{{trigger.invoiceNumber}}","amount":"{{trigger.amount}}"}', ReportingFields: JSON.stringify([{ name: 'vendor', value: '{{trigger.vendor}}', type: 'text' }, { name: 'amount', value: '{{trigger.amount}}', type: 'number' }, { name: 'dueDate', value: '{{trigger.dueDate}}', type: 'date' }]) } } },
+  'qd-add-bulk': { def: queueAddNodeType as never, node: { nodeId: 'add1', nodeType: 'queue.add_item', properties: { ...addProps, Mode: 'bulk', Rows: '{{nodes.read_invoices.output.rows}}', OnDuplicate: 'skip', MaxRows: '500', Content: '{"vendor":"{{row.Vendor}}","invoiceNumber":"{{row.Invoice_Number}}","amount":"{{row.Amount}}"}', ReportingFields: JSON.stringify([{ name: 'vendor', value: '{{row.Vendor}}', type: 'text' }, { name: 'amount', value: '{{row.Amount}}', type: 'number' }]) } } },
+  'qd-read': { def: queueReadNodeType as never, node: { nodeId: 'read1', nodeType: 'queue.read_items', properties: { QueueId: QD_QUEUES[0].queueId, Status: 'Failed', BatchId: 'March invoices', SinceHours: '24', MaxItems: '200', IfMoreItems: 'takeFirst', IncludeContent: 'false' } } },
+  'qd-end': { def: terminalNodeType as never, queueTrigger: true, node: { nodeId: 'end1', nodeType: 'terminal', properties: { Outcome: 'Failed', ReasonCode: 'TOTAL_MISMATCH', ErrorMessage: 'Invoice total does not match the purchase order', Result: '{"entryNumber":"{{nodes.post_entry.output.entryNumber}}","readBack":"{{nodes.post_entry.output.readBack}}"}', ReportingFields: JSON.stringify([{ name: 'exceptionType', value: 'total mismatch', type: 'text' }]) } } },
+};
+
+/** Renders the real property editor of a step, in the width of Studio's properties panel. */
+function QdStep({ id }: { id: string }) {
+  const s = qdNodes[id];
+  const [node, setNode] = useState(s.node);
+  return (
+    <div className="p-6">
+      <div style={{ width: 440 }} className="rounded-md border border-line bg-surface p-4">
+        <NodePropertyEditor
+          node={node} definition={s.def} isStart={false} projectId={QD_PROJECT} hasQueueTrigger={s.queueTrigger} queueClient={qdClient}
+          onPropertyChange={(k, v) => setNode({ ...node, properties: { ...node.properties, [k]: v } })}
+          onDisplayNameChange={() => {}} onSetAsStart={() => {}} onDelete={() => {}}
+        />
+      </div>
+    </div>
+  );
+}
+
+if (screen.startsWith('qd-')) {
+  const qdClients = { projectClient: new FakeProjectClient([{ projectId: QD_PROJECT, tenantId: 't', name: 'Accounts payable', description: '', statusCode: 'Active', createdBy: 'u', createdAt: '2026-10-02T10:00:00Z' }]), queueClient: qdClient } as never;
+  createRoot(document.getElementById('root')!).render(
+    <AuthContextTestHarness session={SESSION} permissions={ALL_CODES} names={{ tenantName: 'Dev Tenant', userDisplayName: 'Alex Owner' }}>
+      <ClientProvider clients={qdClients}>
+        <TenantProvider>
+          <MemoryRouter initialEntries={[`/runs?tab=queues&projectId=${QD_PROJECT}`]}>
+            <Routes>
+              <Route path="/" element={<AppShell />}>
+                <Route path="runs" element={screen in qdNodes ? <QdStep id={screen} /> : <RunsPage />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </TenantProvider>
+      </ClientProvider>
+    </AuthContextTestHarness>,
+  );
+} else createRoot(document.getElementById('root')!).render(
   <AuthContextTestHarness session={SESSION} permissions={ALL_CODES} names={{ tenantName: 'Dev Tenant', userDisplayName: 'Alex Owner' }}>
     <ClientProvider clients={clients}>
       <TenantProvider>

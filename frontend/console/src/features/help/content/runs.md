@@ -2,7 +2,7 @@
 
 A **run** is one execution of one version of a workflow. Execution > Runs lists them and shows what each one did. You need the permission to view runs to see the run list.
 
-The page has two tabs, **Runs** and **Queues**. The tab is held in the page address (`?tab=queues`), and the project choice carries across both tabs. The **Queues** tab is the [queues](/help/queues) page, which any signed-in user can open; without the permission to view runs you see only that tab.
+The page has two tabs, **Runs** and **Work queues**. The tab is held in the page address (`?tab=queues`), and the project choice carries across both tabs. The **Work queues** tab is the [work queues](/help/queues) page, which any signed-in user can open; without the permission to view runs you see only that tab.
 
 ## The run list
 
@@ -103,6 +103,10 @@ Cancelling is polite, not instant. The step that is running finishes, cleanup ru
 2. Confirm. A **new** run starts with the same input as this one, using the version **currently promoted to Dev**. That may not be the version the original run used. The original run is not changed.
 
 Run again is refused if the workflow has been deleted.
+
+## Add to work queue steps
+
+When a step added items to a work queue, its output shows the item id and reference, or for a bulk add how many rows were **added** and **skipped**. A retry or replay of the step adds nothing more, and the step shows an **Already added** badge. See [work queues](/help/queues#the-dispatcher-performer-and-summary-pattern).
 
 ## Known limits
 

@@ -29,7 +29,7 @@ An approval is **overdue** when it is still pending past its SLA deadline.
 
 ## Queue statuses
 
-These apply to queue items.
+These apply to work queue items. A failed item also has a category: **Business** (the workflow stopped it on purpose; not retried) or **System** (anything else; retried up to the queue's retries).
 
 - **New:** waiting to be picked up.
 - **InProgress:** a worker has taken it.
