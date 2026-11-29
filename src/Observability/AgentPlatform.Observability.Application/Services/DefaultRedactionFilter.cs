@@ -53,6 +53,11 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
     [GeneratedRegex(@"(?i:([?&](?:access_token|token|api[_-]?key|apikey|key|sig|signature|secret|password|code)=))[^&\s""'<>]+")]
     private static partial Regex QuerySecretPattern();
 
+    /// <summary>One sentence: the compiled pattern matching the password in a URL user part (scheme://user:password@host), group 1 keeping the scheme and user.</summary>
+    /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
+    [GeneratedRegex(@"(?i)\b([a-z][a-z0-9+.\-]*://[^/\s:@]+:)[^@\s/]+@")]
+    private static partial Regex UrlCredentialPattern();
+
     /// <summary>One sentence: the compiled pattern matching 13-16 digit, credit-card-shaped digit runs.</summary>
     /// <returns>A cached, source-generated <see cref="Regex"/> instance.</returns>
     [GeneratedRegex(@"\b(?:\d[ -]?){13,16}\b")]
@@ -91,7 +96,9 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
             return content;
         }
 
-        return RedactSecrets(EmailPattern().Replace(content, "[REDACTED_EMAIL]"));
+        // The URL password is masked first so "svc:pw@host.example.com" is not read as an email address.
+        var withoutUrlPasswords = UrlCredentialPattern().Replace(content, "$1[REDACTED_SECRET]@");
+        return RedactSecrets(EmailPattern().Replace(withoutUrlPasswords, "[REDACTED_EMAIL]"));
     }
 
     /// <summary>
@@ -108,7 +115,8 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
             return content;
         }
 
-        var redacted = JwtPattern().Replace(content, "[REDACTED_SECRET]");
+        var redacted = UrlCredentialPattern().Replace(content, "$1[REDACTED_SECRET]@");
+        redacted = JwtPattern().Replace(redacted, "[REDACTED_SECRET]");
         redacted = ProviderKeyPattern().Replace(redacted, "[REDACTED_SECRET]");
         redacted = QuerySecretPattern().Replace(redacted, "$1[REDACTED_SECRET]");
         redacted = SecretAssignmentPattern().Replace(redacted, "$1: [REDACTED_SECRET]");

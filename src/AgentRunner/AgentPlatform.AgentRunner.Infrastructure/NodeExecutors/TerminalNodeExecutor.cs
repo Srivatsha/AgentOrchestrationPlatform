@@ -61,8 +61,7 @@ public sealed class TerminalNodeExecutor : INodeExecutor
     public TerminalNodeExecutor(IRedactionFilter? redaction = null, ISecretsOnlyRedactionFilter? dataRedaction = null)
     {
         _redact = redaction is null ? null : redaction.Redact;
-        IRedactionFilter? data = dataRedaction ?? redaction;
-        _redactData = data is null ? null : data.Redact;
+        _redactData = dataRedaction is not null ? dataRedaction.Redact : redaction is not null ? redaction.Redact : null;
     }
 
     /// <inheritdoc/>

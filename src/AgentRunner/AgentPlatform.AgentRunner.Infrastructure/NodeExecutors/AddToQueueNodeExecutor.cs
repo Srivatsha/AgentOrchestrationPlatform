@@ -49,8 +49,7 @@ public sealed class AddToQueueNodeExecutor : INodeExecutor
     public AddToQueueNodeExecutor(IQueueDispatchClient client, IRedactionFilter? redaction = null, ISecretsOnlyRedactionFilter? dataRedaction = null)
     {
         _client = client;
-        IRedactionFilter? effective = dataRedaction ?? redaction;
-        _redact = effective is null ? null : effective.Redact;
+        _redact = dataRedaction is not null ? dataRedaction.Redact : redaction is not null ? redaction.Redact : null;
     }
 
     /// <inheritdoc />

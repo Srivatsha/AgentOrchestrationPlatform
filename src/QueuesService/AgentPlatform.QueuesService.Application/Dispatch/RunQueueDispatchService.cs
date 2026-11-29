@@ -45,7 +45,7 @@ public sealed class RunQueueDispatchService : IRunQueueDispatchService
     /// <param name="audit">Writes the audit records.</param>
     /// <param name="options">The caps.</param>
     /// <param name="time">The clock.</param>
-    /// <param name="redactor">The shared run-text redaction filter applied to text reporting fields (optional).</param>
+    /// <param name="redactor">The secrets-only redaction filter (emails kept) applied to text reporting fields; failure text uses the full filter elsewhere (optional).</param>
     public RunQueueDispatchService(IRunQueueScopeReader scope, IRunQueueDispatchStore store, IRunProjectValidator projects, IQueueDispatchAudit audit, QueueDispatchOptions options, TimeProvider time, IQueueTextRedactor? redactor = null)
     {
         _redact = redactor is null ? null : redactor.Redact;

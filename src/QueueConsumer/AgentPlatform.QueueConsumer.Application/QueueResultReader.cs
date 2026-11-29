@@ -6,7 +6,7 @@
 //     is also accepted).
 //   - queueItemResult must be a JSON object: nesting at most 8 deep, at most 16 KiB (measured before and after redaction). A value that is not an object, nests deeper, or cannot be
 //     parsed is RESULT_INVALID; one over the cap is RESULT_TOO_LARGE. Neither is cut short: the item then stores {"runId","attempt","resultError":"<code>"} and no result.
-//   - The shared run-text redaction filter is applied to every string VALUE and every property NAME at every depth; control characters (other than a line feed) and bidi or zero-width
+//   - The secrets-only filter (emails kept, secrets masked; the full run-text filter is for failure text only) is applied to every string VALUE and every property NAME at every depth; control characters (other than a line feed) and bidi or zero-width
 //     characters are removed from every string, so a result can neither hide text nor reorder it when it is displayed.
 //   - No queueItemResult member at all: nothing is stored beyond {"runId","attempt"}, exactly as before this feature.
 
@@ -40,7 +40,7 @@ public static class QueueResultReader
 
     /// <summary>Reads the declared result out of a finished run's recorded output.</summary>
     /// <param name="runOutputJson">The run's recorded output (the Runner's WorkflowRunOutput JSON).</param>
-    /// <param name="sharedFilter">The shared run-text redaction filter, or null in a host without it.</param>
+    /// <param name="sharedFilter">The secrets-only redaction filter for item data (emails kept), or null in a host without it.</param>
     /// <returns>The reading; both members null when the run declared no result.</returns>
     /// <remarks>
     /// Steps:

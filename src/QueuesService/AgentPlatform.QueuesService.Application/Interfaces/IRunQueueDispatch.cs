@@ -94,7 +94,7 @@ public interface IQueueDispatchAudit
     Task RecordAsync(DispatchAuditRecord record, CancellationToken cancellationToken);
 }
 
-/// <summary>The shared run-text redaction filter, as the dispatch service sees it (the host implements it over the Gateway's IRunTextRedactionFilter; Application cannot reference another component).</summary>
+/// <summary>The secrets-only redaction filter for queue item data (emails kept, secrets masked), as the dispatch service sees it; failure text uses the full filter elsewhere (the host implements this over the Observability secrets-only filter; Application cannot reference another component).</summary>
 public interface IQueueTextRedactor
 {
     /// <summary>Returns the text with secrets and sensitive patterns replaced by placeholders.</summary>
