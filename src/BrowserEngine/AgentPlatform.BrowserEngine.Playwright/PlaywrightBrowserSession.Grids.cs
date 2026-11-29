@@ -53,8 +53,12 @@ internal sealed partial class PlaywrightBrowserSession
     /// 2. Add records (header names, column filter) until maxRows + 1 are collected (the extra one only proves truncation).
     /// 3. Follow the next control while it exists and is enabled, until the page cap, the cell cap, the time budget or no change in the first row.
     /// 4. Apply the page-URL check; return records, moreAvailable, pages, source, truncated and (when truncated) truncatedReason.
+    /// A cancelled run stops the read before the next table page or grid read (each read is itself bounded by the time budget).
+    /// <param name="command">The extract command.</param>
+    /// <param name="refusalsBefore">The refusal count before the command, for the page-URL check.</param>
+    /// <param name="ct">The run cancellation token, checked before each page or grid read.</param>
     /// </remarks>
-    private async Task<BrowserCommandResult> ExtractTableAsync(ExtractTableCommand command, long refusalsBefore)
+    private async Task<BrowserCommandResult> ExtractTableAsync(ExtractTableCommand command, long refusalsBefore, CancellationToken ct)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);
         await SettleAsync(page, command.Wait, command.TimeoutMs).ConfigureAwait(false);
@@ -68,6 +72,7 @@ internal sealed partial class PlaywrightBrowserSession
         var columnsDropped = false;
         while (pages < command.MaxPages)
         {
+            ct.ThrowIfCancellationRequested();
             pages++;
             var read = await ReadGridPageAsync(page, command, wanted - records.Count, BrowserLimits.MaxCellsPerCall - cellsRead, watch).ConfigureAwait(false);
             if (read is null)
