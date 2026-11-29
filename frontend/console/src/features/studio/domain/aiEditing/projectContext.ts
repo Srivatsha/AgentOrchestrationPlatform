@@ -94,7 +94,7 @@ function looksLikeId(text: unknown): boolean {
 function containsIdLikeRun(text: string): boolean {
   const compact = normalizeText(text);
   if (/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(compact)) return true;
-  return /[0-9a-f](?:[-s{}()]*[0-9a-f]){11}/i.test(compact);
+  return /[0-9a-f](?:[-\s{}()]*[0-9a-f]){11}/i.test(compact);
 }
 
 /** True when the text is made only of hex digits and id separators with at least 12 digits: never echoed back in a note. */

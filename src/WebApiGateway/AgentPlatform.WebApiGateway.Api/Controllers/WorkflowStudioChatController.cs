@@ -17,6 +17,7 @@
 // when SessionId is absent, nothing below this comment's new code path runs, and this action's
 // behavior is byte-for-byte identical to before this feature existed.
 
+using System.Text;
 using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.LlmGateway.Application.Dtos;
@@ -338,7 +339,8 @@ public sealed class WorkflowStudioChatController : ControllerBase
     /// Makes untrusted context text unable to close the block, open a code fence or hide a marker.
     /// Steps:
     /// 1. NFKC-normalize, so fullwidth and lookalike forms of the marker characters become plain ones.
-    /// 2. Turn CRLF, CR and the Unicode line separators into line feeds; drop backticks, other control characters (tab becomes a space) and format characters (zero-width, bidi).
+    /// 2. Walk the text by code point (rune, so astral characters are seen whole). Turn CRLF, CR and the Unicode line separators into line feeds; drop backticks,
+    ///    other control characters (tab becomes a space) and format characters (zero-width, bidi, and the Unicode tag characters U+E0000-E007F, dropped explicitly too).
     /// 3. Repeat until nothing changes: replace the marker word (any case) with "PROJECT CONTEXT" and shorten every run of three or more angle brackets to two.
     ///    Repeating matters because a replacement can expose a new match from the characters around it.
     /// </summary>
@@ -349,23 +351,28 @@ public sealed class WorkflowStudioChatController : ControllerBase
         var normalized = text.Normalize(System.Text.NormalizationForm.FormKC)
             .Replace("\r\n", "\n", StringComparison.Ordinal);
         var builder = new System.Text.StringBuilder(normalized.Length);
-        foreach (var ch in normalized)
+        foreach (var rune in normalized.EnumerateRunes())
         {
-            if (ch == '\n' || ch == '\r' || ch == '\u2028' || ch == '\u2029' || ch == '\u0085')
+            var value = rune.Value;
+            if (value == '\n' || value == '\r' || value == 0x2028 || value == 0x2029 || value == 0x0085)
             {
                 builder.Append('\n');
             }
-            else if (ch == '\t')
+            else if (value == '\t')
             {
                 builder.Append(' ');
             }
-            else if (ch == '`' || char.IsControl(ch) || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format)
+            else if (value == '`'
+                || Rune.IsControl(rune)
+                || (value >= 0xE0000 && value <= 0xE007F)
+                || Rune.GetUnicodeCategory(rune) == System.Globalization.UnicodeCategory.Format)
             {
+                // Dropped: backtick, control, and format characters including the astral Unicode tag block U+E0000-E007F.
                 continue;
             }
             else
             {
-                builder.Append(ch);
+                builder.Append(rune.ToString());
             }
         }
 
