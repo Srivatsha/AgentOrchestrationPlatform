@@ -58,7 +58,8 @@ public static class QueueTerminalReader
 
     /// <summary>Reads the declared result, fields and Business failure out of a finished run's recorded output.</summary>
     /// <param name="runOutputJson">The run's recorded output (the Runner's WorkflowRunOutput JSON).</param>
-    /// <param name="filter">The shared run-text redaction filter, or null.</param>
+    /// <param name="filter">The shared run-text redaction filter (applied to the failure message), or null.</param>
+    /// <param name="dataFilter">The secrets-only filter for the item data (declared result and reporting fields; emails kept), or null to use <paramref name="filter"/> for them too.</param>
     /// <returns>The reading; every member empty when nothing was declared.</returns>
     /// <remarks>
     /// Steps:
@@ -70,8 +71,9 @@ public static class QueueTerminalReader
     /// 4. Failure: reasonCode must match ^[A-Z0-9_]{1,50}$ and errorMessage must be a string; a bad code falls back to BUSINESS_FAILED and a bad or missing message to a plain default; the
     ///    message is redacted, cleaned and cut at 500 characters.
     /// </remarks>
-    public static QueueTerminalReading Read(string? runOutputJson, Func<string, string>? filter)
+    public static QueueTerminalReading Read(string? runOutputJson, Func<string, string>? filter, Func<string, string>? dataFilter = null)
     {
+        var itemDataFilter = dataFilter ?? filter;
         var none = new QueueTerminalReading(new QueueItemResultReading(null, null), null, null, null, null);
         if (!TryGetTerminalObject(runOutputJson, out var terminal))
         {
@@ -86,12 +88,12 @@ public static class QueueTerminalReader
                 return none;
             }
 
-            var result = QueueResultReader.Read(runOutputJson, filter);
+            var result = QueueResultReader.Read(runOutputJson, itemDataFilter);
             string? fieldsJson = null;
             string? fieldsError = null;
             if (TryGet(root, FieldsMember, out var fields))
             {
-                fieldsJson = CleanFields(fields, filter);
+                fieldsJson = CleanFields(fields, itemDataFilter);
                 if (fieldsJson is null)
                 {
                     fieldsError = FieldsInvalid;

@@ -52,10 +52,18 @@ public sealed class TerminalNodeExecutor : INodeExecutor
     public const int MaxErrorMessageLength = 500;
 
     private readonly Func<string, string>? _redact;
+    private readonly Func<string, string>? _redactData;
 
     /// <summary>Creates the executor.</summary>
-    /// <param name="redaction">The shared run-text redaction filter applied to the error message and to text fields, or null for none.</param>
-    public TerminalNodeExecutor(IRedactionFilter? redaction = null) => _redact = redaction is null ? null : redaction.Redact;
+    /// <param name="redaction">The full run-text redaction filter applied to the error message (and to text fields when no secrets-only filter is supplied), or null for none.</param>
+    /// <param name="dataRedaction">The secrets-only filter for queue item data (emails kept, secrets masked); used for the reporting fields.</param>
+    /// <remarks>Steps: the error message always uses the full filter; the reporting fields use the secrets-only filter when present, else the full one, else none.</remarks>
+    public TerminalNodeExecutor(IRedactionFilter? redaction = null, ISecretsOnlyRedactionFilter? dataRedaction = null)
+    {
+        _redact = redaction is null ? null : redaction.Redact;
+        IRedactionFilter? data = dataRedaction ?? redaction;
+        _redactData = data is null ? null : data.Redact;
+    }
 
     /// <inheritdoc/>
     public bool CanHandle(string nodeType) => string.Equals(nodeType, NodeType, StringComparison.Ordinal);
@@ -150,7 +158,7 @@ public sealed class TerminalNodeExecutor : INodeExecutor
                 : $"The End step's reporting field \"{unresolvedField}\" has no value.");
         }
 
-        if (!QueueFieldsPayload.TryBuild(resolvedList, _redact, out _, out var valuesJson, out var badField))
+        if (!QueueFieldsPayload.TryBuild(resolvedList, _redactData, out _, out var valuesJson, out var badField))
         {
             return (null, badField is null
                 ? "The End step's Reporting fields are not valid (at most 30; names use letters, digits and underscore)."

@@ -81,6 +81,29 @@ public sealed class QueueDispatchRuleTests
         Assert.Equal("{\"item\":1}", payload.GetProperty("c").GetString());
     }
 
+    // ---------------------------------------------------------------- mapper: item data keeps emails, masks secrets (owner decision 2026-11-29)
+
+    /// <summary>The declared result and the reporting fields keep an email address and still mask a bearer token and an API key; the Business failure message keeps the full filter (email masked).</summary>
+    [Fact]
+    public void Mapper_ItemData_KeepsEmails_MasksSecrets_MessageUsesFullFilter()
+    {
+        var full = new AgentPlatform.Observability.Application.Services.DefaultRedactionFilter();
+        var secretsOnly = new AgentPlatform.Observability.Application.Services.SecretsOnlyRedactionFilter();
+        var terminal = "{\"queueDeclared\":true,\"queueItemResult\":{\"email\":\"ann.lee@example.com\",\"auth\":\"Bearer abcdefghijklmnop1234\",\"key\":\"sk-abcdefghijklmnopqrstuvwx\"},"
+            + "\"queueItemFields\":{\"contact\":\"ann.lee@example.com\",\"tok\":\"token=abcdefghijklmnop1234\"},"
+            + "\"queueFailure\":{\"reasonCode\":\"NO_PO\",\"errorMessage\":\"Ask ann.lee@example.com\"}}";
+        var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput(terminal, succeeded: false)), full.Redact, secretsOnly.Redact);
+        Assert.False(outcome.Succeeded);
+        var output = outcome.OutputJson!;
+        using var doc = JsonDocument.Parse(output);
+        Assert.Equal("ann.lee@example.com", doc.RootElement.GetProperty("result").GetProperty("email").GetString());
+        Assert.Equal("ann.lee@example.com", doc.RootElement.GetProperty("fields").GetProperty("contact").GetString());
+        Assert.DoesNotContain("REDACTED_EMAIL", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("abcdefghijklmnop1234", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-abcdefghijklmnopqrstuvwx", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("ann.lee@example.com", (outcome.ErrorMessage ?? string.Empty) + (outcome.FailureMessage ?? string.Empty), StringComparison.Ordinal);
+    }
+
     // ---------------------------------------------------------------- mapper: declared result
 
     /// <summary>The declared result is stored under "result" in the new OutputData shape (v 1, outcome Successful).</summary>

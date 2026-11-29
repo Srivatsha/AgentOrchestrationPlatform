@@ -91,8 +91,24 @@ public sealed partial class DefaultRedactionFilter : IRedactionFilter
             return content;
         }
 
-        var redacted = EmailPattern().Replace(content, "[REDACTED_EMAIL]");
-        redacted = JwtPattern().Replace(redacted, "[REDACTED_SECRET]");
+        return RedactSecrets(EmailPattern().Replace(content, "[REDACTED_EMAIL]"));
+    }
+
+    /// <summary>
+    /// Applies only the secret and card-number patterns (everything in <see cref="Redact"/> except the email step).
+    /// Used by <see cref="SecretsOnlyRedactionFilter"/> for queue item data, where email addresses are kept.
+    /// </summary>
+    /// <param name="content">The raw text to scan. Null or empty returns unchanged.</param>
+    /// <returns>The text with secrets replaced.</returns>
+    /// <remarks>Steps: run the JWT, provider key, URL secret, assignment, bearer, basic and card patterns in the order Redact uses them.</remarks>
+    public string RedactSecrets(string content)
+    {
+        if (string.IsNullOrEmpty(content))
+        {
+            return content;
+        }
+
+        var redacted = JwtPattern().Replace(content, "[REDACTED_SECRET]");
         redacted = ProviderKeyPattern().Replace(redacted, "[REDACTED_SECRET]");
         redacted = QuerySecretPattern().Replace(redacted, "$1[REDACTED_SECRET]");
         redacted = SecretAssignmentPattern().Replace(redacted, "$1: [REDACTED_SECRET]");

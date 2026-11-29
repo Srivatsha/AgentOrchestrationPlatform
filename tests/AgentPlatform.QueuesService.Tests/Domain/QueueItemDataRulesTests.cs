@@ -38,9 +38,14 @@ public sealed class QueueItemDataRulesTests
 
     /// <summary>A wrong type is refused and names the field, never the value; an unknown type does the same.</summary>
     [Theory]
-    [InlineData("number", "\"12\"")]
+    [InlineData("number", "\"twelve\"")]
+    [InlineData("number", "\"NaN\"")]
+    [InlineData("number", "\"Infinity\"")]
+    [InlineData("number", "\"-Infinity\"")]
+    [InlineData("number", "\"1e999\"")]
+    [InlineData("number", "\"1,5\"")]
     [InlineData("number", "true")]
-    [InlineData("boolean", "\"true\"")]
+    [InlineData("boolean", "\"maybe\"")]
     [InlineData("boolean", "1")]
     [InlineData("text", "5")]
     [InlineData("text", "null")]
@@ -54,6 +59,61 @@ public sealed class QueueItemDataRulesTests
         Assert.True(check.Invalid);
         Assert.Equal("amount", check.FieldName);
         Assert.DoesNotContain(valueJson.Trim('"'), check.FieldName, StringComparison.Ordinal);
+    }
+
+    /// <summary>A number field reads text with the invariant culture and stores the typed JSON number.</summary>
+    [Theory]
+    [InlineData("12.5", "12.5")]
+    [InlineData("-3", "-3")]
+    [InlineData("1e3", "1000")]
+    [InlineData(" 7 ", "7")]
+    public void Fields_NumberReadsFromText(string text, string stored)
+    {
+        var check = QueueFieldRules.Validate(new[] { F("amount", "number", JsonSerializer.Serialize(text)) }, null);
+        Assert.False(check.Invalid);
+        Assert.Equal("{\"amount\":" + stored + "}", QueueFieldRules.ToJsonObject(check.Fields));
+    }
+
+    /// <summary>A boolean field reads true/false/yes/no in any case and stores the typed JSON boolean.</summary>
+    [Theory]
+    [InlineData("true", "true")]
+    [InlineData("FALSE", "false")]
+    [InlineData("Yes", "true")]
+    [InlineData("no", "false")]
+    public void Fields_BooleanReadsFromText(string text, string stored)
+    {
+        var check = QueueFieldRules.Validate(new[] { F("paid", "boolean", JsonSerializer.Serialize(text)) }, null);
+        Assert.False(check.Invalid);
+        Assert.Equal("{\"paid\":" + stored + "}", QueueFieldRules.ToJsonObject(check.Fields));
+    }
+
+    /// <summary>Empty or blank text is refused for a number and a boolean, naming the field.</summary>
+    [Fact]
+    public void Fields_EmptyTextIsRefusedForNumberAndBoolean()
+    {
+        Assert.Equal("n", QueueFieldRules.Validate(new[] { F("n", "number", "\"\"") }, null).FieldName);
+        Assert.Equal("b", QueueFieldRules.Validate(new[] { F("b", "boolean", "\"  \"") }, null).FieldName);
+    }
+
+    /// <summary>A date field still reads only the two date formats (text that is not a date is refused naming the field).</summary>
+    [Fact]
+    public void Fields_DateFromTextStaysStrict()
+    {
+        Assert.False(QueueFieldRules.Validate(new[] { F("due", "date", "\"2026-12-01\"") }, null).Invalid);
+        Assert.True(QueueFieldRules.Validate(new[] { F("due", "date", "\"tomorrow\"") }, null).Invalid);
+    }
+
+    /// <summary>A CSV-style row of text cells (every value a string) validates against typed fields and stores typed values.</summary>
+    [Fact]
+    public void Fields_CsvStyleTextColumnsFlowThrough()
+    {
+        var check = QueueFieldRules.Validate(
+            new[] { F("invoice", "text", "\"INV-9\""), F("amount", "number", "\"1250.75\""), F("due", "date", "\"2026-12-31\""), F("approved", "boolean", "\"yes\"") }, null);
+        Assert.False(check.Invalid);
+        Assert.Equal("{\"invoice\":\"INV-9\",\"amount\":1250.75,\"due\":\"2026-12-31\",\"approved\":true}", QueueFieldRules.ToJsonObject(check.Fields));
+        var bad = QueueFieldRules.Validate(new[] { F("amount", "number", "\"n/a\"") }, null);
+        Assert.True(bad.Invalid);
+        Assert.Equal("amount", bad.FieldName);
     }
 
     /// <summary>More than 30 fields, an unsafe name (no name is shown) and a repeated name are refused.</summary>
@@ -166,6 +226,10 @@ public sealed class QueueItemDataRulesTests
     }
 
     // ---------------------------------------------------------------- csv
+
+    /// <summary>An email address in stored item data reaches the CSV export as written (the export masks nothing; owner decision 2026-11-29).</summary>
+    [Fact]
+    public void Csv_Cell_KeepsAnEmailAddress() => Assert.Equal("\"ann.lee@example.com\"", QueueCsv.Cell("ann.lee@example.com"));
 
     /// <summary>Every cell is quoted, quotes are doubled, and a cell starting with = + - @ tab or CR gets a leading single quote.</summary>
     [Theory]

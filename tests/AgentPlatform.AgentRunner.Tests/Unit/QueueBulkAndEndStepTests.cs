@@ -312,7 +312,10 @@ public sealed class QueueBulkAndEndStepTests
     [InlineData("date", "\"2026-11-28\"", true)]
     [InlineData("date", "\"28/11/2026\"", false)]
     [InlineData("boolean", "true", true)]
-    [InlineData("boolean", "\"true\"", false)]
+    [InlineData("boolean", "\"true\"", true)]
+    [InlineData("boolean", "\"maybe\"", false)]
+    [InlineData("number", "\"12.5\"", true)]
+    [InlineData("number", "\"abc\"", false)]
     [InlineData("text", "5", false)]
     public async Task Single_FieldTypes_AreEnforced(string type, string valueJson, bool valid)
     {
@@ -368,6 +371,71 @@ public sealed class QueueBulkAndEndStepTests
         Assert.Contains("pay [REDACTED] now", sent, StringComparison.Ordinal);
         using var fields = JsonDocument.Parse(sent);
         Assert.Equal(3, fields.RootElement[1].GetProperty("value").GetInt32());
+    }
+
+    /// <summary>A CSV-style bulk (every row value is text) fills number, boolean and date fields and sends the typed values (owner fix 2).</summary>
+    [Fact]
+    public async Task Bulk_CsvTextColumns_FlowIntoTypedFields()
+    {
+        var list = "[{\"name\":\"amount\",\"value\":\"{{item.Amount}}\",\"type\":\"number\"},{\"name\":\"paid\",\"value\":\"{{item.Paid}}\",\"type\":\"boolean\"},{\"name\":\"due\",\"value\":\"{{item.Due}}\",\"type\":\"date\"}]";
+        var (result, client) = await RunBulkAsync(BulkProperties(("ReportingFields", list)), "[{\"Invoice\":\"A\",\"Amount\":\"12.5\",\"Paid\":\"Yes\",\"Due\":\"2026-12-01\"},{\"Invoice\":\"B\",\"Amount\":\"-3\",\"Paid\":\"false\",\"Due\":\"2026-12-02\"}]");
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        using var first = JsonDocument.Parse(client.Bulks.Single().Items[0].FieldsJson);
+        Assert.Equal(12.5, first.RootElement[0].GetProperty("value").GetDouble());
+        Assert.Equal(JsonValueKind.True, first.RootElement[1].GetProperty("value").ValueKind);
+        using var second = JsonDocument.Parse(client.Bulks.Single().Items[1].FieldsJson);
+        Assert.Equal(-3, second.RootElement[0].GetProperty("value").GetDouble());
+        Assert.Equal(JsonValueKind.False, second.RootElement[1].GetProperty("value").ValueKind);
+    }
+
+    /// <summary>A bulk text cell that cannot be read as its type still fails naming the field and row.</summary>
+    [Fact]
+    public async Task Bulk_CsvTextThatCannotBeRead_StillNamesFieldAndRow()
+    {
+        var (result, client) = await RunBulkAsync(BulkProperties(("ReportingFields", AmountField)), "[{\"Invoice\":\"A\",\"Amount\":\"1\",\"Note\":\"ok\"},{\"Invoice\":\"B\",\"Amount\":\"n/a\",\"Note\":\"ok\"}]");
+        Assert.Equal(NodeExecutionStatus.Failed, result.Status);
+        Assert.Equal("QUEUE_FIELD_INVALID: Bulk: row 2: the reporting field \"amount\" has the wrong type or is too long. Nothing was added.", result.ErrorMessage);
+        Assert.Empty(client.Bulks);
+    }
+
+    /// <summary>Queue item data keeps an email address and still masks a bearer token and an API key (owner decision 2026-11-29): the secrets-only filter wins over the full one.</summary>
+    [Fact]
+    public async Task Single_Fields_KeepEmail_ButMaskSecrets()
+    {
+        var client = new FakeClient();
+        var properties = new Dictionary<string, string>
+        {
+            ["QueueId"] = Queue.ToString(),
+            ["Content"] = "{\"a\":1}",
+            ["ReportingFields"] = "[{\"name\":\"contact\",\"value\":\"ann.lee@example.com\",\"type\":\"text\"},{\"name\":\"auth\",\"value\":\"Authorization: Bearer abcdefghijklmnop1234\",\"type\":\"text\"},{\"name\":\"key\",\"value\":\"use sk-abcdefghijklmnopqrstuvwx now\",\"type\":\"text\"}]",
+        };
+        var result = await new AddToQueueNodeExecutor(client, new AgentPlatform.Observability.Application.Services.DefaultRedactionFilter(), new AgentPlatform.Observability.Application.Services.SecretsOnlyRedactionFilter())
+            .ExecuteAsync(Context("queue.add_item", "add1", 1, properties), CancellationToken.None);
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        var sent = client.Adds.Single().FieldsJson!;
+        Assert.Contains("ann.lee@example.com", sent, StringComparison.Ordinal);
+        Assert.DoesNotContain("REDACTED_EMAIL", sent, StringComparison.Ordinal);
+        Assert.DoesNotContain("abcdefghijklmnop1234", sent, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-abcdefghijklmnopqrstuvwx", sent, StringComparison.Ordinal);
+    }
+
+    /// <summary>An End step keeps an email in its reporting fields and still masks a token there, while its error message keeps the full filter (email masked).</summary>
+    [Fact]
+    public async Task End_Fields_KeepEmail_ButErrorMessageUsesTheFullFilter()
+    {
+        var properties = new Dictionary<string, string>
+        {
+            ["Outcome"] = "Failed",
+            ["ReportingFields"] = "[{\"name\":\"contact\",\"value\":\"ann.lee@example.com\",\"type\":\"text\"},{\"name\":\"tok\",\"value\":\"token=abcdefghijklmnop1234\",\"type\":\"text\"}]",
+            ["ErrorMessage"] = "Ask ann.lee@example.com",
+        };
+        var result = await new TerminalNodeExecutor(new AgentPlatform.Observability.Application.Services.DefaultRedactionFilter(), new AgentPlatform.Observability.Application.Services.SecretsOnlyRedactionFilter())
+            .ExecuteAsync(Context("terminal", "end", 1, properties), CancellationToken.None);
+        var output = result.OutputPayloadJson!;
+        using var document = JsonDocument.Parse(output);
+        Assert.Equal("ann.lee@example.com", document.RootElement.GetProperty("queueItemFields").GetProperty("contact").GetString());
+        Assert.DoesNotContain("abcdefghijklmnop1234", output, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED_EMAIL]", document.RootElement.GetProperty("queueFailure").GetProperty("errorMessage").GetString(), StringComparison.Ordinal);
     }
 
     /// <summary>Redaction also applies to bulk rows.</summary>

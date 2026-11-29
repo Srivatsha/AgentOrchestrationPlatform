@@ -83,6 +83,7 @@ public static class QueueOutcomeMapper
     /// <summary>Maps one finished run.</summary>
     /// <param name="run">The finished run with what the Runner recorded.</param>
     /// <param name="sharedFilter">The shared run-text redaction filter (applied before the local error-text rules); optional.</param>
+    /// <param name="dataFilter">The secrets-only filter for the item data (result and reporting fields; emails kept); optional, falls back to <paramref name="sharedFilter"/>.</param>
     /// <returns>The outcome.</returns>
     /// <remarks>
     /// Steps:
@@ -94,11 +95,11 @@ public static class QueueOutcomeMapper
     /// 4. Cancelled with CancelReason ApprovalRejected is a Business failure APPROVAL_REJECTED; not retried. Any other Cancelled is outcome Cancelled (no category); not retried.
     /// 5. Everything else is a System failure with a platform reason code and the sanitized recorded text; retried as before.
     /// </remarks>
-    public static QueueOutcome Map(FinishedItemRun run, Func<string, string>? sharedFilter = null)
+    public static QueueOutcome Map(FinishedItemRun run, Func<string, string>? sharedFilter = null, Func<string, string>? dataFilter = null)
     {
         ArgumentNullException.ThrowIfNull(run);
         var output = ReadOutput(run.OutputPayloadJson);
-        var terminal = QueueTerminalReader.Read(run.OutputPayloadJson, sharedFilter);
+        var terminal = QueueTerminalReader.Read(run.OutputPayloadJson, sharedFilter, dataFilter);
         var lastStep = SafeStep(output.FinalNodeId);
 
         if (string.Equals(run.RunStatus, "Completed", StringComparison.Ordinal) && output.Succeeded != false)

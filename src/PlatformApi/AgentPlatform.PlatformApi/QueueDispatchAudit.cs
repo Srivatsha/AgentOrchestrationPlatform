@@ -192,16 +192,16 @@ public sealed class QueueDispatchAuditAdapter : IQueueDispatchAudit
     }
 }
 
-/// <summary>Gives the queue dispatch service the shared run-text redaction filter (the Gateway's seam over the Observability filter) for the text reporting fields of an item.</summary>
+/// <summary>Gives the queue dispatch service and the queue consumer the SECRETS-ONLY redaction filter for queue item data (owner decision 2026-11-29: emails and other personal data are kept, secrets and tokens are masked). Used only for item data, never for logs, telemetry, prompts or run step details.</summary>
 public sealed class QueueTextRedactorAdapter : IQueueTextRedactor
 {
-    private readonly AgentPlatform.WebApiGateway.Application.Interfaces.IRunTextRedactionFilter _filter;
+    private readonly AgentPlatform.Observability.Application.Interfaces.ISecretsOnlyRedactionFilter _filter;
 
     /// <summary>Creates the adapter.</summary>
-    /// <param name="filter">The shared filter.</param>
-    public QueueTextRedactorAdapter(AgentPlatform.WebApiGateway.Application.Interfaces.IRunTextRedactionFilter filter) => _filter = filter;
+    /// <param name="filter">The secrets-only filter.</param>
+    public QueueTextRedactorAdapter(AgentPlatform.Observability.Application.Interfaces.ISecretsOnlyRedactionFilter filter) => _filter = filter;
 
     /// <inheritdoc/>
-    /// <remarks>Steps: pass the text through the shared filter unchanged in any other way (no pattern of its own).</remarks>
+    /// <remarks>Steps: pass the text through the secrets-only filter (no pattern of its own).</remarks>
     public string Redact(string text) => _filter.Redact(text);
 }

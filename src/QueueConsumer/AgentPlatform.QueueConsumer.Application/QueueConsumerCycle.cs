@@ -37,6 +37,7 @@ public sealed class QueueConsumerCycle
     private readonly IRunEngineRecovery _engine;
     private readonly IQueueConsumerAudit _audit;
     private readonly Func<string, string>? _redact;
+    private readonly Func<string, string>? _redactData;
     private readonly IQueueItemRunStartHook? _startHook;
     private readonly IQueueRunFactsReader? _facts;
     private readonly IQueueItemHistoryStore? _history;
@@ -60,6 +61,7 @@ public sealed class QueueConsumerCycle
     /// <param name="startHook">The host's pre-dispatch hook (email attachment grant); null when the host has none.</param>
     /// <param name="facts">Reads the version and approvals of a run for the item's attempts history (build-queue-dispatch); null in a host without it (no history is written).</param>
     /// <param name="history">Writes the item's AttemptsData; null in a host without it.</param>
+    /// <param name="dataRedactor">The secrets-only redactor for item data (result and reporting fields; emails kept); null falls back to the full filter.</param>
     public QueueConsumerCycle(
         IQueueTriggerSource triggers,
         IQueueConsumerScope scope,
@@ -75,7 +77,8 @@ public sealed class QueueConsumerCycle
         IRunTextRedactionFilter? redactionFilter = null,
         IQueueItemRunStartHook? startHook = null,
         IQueueRunFactsReader? facts = null,
-        IQueueItemHistoryStore? history = null)
+        IQueueItemHistoryStore? history = null,
+        IQueueTextRedactor? dataRedactor = null)
     {
         _facts = facts;
         _history = history;
@@ -92,6 +95,7 @@ public sealed class QueueConsumerCycle
         _options = options;
         _logger = logger;
         _redact = redactionFilter is null ? null : redactionFilter.Redact;
+        _redactData = dataRedactor is null ? null : dataRedactor.Redact;
     }
 
     /// <summary>Runs one full cycle. Each step is isolated: a failure in one is logged and the next still runs.</summary>
@@ -138,7 +142,7 @@ public sealed class QueueConsumerCycle
         foreach (var run in finished)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var outcome = QueueOutcomeMapper.Map(run, _redact);
+            var outcome = QueueOutcomeMapper.Map(run, _redact, _redactData);
             try
             {
                 var (applied, willRetry) = await _scope.RunAsync(run.TenantId, async services =>

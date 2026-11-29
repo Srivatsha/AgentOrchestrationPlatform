@@ -290,11 +290,12 @@ public sealed class QueueStepNodeExecutorTests
         var failedOutcome = await executor.ExecuteAsync(Ctx(("Outcome", "Failed"), ("Result", "{\"entry\":\"E1\"}")), CancellationToken.None);
         Assert.Equal(NodeExecutionStatus.Failed, failedOutcome.Status);
         Assert.Null(failedOutcome.ErrorCategory);
-        Assert.Equal("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E1\"}}", failedOutcome.OutputPayloadJson);
+        // Owner fix B (2026-11-28): a Failed end always declares its failure (default reason BUSINESS_FAILED).
+        Assert.Equal("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E1\"},\"queueFailure\":{\"reasonCode\":\"BUSINESS_FAILED\"}}", failedOutcome.OutputPayloadJson);
 
         var failedPlain = await executor.ExecuteAsync(Ctx(("Outcome", "Failed")), CancellationToken.None);
         Assert.Equal(NodeExecutionStatus.Failed, failedPlain.Status);
-        Assert.Equal("{\"result\":{\"agent\":true}}", failedPlain.OutputPayloadJson);
+        Assert.Equal("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"BUSINESS_FAILED\"}}", failedPlain.OutputPayloadJson);
 
         foreach (var bad in new[] { "[1]", "5", "not json", "{\"a\":\"{{input.x}}\"}" })
         {

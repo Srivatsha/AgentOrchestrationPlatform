@@ -4,7 +4,9 @@
 // output fields written to OutputData when its run ends. No I/O, no clock.
 //   Count   at most 30 per item.
 //   Name    ^[A-Za-z0-9_]{1,64}$ and unique within the item (the CSV export turns each name into a column).
-//   Types   text (a JSON string, at most 400 characters), number (a finite JSON number), date (a JSON string, yyyy-MM-dd or a UTC ISO date-time ending in Z), boolean (true or false).
+//   Types   text (a JSON string, at most 400 characters), number (a finite JSON number, or text that reads as one), date (a JSON string, yyyy-MM-dd or a UTC ISO date-time ending in Z), boolean (true or false, or text that reads as one).
+//           Typed fields accept text that reads as the declared type (owner fix 2, 2026-11-29), so a CSV text column flows through: number from text parsed with the invariant culture ("12.5", "-3", "1e3"; NaN, Infinity and empty are refused),
+//           boolean from "true"/"false"/"yes"/"no" in any case. The stored value is the normalised typed JSON value, never the text.
 // A wrong type is a refusal that names the FIELD (its name is safe text by the name rule) and never the value.
 
 using System.Globalization;
@@ -110,7 +112,7 @@ public static class QueueFieldRules
     /// 1. Refuse more than 30 fields (no field named).
     /// 2. For each field: refuse an unsafe name (no name shown) or a repeated name.
     /// 3. Refuse an unknown type, then a value whose JSON kind or format does not fit the type (the field is named).
-    /// 4. Clean text values (redact, remove control and bidi characters) and cut them at 400 characters; numbers and booleans pass as they are; dates must parse as yyyy-MM-dd or a UTC ISO date-time and are kept as written.
+    /// 4. Clean text values (redact, remove control and bidi characters) and cut them at 400 characters; numbers and booleans pass as JSON values, or are read from text (invariant culture; yes/no) and stored as the typed JSON value; dates must parse as yyyy-MM-dd or a UTC ISO date-time and are kept as written.
     /// </remarks>
     public static QueueFieldCheck Validate(IReadOnlyList<QueueReportingField>? fields, Func<string, string>? redact)
     {
@@ -199,6 +201,71 @@ public static class QueueFieldRules
                 return true;
             }
 
+            case QueueFieldType.Number when value.ValueKind == JsonValueKind.String:
+                if (!TryReadNumberText(value.GetString(), out var parsed))
+                {
+                    return false;
+                }
+
+                using (var numberDocument = JsonDocument.Parse(JsonSerializer.Serialize(parsed)))
+                {
+                    normalised = numberDocument.RootElement.Clone();
+                }
+
+                return true;
+
+            case QueueFieldType.Boolean when value.ValueKind == JsonValueKind.String:
+                if (!TryReadBooleanText(value.GetString(), out var flag))
+                {
+                    return false;
+                }
+
+                using (var flagDocument = JsonDocument.Parse(flag ? "true" : "false"))
+                {
+                    normalised = flagDocument.RootElement.Clone();
+                }
+
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>Reads text as a finite number with the invariant culture.</summary>
+    /// <param name="text">The text (surrounding white space is ignored).</param>
+    /// <param name="number">The number.</param>
+    /// <returns>True for a finite number such as 12.5, -3 or 1e3; false for empty text, NaN, Infinity or anything else.</returns>
+    /// <remarks>Steps: trim; refuse empty; parse with NumberStyles.Float (no thousands separators) and the invariant culture; refuse NaN and infinities (including overflow).</remarks>
+    private static bool TryReadNumberText(string? text, out double number)
+    {
+        number = 0;
+        var trimmed = text?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return false;
+        }
+
+        return double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out number) && !double.IsNaN(number) && !double.IsInfinity(number);
+    }
+
+    /// <summary>Reads text as a boolean.</summary>
+    /// <param name="text">The text (surrounding white space is ignored).</param>
+    /// <param name="value">The boolean.</param>
+    /// <returns>True for true/false/yes/no in any case; false for anything else.</returns>
+    /// <remarks>Steps: trim and lower-case with the invariant culture; map true and yes to true, false and no to false; refuse the rest.</remarks>
+    private static bool TryReadBooleanText(string? text, out bool value)
+    {
+        value = false;
+        switch (text?.Trim().ToLowerInvariant())
+        {
+            case "true":
+            case "yes":
+                value = true;
+                return true;
+            case "false":
+            case "no":
+                return true;
             default:
                 return false;
         }

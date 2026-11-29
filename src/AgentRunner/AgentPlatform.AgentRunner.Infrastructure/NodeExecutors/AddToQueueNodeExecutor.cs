@@ -43,11 +43,14 @@ public sealed class AddToQueueNodeExecutor : INodeExecutor
 
     /// <summary>Creates the executor.</summary>
     /// <param name="client">The Platform API client.</param>
-    /// <param name="redaction">The shared run-text redaction filter applied to reporting field text (the server redacts again), or null for none.</param>
-    public AddToQueueNodeExecutor(IQueueDispatchClient client, IRedactionFilter? redaction = null)
+    /// <param name="redaction">The full run-text redaction filter; used for reporting field text only when no secrets-only filter is supplied (fail-safe fallback), or null for none.</param>
+    /// <param name="dataRedaction">The secrets-only filter for queue item data (emails are kept, secrets masked); preferred over <paramref name="redaction"/> for reporting field text. The server redacts again with the same kind of filter.</param>
+    /// <remarks>Steps: the reporting-field redactor is the secrets-only filter when present, else the full filter, else none.</remarks>
+    public AddToQueueNodeExecutor(IQueueDispatchClient client, IRedactionFilter? redaction = null, ISecretsOnlyRedactionFilter? dataRedaction = null)
     {
         _client = client;
-        _redact = redaction is null ? null : redaction.Redact;
+        IRedactionFilter? effective = dataRedaction ?? redaction;
+        _redact = effective is null ? null : effective.Redact;
     }
 
     /// <inheritdoc />
