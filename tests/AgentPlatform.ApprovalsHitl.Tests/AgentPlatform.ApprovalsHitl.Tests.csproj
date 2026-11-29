@@ -36,6 +36,8 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\FixedTestData.cs" Link="TestSupport\FixedTestData.cs" />
+    <EmbeddedResource Include="..\Shared\FixedTestData.sql" LogicalName="FixedTestData.sql" />
     <Compile Include="..\Shared\MassMembershipSeed.cs" Link="TestSupport\MassMembershipSeed.cs" />
     <Compile Include="..\Shared\BackgroundServicesOffForTests.cs" Link="TestSupport\BackgroundServicesOffForTests.cs" />
   </ItemGroup>

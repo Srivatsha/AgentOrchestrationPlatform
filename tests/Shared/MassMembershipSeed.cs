@@ -2,10 +2,11 @@
 // Shared test seeding for the "no parameter ceiling" proofs (build-membership-hardening). SQL Server fails a
 // command that binds more than about 2,100 parameters, so a membership-filtered list that bound one parameter
 // per accessible project returned a 500 for a user in about 2,000 or more projects. Every test project that proves
-// a list site is safe links this file (see its csproj) and seeds a throwaway tenant whose user is a member of
-// MemberProjectCount projects (above the ceiling) plus one project the user is NOT a member of. Rows are written
-// with set-based INSERT ... SELECT statements (a few round trips, not thousands), and removed set-based afterwards.
-// Callers add their own dependent rows (workflows, runs, tasks) and must delete those before calling CleanupAsync.
+// a list site is safe links this file and FixedTestData.cs (see its csproj) and seeds, inside a FIXED test tenant, projects that a fixed user is a member of:
+// MemberProjectCount projects (above the ceiling) plus one project the user is NOT a member of. Since queue step 16 (owner 2026-11-29) nothing inserts a tenant
+// or a user: CreateAsync holds the cross-process lock of Test Isolation (or of Test Settings when the persona is Approver, the only fixed Approver being there) from
+// FixedTestData.LockAsync until CleanupAsync, and uses that tenant's fixed users. Rows are written with set-based INSERT ... SELECT statements (a few round trips,
+// not thousands), and removed set-based afterwards. Callers add their own dependent rows (workflows, runs, tasks) and must delete those before calling CleanupAsync.
 
 using Microsoft.Data.SqlClient;
 
@@ -17,7 +18,7 @@ internal sealed class MassMembershipSeed
 
     private readonly string _connectionString;
 
-    private bool _ownsTenant;
+    private FixedTestData.LockScope? _lock;
 
     private MassMembershipSeed(string connectionString, Guid tenantId, Guid createdBy, IReadOnlyList<Guid> memberProjectIds, Guid nonMemberProjectId)
     {
@@ -40,42 +41,49 @@ internal sealed class MassMembershipSeed
     /// <summary>One project of the same tenant that none of the seeded users belongs to.</summary>
     public Guid NonMemberProjectId { get; }
 
-    /// <summary>Creates the tenant, a creator user, the projects, and one member row per project for each listed user.</summary>
+    /// <summary>Takes the lock of a fixed tenant and seeds the projects and one member row per project for the fixed user of each listed persona.</summary>
     /// <param name="connectionString">The test database connection string.</param>
-    /// <param name="memberPersonas">The persona names (tenancy.Roles.Name) to create one member user for each; each user is a member of every member project.</param>
+    /// <param name="memberPersonas">The persona names (tenancy.Roles.Name) of the member users: "Project Owner", "Author" or "Admin" map to the Test Isolation users, "Approver" to the Test Settings Approver; each user is a member of every member project.</param>
     /// <returns>The seed and the member users by persona name.</returns>
+    /// <exception cref="ArgumentException">A persona has no fixed user, or the personas span the two tenants.</exception>
     /// <remarks>
     /// Steps:
-    /// 1. Insert the tenant and a creator user (with its TenantUsers row).
-    /// 2. Insert one user per requested persona (with TenantUsers rows).
+    /// 1. Choose the tenant: Test Settings when "Approver" is requested, otherwise Test Isolation; map each persona to that tenant's fixed user (the creator is the tenant's fixed Admin).
+    /// 2. Take the tenant's cross-process lock (FixedTestData.LockAsync resets the tenant, so no projects are left from an earlier run); it is held until <see cref="CleanupAsync"/>.
     /// 3. Insert MemberProjectCount member projects plus one non-member project in a single set-based statement (numbers from a cross join).
     /// 4. Insert a member row for every (user, member project) pair in one set-based statement, carrying the user's persona.
-    /// 5. Read the project ids back by name prefix.
+    /// 5. Read the project ids back by name prefix; release the lock if seeding failed.
     /// </remarks>
     public static async Task<(MassMembershipSeed Seed, IReadOnlyDictionary<string, Guid> Users)> CreateAsync(string connectionString, params string[] memberPersonas)
     {
-        var tenantId = Guid.NewGuid();
-        var creator = Guid.NewGuid();
-        var users = memberPersonas.ToDictionary(p => p, _ => Guid.NewGuid());
-
-        await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync();
-
-        await ExecAsync(connection, "INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion, CreatedAt) VALUES (@T, @N, 'us-dev', SYSUTCDATETIME());",
-            ("@T", tenantId), ("@N", "MassMembership " + tenantId.ToString("N")));
-
-        foreach (var userId in users.Values.Append(creator))
+        var useSettings = memberPersonas.Contains(FixedTestData.Personas.Approver);
+        var tenantId = useSettings ? FixedTestData.TestSettings : FixedTestData.TestIsolation;
+        var creator = useSettings ? FixedTestData.Users.SettingsAdmin : FixedTestData.Users.IsolationAdmin;
+        var users = new Dictionary<string, Guid>();
+        foreach (var persona in memberPersonas)
         {
-            await ExecAsync(connection, @"
-                INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
-                VALUES (@U, @E, @S, 'Mass membership user', SYSUTCDATETIME());
-                INSERT INTO tenancy.TenantUsers (TenantId, UserId, JoinedAt) VALUES (@T, @U, SYSUTCDATETIME());",
-                ("@U", userId), ("@E", $"mass-{userId:N}@example.com"), ("@S", $"mass-subject-{userId:N}"), ("@T", tenantId));
+            users[persona] = persona switch
+            {
+                FixedTestData.Personas.Approver => FixedTestData.Users.SettingsApprover,
+                FixedTestData.Personas.ProjectOwner when !useSettings => FixedTestData.Users.IsolationProjectOwner,
+                FixedTestData.Personas.Author when !useSettings => FixedTestData.Users.IsolationAuthor,
+                FixedTestData.Personas.Admin when !useSettings => FixedTestData.Users.IsolationAdmin,
+                _ => throw new ArgumentException($"No fixed user holds persona '{persona}' in the tenant chosen for this seed.", nameof(memberPersonas)),
+            };
         }
 
-        var seed = await SeedProjectsAsync(connectionString, tenantId, creator, users).ConfigureAwait(false);
-        seed._ownsTenant = true;
-        return (seed, users);
+        var tenantLock = await FixedTestData.LockAsync(tenantId).ConfigureAwait(false);
+        try
+        {
+            var seed = await SeedProjectsAsync(connectionString, tenantId, creator, users).ConfigureAwait(false);
+            seed._lock = tenantLock;
+            return (seed, users);
+        }
+        catch
+        {
+            await tenantLock.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     /// <summary>Seeds the projects and member rows for users that already exist (for a test that already has a tenant with persona grants).</summary>
@@ -137,38 +145,38 @@ internal sealed class MassMembershipSeed
         return new MassMembershipSeed(connectionString, tenantId, creator, memberIds, nonMember);
     }
 
-    /// <summary>Removes the members, projects, users and tenant this seed created (set-based). Dependent rows added by the test must already be gone.</summary>
-    /// <param name="userIds">The member users returned by <see cref="CreateAsync"/>.</param>
+    /// <summary>Removes the member rows and projects this seed created (set-based) and releases the tenant lock taken by <see cref="CreateAsync"/>. Dependent rows added by the test must already be gone.</summary>
+    /// <param name="userIds">Unused since no user is created any more; kept so call sites keep their shape.</param>
     /// <remarks>
     /// Steps:
-    /// 1. Delete the tenant's member rows, then its projects (children before parent).
-    /// 2. Delete the tenant-user links, the users and the tenant. A SqlException does not fail the test (its own leftovers must not hide its result) but is recorded in CleanupFailure and written as a trace warning.
+    /// 1. Delete the tenant's member rows, then its projects (children before parent). A SqlException does not fail the test (its own leftovers must not hide its result) but is recorded in CleanupFailure and written as a trace warning.
+    /// 2. Release the tenant lock (when this seed holds one); the lock's reset also removes any project the delete left.
     /// </remarks>
     public async Task CleanupAsync(IEnumerable<Guid> userIds)
     {
-        await using var connection = new SqlConnection(_connectionString);
-        await connection.OpenAsync();
         try
         {
-            await ExecAsync(connection, "DELETE FROM projects.ProjectMembers WHERE TenantId = @T AND ProjectId IN (SELECT ProjectId FROM projects.Projects WHERE TenantId = @T AND Name LIKE 'mass-%');", ("@T", TenantId));
-            await ExecAsync(connection, "DELETE FROM projects.Projects WHERE TenantId = @T AND Name LIKE 'mass-%';", ("@T", TenantId));
-            if (!_ownsTenant)
+            await using var connection = new SqlConnection(_connectionString);
+            await connection.OpenAsync();
+            try
             {
-                return;
+                await ExecAsync(connection, "DELETE FROM projects.ProjectMembers WHERE TenantId = @T AND ProjectId IN (SELECT ProjectId FROM projects.Projects WHERE TenantId = @T AND Name LIKE 'mass-%');", ("@T", TenantId));
+                await ExecAsync(connection, "DELETE FROM projects.Projects WHERE TenantId = @T AND Name LIKE 'mass-%';", ("@T", TenantId));
             }
-
-            foreach (var userId in userIds.Append(CreatedBy))
+            catch (SqlException ex)
             {
-                await ExecAsync(connection, "DELETE FROM tenancy.TenantUsers WHERE UserId = @U; DELETE FROM tenancy.Users WHERE UserId = @U;", ("@U", userId));
+                // Leftover dependent rows from the test keep the projects; say what was left behind.
+                CleanupFailure = $"MassMembershipSeed cleanup of tenant {TenantId} could not finish (SQL error {ex.Number}): {ex.Message}";
+                System.Diagnostics.Trace.TraceWarning(CleanupFailure);
             }
-
-            await ExecAsync(connection, "DELETE FROM tenancy.Tenants WHERE TenantId = @T;", ("@T", TenantId));
         }
-        catch (SqlException ex)
+        finally
         {
-            // Leftover dependent rows from the test keep the tenant; the throwaway rows are harmless, but say what was left behind.
-            CleanupFailure = $"MassMembershipSeed cleanup of tenant {TenantId} could not finish (SQL error {ex.Number}): {ex.Message}";
-            System.Diagnostics.Trace.TraceWarning(CleanupFailure);
+            if (_lock is not null)
+            {
+                await _lock.DisposeAsync().ConfigureAwait(false);
+                _lock = null;
+            }
         }
     }
 

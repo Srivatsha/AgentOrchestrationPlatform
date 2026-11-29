@@ -35,6 +35,8 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\FixedTestData.cs" Link="TestSupport\FixedTestData.cs" />
+    <EmbeddedResource Include="..\Shared\FixedTestData.sql" LogicalName="FixedTestData.sql" />
     <!-- build-test-stability: PromotionServiceIntegrationTests arranges the Runner-registered HttpApi 'request' operation itself, instead of relying on a Runner or an earlier suite having created it. -->
     <Compile Include="..\Shared\ConnectorCatalogTestSeed.cs" Link="TestSupport\ConnectorCatalogTestSeed.cs" />
     <Compile Include="..\Shared\MassMembershipSeed.cs" Link="TestSupport\MassMembershipSeed.cs" />
