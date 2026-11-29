@@ -243,7 +243,7 @@ public sealed class ProjectMembershipChatApprovalsHttpTests : IClassFixture<Auth
 
     // ---------------------------------------------------------------- member persona allow-list
 
-    /// <summary>A membership grant may carry Project Owner, Author, Approver or Viewer but never Admin (nor an unknown id): 400 and no row; an allowed persona is 204.</summary>
+    /// <summary>A membership grant may carry Project Owner, Author, Approver, Viewer or Operator but never Admin (nor an unknown id): 400 and no row; an allowed persona is 204.</summary>
     [Fact]
     public async Task MembershipWrite_PersonaAllowList_AdminAndUnknownRefused_AllowedPersonaAccepted()
     {
@@ -259,6 +259,11 @@ public sealed class ProjectMembershipChatApprovalsHttpTests : IClassFixture<Auth
 
         var allowed = await SendAsync("Admin", HttpMethod.Post, $"/api/v1/projects/{_projectA}/members", new { userId = target, personaRoleId = viewerRole });
         Assert.Equal(HttpStatusCode.NoContent, allowed.Status);
+
+        // Operator is an allowed member persona (owner decision 2026-11-29).
+        var operatorRole = await PersonaTenant.ScalarGuidAsync("SELECT RoleId FROM tenancy.Roles WHERE Name = @N", ("@N", "Operator"));
+        var asOperator = await SendAsync("Admin", HttpMethod.Post, $"/api/v1/projects/{_projectA}/members", new { userId = target, personaRoleId = operatorRole });
+        Assert.Equal(HttpStatusCode.NoContent, asOperator.Status);
     }
 
     // ---------------------------------------------------------------- helpers

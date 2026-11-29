@@ -283,13 +283,14 @@ public sealed class EfProjectMemberStore : IProjectMemberStore
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Look the id up in tenancy.Roles restricted to the four allowed member persona names (fixed list, passed as parameters).
+    /// 1. Look the id up in tenancy.Roles restricted to the allowed member persona names (fixed list in
+    ///    ProjectMemberPersonaNotAllowedException.AllowedPersonaNames, passed as one parameter and split in SQL).
     /// 2. Assignable only when a row comes back.
     /// </remarks>
     public async Task<bool> IsAssignableMemberPersonaAsync(Guid personaRoleId)
     {
-        var names = ProjectMemberPersonaNotAllowedException.AllowedPersonaNames;
-        return await _db.Database.SqlQuery<Guid>($@"SELECT RoleId AS Value FROM tenancy.Roles WHERE RoleId = {personaRoleId} AND Name IN ({names[0]}, {names[1]}, {names[2]}, {names[3]})")
+        var names = string.Join(",", ProjectMemberPersonaNotAllowedException.AllowedPersonaNames);
+        return await _db.Database.SqlQuery<Guid>($@"SELECT RoleId AS Value FROM tenancy.Roles WHERE RoleId = {personaRoleId} AND Name IN (SELECT s.value FROM STRING_SPLIT({names}, ',') s)")
             .AnyAsync()
             .ConfigureAwait(false);
     }
