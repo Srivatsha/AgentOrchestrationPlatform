@@ -177,6 +177,14 @@ describe('Reporting fields editor', () => {
     expect(seen.at(-1)!.ReportingFields).toBe('');
   });
 
+  it('gives the Type select the shared select look with no padding utility that would put the arrow over the label', () => {
+    const stored = JSON.stringify([{ name: 'amount', value: '1', type: 'number' }]);
+    render(<Harness definition={queueAddNodeType} initial={addNode({ ReportingFields: stored })} />);
+    const cls = (screen.getByLabelText('Type 1') as HTMLSelectElement).className.split(/\s+/);
+    expect(cls).toContain('field-select');
+    expect(cls.filter((c) => /^(p|px|pl|pr)-/.test(c))).toEqual([]);
+  });
+
   it('reads a stored list back into rows with their types', () => {
     const stored = JSON.stringify([{ name: 'vendor', value: '{{item.Vendor}}', type: 'text' }, { name: 'due', value: '{{item.Due}}', type: 'date' }]);
     render(<Harness definition={queueAddNodeType} initial={addNode({ ReportingFields: stored })} />);

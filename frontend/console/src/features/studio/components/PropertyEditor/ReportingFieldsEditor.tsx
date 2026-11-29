@@ -29,7 +29,8 @@ export interface ReportingFieldsEditorProps {
 }
 
 const INPUT_CLASS = 'border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink font-mono min-w-0';
-const SELECT_CLASS = 'border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink';
+/** The Type select uses the shared native select look (field-select reserves the chevron gutter); no padding utility here, because px-* would remove that gutter and put the arrow over "Number". */
+const SELECT_CLASS = 'field-select min-w-[7rem]';
 
 /**
  * Renders the reporting field rows (or the JSON text).
