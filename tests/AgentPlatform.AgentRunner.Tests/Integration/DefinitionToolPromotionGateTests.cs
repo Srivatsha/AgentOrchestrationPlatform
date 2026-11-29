@@ -77,7 +77,7 @@ public sealed class DefinitionToolPromotionGateTests
     private static async Task<(RegistryPromotionKit Registry, Guid WorkflowId, Guid VersionId)> WorkflowAsync(World world, Guid toolVersionId)
     {
         var (agentId, agentVersion) = await CreateAgentAsync(world, "agent", null, 5, 8000, new[] { toolVersionId });
-        var registry = new RegistryPromotionKit(world.TenantId);
+        var registry = new RegistryPromotionKit(world.TenantId, world.Held);
         var (workflowId, versionId) = await registry.SaveAgentWorkflowAsync(world.Author.UserId, agentId, agentVersion, "task");
         return (registry, workflowId, versionId);
     }

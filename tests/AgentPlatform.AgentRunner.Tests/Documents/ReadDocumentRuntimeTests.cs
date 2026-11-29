@@ -928,7 +928,7 @@ public sealed class ReadDocumentRuntimeTests
     {
         await using var world = await CreateAsync();
         var w = world.Rig.World;
-        var registry = new RegistryPromotionKit(w.TenantId);
+        var registry = new RegistryPromotionKit(w.TenantId, w.Held);
         await using var _ = registry;
 
         var (workflowId, versionId) = await registry.SaveToolRunWorkflowAsync(w.Author.UserId, new Dictionary<string, string> { ["ToolId"] = world.ToolId.ToString(), ["ToolVersionId"] = world.ToolVersionId.ToString() });

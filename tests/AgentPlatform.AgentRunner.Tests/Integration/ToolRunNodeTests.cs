@@ -382,7 +382,7 @@ public sealed class ToolRunNodeTests
     public async Task Promotion_AcceptsAHealthyTool_AndDeclaresItsScope()
     {
         await using var rig = await CreateAsync((c, _) => Json(c, Items(1)));
-        await using var registry = new RegistryPromotionKit(rig.World.TenantId);
+        await using var registry = new RegistryPromotionKit(rig.World.TenantId, rig.World.Held);
         var (workflowId, versionId) = await registry.SaveToolRunWorkflowAsync(rig.World.Author.UserId, NodeProps(rig.ToolId, rig.ToolVersionId, "100"));
 
         Assert.Empty((await registry.GetCheckAsync(workflowId, versionId)).Issues);
@@ -395,7 +395,7 @@ public sealed class ToolRunNodeTests
     public async Task Promotion_RefusesEachCode()
     {
         await using var rig = await CreateAsync((c, _) => Json(c, Items(1)));
-        await using var registry = new RegistryPromotionKit(rig.World.TenantId);
+        await using var registry = new RegistryPromotionKit(rig.World.TenantId, rig.World.Held);
 
         var (draftTool, draftVersion) = await CreateToolAsync(rig.World, "pdraft_" + Guid.NewGuid().ToString("N")[..8], "{\"method\":\"GET\",\"url\":\"https://example.test/x\"}", "{\"type\":\"object\",\"properties\":{}}", publish: false);
         var (wf1, v1) = await registry.SaveToolRunWorkflowAsync(rig.World.Author.UserId, NodeProps(draftTool, draftVersion));
@@ -412,7 +412,7 @@ public sealed class ToolRunNodeTests
         Assert.Contains("CONNECTION_ARCHIVED", await PromotionIssuesAsync(registry, wf2, v2, rig.World));
 
         await using var archivedRig = await CreateAsync((c, _) => Json(c, Items(1)));
-        await using var registry2 = new RegistryPromotionKit(archivedRig.World.TenantId);
+        await using var registry2 = new RegistryPromotionKit(archivedRig.World.TenantId, archivedRig.World.Held);
         var (wf4, v4) = await registry2.SaveToolRunWorkflowAsync(archivedRig.World.Author.UserId, NodeProps(archivedRig.ToolId, archivedRig.ToolVersionId));
         await ArchiveToolAsync(archivedRig.World, archivedRig.ToolId);
         Assert.Contains("TOOL_ARCHIVED", await PromotionIssuesAsync(registry2, wf4, v4, archivedRig.World));
@@ -424,7 +424,7 @@ public sealed class ToolRunNodeTests
     {
         await using var connector = await ThrowawayConnector.CreateAsync();
         await using var rig = await CreateAsync((c, _) => Json(c, Items(1)));
-        await using var registry = new RegistryPromotionKit(rig.World.TenantId);
+        await using var registry = new RegistryPromotionKit(rig.World.TenantId, rig.World.Held);
 
         var (laterTool, laterVersion) = await PublishedLaterToolAsync(rig.World, connector, "plater_" + Guid.NewGuid().ToString("N")[..8]);
         var (wf1, v1) = await registry.SaveToolRunWorkflowAsync(rig.World.Author.UserId, NodeProps(laterTool, laterVersion));

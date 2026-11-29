@@ -131,6 +131,9 @@ internal sealed class DefinitionRig : IAsyncDisposable
     /// <summary>The tool version as the catalog reader returns it (what the Runner loads).</summary>
     public ToolVersionDefinition Tool { get; init; } = null!;
 
+    /// <summary>The Test Settings lock the rig holds (a rig made with lockSettings), or null.</summary>
+    public SqlTestSupport.RowSet? Hold { get; init; }
+
     /// <summary>The artifact root folder.</summary>
     public string ArtifactRoot { get; init; } = string.Empty;
 
@@ -193,13 +196,62 @@ internal sealed class DefinitionRig : IAsyncDisposable
     /// <param name="listPath">The path of the list operation (default /items).</param>
     /// <param name="upstreamOrigin">An origin to call instead of the rig's loopback server (a real running lab); null uses the loopback server.</param>
     /// <param name="existingWorld">A tenant world created earlier (so a Broker can be started with that tenant's secret first); null creates one.</param>
+    /// <param name="lockSettings">True takes the Test Settings lock and builds the rig in that tenant (for a test that stores provider keys or changes tenant settings); disposing the rig removes the keys and releases the lock.</param>
     /// <param name="link">True (the default) seeds the approved project link a carried-over connection has: the rig's project to its connection, with the connection's own pair and everything allowed
     /// (build-project-connections D4: without a link the Runner's gate refuses PROJECT_NOT_LINKED); false seeds none.</param>
     /// <returns>The rig.</returns>
     public static async Task<DefinitionRig> CreateAsync(
         Func<HttpListenerContext, SeenRequest, Task> handler, int connectionCap = 1000, int? toolCap = null, string? scope = "invoke", string operationKey = "list",
         string engine = "HttpApi", Dictionary<string, string?>? configure = null, Action<IServiceCollection>? replace = null, string? fixedParametersJson = null,
-        object? auth = null, bool useRealSessions = false, string basePath = "/v1", string listPath = "/items", string? upstreamOrigin = null, World? existingWorld = null, bool link = true)
+        object? auth = null, bool useRealSessions = false, string basePath = "/v1", string listPath = "/items", string? upstreamOrigin = null, World? existingWorld = null, bool link = true,
+        bool lockSettings = false)
+    {
+        SqlTestSupport.RowSet? held = null;
+        if (lockSettings)
+        {
+            // A test that stores tenant provider keys (or any tenant-wide setting) owns Test Settings for its whole length; the rig releases it, and removes the keys, when disposed.
+            held = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestSettings);
+            existingWorld = await CreateLockedWorldAsync(held);
+        }
+
+        try
+        {
+            return await CreateCoreAsync(handler, connectionCap, toolCap, scope, operationKey, engine, configure, replace, fixedParametersJson, auth, useRealSessions, basePath, listPath, upstreamOrigin, existingWorld, link, held);
+        }
+        catch
+        {
+            if (held is not null)
+            {
+                await held.DisposeAsync();
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Builds the whole world (the body of <see cref="CreateAsync"/>, after the optional Test Settings lock).</summary>
+    /// <param name="handler">The upstream's response script.</param>
+    /// <param name="connectionCap">The active revision's MaxRecordsPerCall.</param>
+    /// <param name="toolCap">The tool version's cap, or null.</param>
+    /// <param name="scope">The credential scope.</param>
+    /// <param name="operationKey">The operation the tool pins.</param>
+    /// <param name="engine">The definition's engine.</param>
+    /// <param name="configure">Extra configuration.</param>
+    /// <param name="replace">Registration overrides.</param>
+    /// <param name="fixedParametersJson">The tool's fixed parameters.</param>
+    /// <param name="auth">The manifest's auth block.</param>
+    /// <param name="useRealSessions">Keep the real session provider.</param>
+    /// <param name="basePath">The base URL path prefix.</param>
+    /// <param name="listPath">The list operation path.</param>
+    /// <param name="upstreamOrigin">An origin to call instead of the loopback server.</param>
+    /// <param name="existingWorld">A world created earlier, or null for the Test Main world.</param>
+    /// <param name="link">Whether to seed the approved project link.</param>
+    /// <param name="held">The Test Settings lock-holding row set the rig must release when disposed, or null.</param>
+    /// <returns>The rig.</returns>
+    private static async Task<DefinitionRig> CreateCoreAsync(
+        Func<HttpListenerContext, SeenRequest, Task> handler, int connectionCap, int? toolCap, string? scope, string operationKey, string engine, Dictionary<string, string?>? configure,
+        Action<IServiceCollection>? replace, string? fixedParametersJson, object? auth, bool useRealSessions, string basePath, string listPath, string? upstreamOrigin, World? existingWorld, bool link,
+        SqlTestSupport.RowSet? held)
     {
         var world = existingWorld ?? await CreateWorldAsync();
         scope = scope == "invoke" ? world.Scope("invoke") : scope; // the default scope is made unique to the world (Test Main is shared); a test that starts a Broker for it uses world.Scope("invoke") too
@@ -264,7 +316,7 @@ internal sealed class DefinitionRig : IAsyncDisposable
         {
             World = world, Provider = services.BuildServiceProvider(), Server = server, Sessions = sessions, Logs = logs, ProjectId = projectId, RunId = runId,
             DefinitionId = definitionId, DefinitionVersionId = versionId, ConnectionId = connectionId, RevisionId = revisionId, ToolId = tool.ToolId,
-            ToolVersionId = tool.Version.ToolVersionId, ToolName = tool.Version.ToolName, Tool = tool.Version, ArtifactRoot = artifactRoot,
+            ToolVersionId = tool.Version.ToolVersionId, ToolName = tool.Version.ToolName, Tool = tool.Version, ArtifactRoot = artifactRoot, Hold = held,
         };
     }
 
@@ -419,14 +471,33 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         return Convert.ToString(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
     }
 
-    /// <summary>Stops the upstream, the container and removes the artifact folder.</summary>
+    /// <summary>Stops the upstream, the container and removes the artifact folder; for a rig that holds the Test Settings lock, also removes the tenant's provider keys and releases the lock.</summary>
+    /// <returns>A task that completes when everything is released.</returns>
+    /// <remarks>Steps: 1. Dispose the upstream and the container. 2. Delete the artifact folder. 3. When a lock is held (in a finally): delete the provider keys, then dispose the row set (purges rows, resets the tenant, releases the lock).</remarks>
     public async ValueTask DisposeAsync()
     {
-        await Server.DisposeAsync();
-        await Provider.DisposeAsync();
-        if (Directory.Exists(ArtifactRoot))
+        try
         {
-            Directory.Delete(ArtifactRoot, recursive: true);
+            await Server.DisposeAsync();
+            await Provider.DisposeAsync();
+            if (Directory.Exists(ArtifactRoot))
+            {
+                Directory.Delete(ArtifactRoot, recursive: true);
+            }
+        }
+        finally
+        {
+            if (Hold is not null)
+            {
+                try
+                {
+                    await ClearProviderKeysAsync(World.TenantId);
+                }
+                finally
+                {
+                    await Hold.DisposeAsync();
+                }
+            }
         }
     }
 }

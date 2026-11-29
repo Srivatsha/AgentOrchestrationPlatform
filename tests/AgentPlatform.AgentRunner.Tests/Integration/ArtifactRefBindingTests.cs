@@ -4,8 +4,7 @@
 // sample but no record beyond it, and the node's own output never holds the full content; an artifact of another run, another project or another
 // tenant, an expired one and a random id all fail the node with one fixed Validation message and nothing is sent to the model. The node type descriptors
 // and the Registry's accepting set agree.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -50,7 +49,8 @@ public sealed class ArtifactRefBindingTests
                 ["LlmGateway:Anthropic:BaseAddress"] = stub.BaseAddress.ToString(),
                 ["LlmRouting:ModelAliases:standard:0:ProviderId"] = "anthropic",
                 ["LlmRouting:ModelAliases:standard:0:ModelId"] = "claude-sonnet-5-5",
-            });
+            },
+            lockSettings: true);
         await using (var scope = rig.Provider.CreateAsyncScope())
         {
             var keys = scope.ServiceProvider.GetRequiredService<IProviderKeyAdminService>();
@@ -111,7 +111,7 @@ public sealed class ArtifactRefBindingTests
         var document = System.Text.Encoding.UTF8.GetBytes("{\"columns\":[],\"records\":[{\"v\":1}],\"truncated\":false}");
         var (_, otherRun) = await SeedRunAsync(rig.World, rig.ProjectId);
         var sameProjectOtherRun = (await writer.WriteAsync(new ArtifactWriteRequest(rig.World.TenantId, rig.ProjectId, otherRun, Guid.NewGuid(), null, 1, document), default)).ArtifactId!.Value;
-        var foreign = await CreateWorldAsync();
+        var foreign = await CreateForeignWorldAsync();
         var (foreignProject, foreignRun) = await SeedRunAsync(foreign, null);
         var foreignArtifact = (await writer.WriteAsync(new ArtifactWriteRequest(foreign.TenantId, foreignProject, foreignRun, Guid.NewGuid(), null, 1, document), default)).ArtifactId!.Value;
         var expired = (await writer.WriteAsync(new ArtifactWriteRequest(rig.World.TenantId, rig.ProjectId, rig.RunId, Guid.NewGuid(), null, 1, document), default)).ArtifactId!.Value;

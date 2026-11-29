@@ -115,7 +115,7 @@ public sealed class PlannedOperationRealDatabaseTests
         await ExecAsync(
             "UPDATE agents.AgentVersions SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME() WHERE AgentVersionId = @V;",
             ("@P", world.Approver.UserId), ("@V", agentVersion));
-        await using var registry = new RegistryPromotionKit(world.TenantId);
+        await using var registry = new RegistryPromotionKit(world.TenantId, world.Held);
         var (workflowId, versionId) = await registry.SaveAgentWorkflowAsync(world.Author.UserId, agentId, agentVersion, "task");
 
         var check = await registry.GetCheckAsync(workflowId, versionId);
@@ -150,7 +150,7 @@ public sealed class PlannedOperationRealDatabaseTests
         await ExecAsync(
             "UPDATE agents.AgentVersions SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME() WHERE AgentVersionId = @V;",
             ("@P", world.Approver.UserId), ("@V", agentVersion));
-        await using var registry = new RegistryPromotionKit(world.TenantId);
+        await using var registry = new RegistryPromotionKit(world.TenantId, world.Held);
         var (workflowId, versionId) = await registry.SaveAgentWorkflowAsync(world.Author.UserId, agentId, agentVersion, "task");
 
         var check = await registry.GetCheckAsync(workflowId, versionId);

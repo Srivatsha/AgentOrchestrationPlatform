@@ -61,7 +61,7 @@ public sealed class ConnectorAvailabilityFlipRunTests
         var world = await CreateWorldAsync();
         var (_, toolVersion) = await CreateConnectorToolAsync(world, connector.Type, "fetch", ToolName);
         var (agentId, agentVersion) = await CreateAgentAsync(world, "You are a helper.", null, 5, 8000, new[] { toolVersion });
-        await using (var kit = new RegistryPromotionKit(world.TenantId))
+        await using (var kit = new RegistryPromotionKit(world.TenantId, world.Held))
         {
             var (workflowId, versionId) = await kit.SaveAgentWorkflowAsync(world.Author.UserId, agentId, agentVersion, "task");
             Assert.Empty((await kit.GetCheckAsync(workflowId, versionId)).Issues);

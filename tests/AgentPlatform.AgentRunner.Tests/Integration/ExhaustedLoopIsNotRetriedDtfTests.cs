@@ -7,8 +7,7 @@
 //   * a harness.turn node (real HarnessActionNodeExecutor over a stub harness that reports MaxIterationsExceeded),
 //     with node MaxAttempts = 3, runs exactly ONE attempt.
 // Each real executor is wrapped only to record the Attempt number it was given; the wrapper changes nothing else.
-// LEFT (queue step 16) for AgentInvoke_IterationCeilingExhausted_FailsOnFirstAttempt_NotRetried only (the harness test uses Test Main): it builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -114,9 +113,9 @@ public sealed class ExhaustedLoopIsNotRetriedDtfTests
                 services.AddSingleton<ISessionProvider>(new RecordingSessionProvider());
             });
         var real = provider.GetServices<INodeExecutor>().OfType<AgentInvokeNodeExecutor>().Single();
-        var (_, toolVersion) = await CreateToolAsync(world, "lookup_items", GetConfig, QuerySchema);
+        var (toolId, toolVersion) = await CreateToolAsync(world, "lookup_items", GetConfig, QuerySchema);
         var (agentId, versionId) = await CreateAgentAsync(world, "You are a helper.", null, 2, 8000, new[] { toolVersion });
-        var directive = "Go.\nFAKE_TOOL_CALL: " + JsonSerializer.Serialize(new { name = "lookup_items", arguments = new { q = "x" }, repeat = true });
+        var directive = "Go.\nFAKE_TOOL_CALL: " + JsonSerializer.Serialize(new { name = NameOf(toolId), arguments = new { q = "x" }, repeat = true });
         var node = N("agent1", "agent.invoke",
             ("AgentId", agentId.ToString()), ("AgentVersionId", versionId.ToString()), ("TaskInput", directive), ("MaxAttempts", "3"), ("BackoffSeconds", "0"));
         var recording = new AttemptRecordingExecutor(real);

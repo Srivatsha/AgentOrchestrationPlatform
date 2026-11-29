@@ -8,8 +8,7 @@
 //     recorded extractor output, the executors run as activities, and the validator's model receives the mapped, validated input;
 //   * REPLAY: a run in flight on pinned version N resumes (a fresh composition, as after a host restart) after version N+1, with different schemas, is published,
 //     and the resumed node still enforces the schemas of the version it pinned.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -100,7 +99,7 @@ public sealed class AgentContractsEndToEndTests
     {
         var world = await CreateWorldAsync();
         var (extractor, validator) = await PublishApAgentsAsync(world);
-        await using var registry = new RegistryPromotionKit(world.TenantId);
+        await using var registry = new RegistryPromotionKit(world.TenantId, world.Held);
 
         var good = ApGraph(extractor, validator);
         var (goodWorkflow, goodVersion) = await registry.SaveGraphWorkflowAsync(world.Author.UserId, "extract", good.Nodes, good.Edges);
@@ -135,7 +134,7 @@ public sealed class AgentContractsEndToEndTests
     {
         var world = await CreateWorldAsync();
         var (extractor, validator) = await PublishApAgentsAsync(world);
-        await using var registry = new RegistryPromotionKit(world.TenantId);
+        await using var registry = new RegistryPromotionKit(world.TenantId, world.Held);
         var graph = ApGraph(extractor, validator);
         var (workflowId, versionId) = await registry.SaveGraphWorkflowAsync(world.Author.UserId, "extract", graph.Nodes, graph.Edges);
         Assert.Empty((await registry.GetCheckAsync(workflowId, versionId)).Issues);

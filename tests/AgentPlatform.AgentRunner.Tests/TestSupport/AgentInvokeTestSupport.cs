@@ -246,7 +246,7 @@ public static class AgentInvokeTestSupport
     /// <param name="name">The tool name the model sees.</param>
     /// <param name="operationConfigJson">The pinned operation config (method, url, argumentMapping).</param>
     /// <param name="inputSchemaJson">The pinned input schema.</param>
-    /// <param name="scope">The credential scope name, or null for none.</param>
+    /// <param name="scope">The credential scope name, or null for none. "invoke" is on the platform's allowed scope list (registry.AllowedCredentialScopes), which promotion checks; a unique scope would be refused there.</param>
     /// <param name="publish">False to leave the version a Draft.</param>
     /// <returns>The tool id and tool version id.</returns>
     public static async Task<(Guid ToolId, Guid ToolVersionId)> CreateToolAsync(

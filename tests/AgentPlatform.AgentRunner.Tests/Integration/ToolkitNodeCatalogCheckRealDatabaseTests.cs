@@ -308,7 +308,7 @@ public sealed class ToolkitNodeCatalogCheckRealDatabaseTests
     private static async Task<(RegistryPromotionKit Registry, World World)> KitAsync()
     {
         var world = await CreateWorldAsync();
-        return (new RegistryPromotionKit(world.TenantId), world);
+        return (new RegistryPromotionKit(world.TenantId, world.Held), world);
     }
 
     /// <summary>A workflow whose toolkit node uses a Planned connector is refused at promotion; the panel check and the enforced promote agree.</summary>
