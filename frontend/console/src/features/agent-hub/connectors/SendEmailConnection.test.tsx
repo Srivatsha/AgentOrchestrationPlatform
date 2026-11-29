@@ -102,6 +102,22 @@ describe('This connection can send email (Details tab)', () => {
       expect(intake.getMailboxJob).not.toHaveBeenCalled();
     });
 
+    it('shows the server sentence of a 429 TEST_RATE_LIMITED refusal, and the fixed sentence when the server sent none', async () => {
+      const { intake, section } = await mountApproved();
+      const sentence = 'A test email is already being sent. Wait for it to finish.';
+      const limited = new ApiError('Too many requests', 429, 'unknown', 'TEST_RATE_LIMITED');
+      intake.requestMailboxJob.mockRejectedValueOnce(limited);
+      fireEvent.click(within(section).getByRole('button', { name: 'Send a test email to me' }));
+      expect(await within(section).findByText(sentence)).toBeInTheDocument();
+      expect(intake.getMailboxJob).not.toHaveBeenCalled();
+
+      const withServerWords = new ApiError('Too many requests', 429, 'unknown', 'TEST_RATE_LIMITED');
+      withServerWords.problemMessage = 'A test email is already being sent. Wait for it to finish (server).';
+      intake.requestMailboxJob.mockRejectedValueOnce(withServerWords);
+      fireEvent.click(within(section).getByRole('button', { name: 'Send a test email to me' }));
+      expect(await within(section).findByText('A test email is already being sent. Wait for it to finish (server).')).toBeInTheDocument();
+    });
+
     it('says there was no answer from the runner when the job expires', async () => {
       const { intake, section } = await mountApproved();
       intake.requestMailboxJob.mockResolvedValue(TEST_JOB);
