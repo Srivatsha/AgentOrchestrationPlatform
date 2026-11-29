@@ -114,6 +114,10 @@ public sealed class EmailSendHostFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>Runs one SQL statement with the id as its only parameter (cleanup).</summary>
+    /// <param name="connection">The connection.</param>
+    /// <param name="sql">The sql.</param>
+    /// <param name="id">The id.</param>
     private static async Task ExecAsync(Microsoft.Data.SqlClient.SqlConnection connection, string sql, Guid id)
     {
         await using var command = connection.CreateCommand();
@@ -134,6 +138,10 @@ public sealed class EmailSendDtfTests : IClassFixture<EmailSendHostFixture>
     /// <param name="fixture">The fixture.</param>
     public EmailSendDtfTests(EmailSendHostFixture fixture) => _fx = fixture;
 
+    /// <summary>Builds the properties of a send step: the fixed ones plus the given overrides (a later key replaces an earlier one).</summary>
+    /// <param name="Key">The key.</param>
+    /// <param name="Value">The value.</param>
+    /// <returns>The key and value pairs.</returns>
     private static (string Key, string Value)[] SendProps(params (string Key, string Value)[] more) =>
         new[]
         {
@@ -143,6 +151,14 @@ public sealed class EmailSendDtfTests : IClassFixture<EmailSendHostFixture>
             ("Body", "The exception report for {{input.period}} is ready."),
         }.Concat(more).ToArray();
 
+    /// <summary>Seeds a workflow version and a Running run for a graph in the test database and remembers them for cleanup.</summary>
+    /// <param name="start">The start.</param>
+    /// <param name="nodes">The nodes.</param>
+    /// <param name="edges">The edges.</param>
+    /// <returns>The run and the version.</returns>
+    /// <remarks>
+    /// Steps: new workflow, version and run ids; insert the definition, the version with the graph and the run through the shared SQL helpers; track the ids so the fixture removes them; return the run and version.
+    /// </remarks>
     private async Task<(Guid RunId, Guid VersionId)> SeedAsync(string start, IReadOnlyList<SqlTestSupport.GraphNodeSeed> nodes, IReadOnlyList<SqlTestSupport.GraphEdgeSeed> edges)
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
@@ -158,6 +174,9 @@ public sealed class EmailSendDtfTests : IClassFixture<EmailSendHostFixture>
         return (runId, versionId);
     }
 
+    /// <summary>Reads a run's status.</summary>
+    /// <param name="runId">The run id.</param>
+    /// <returns>The status text.</returns>
     private static async Task<string> StatusOfAsync(Guid runId)
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
@@ -276,6 +295,12 @@ public sealed class EmailSendDtfTests : IClassFixture<EmailSendHostFixture>
         Assert.Equal(1, _fx.Smtp.Connections - connectionsBefore);
     }
 
+    /// <summary>Seeds a run whose send step fails (a refused recipient) with or without continue-on-failure.</summary>
+    /// <param name="continueOnFailure">The continue on failure.</param>
+    /// <returns>The run and the version.</returns>
+    /// <remarks>
+    /// Steps: build a graph of start, the send step with an address the fake server refuses, and end; set the continue-on-failure property as asked; seed it.
+    /// </remarks>
     private Task<(Guid RunId, Guid VersionId)> SeedFailingAsync(bool continueOnFailure)
     {
         var props = SendProps(("MaxAttempts", "5"), ("BackoffSeconds", "1")).Concat(continueOnFailure ? new[] { ("ContinueOnFailure", "true") } : Array.Empty<(string, string)>()).ToArray();

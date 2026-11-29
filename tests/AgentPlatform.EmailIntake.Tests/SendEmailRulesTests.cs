@@ -10,6 +10,15 @@ namespace AgentPlatform.EmailIntake.Tests;
 /// <summary>Address, header and bound rules.</summary>
 public sealed class OutgoingMailRulesTests
 {
+    /// <summary>Builds a send draft with the given fields (valid defaults).</summary>
+    /// <param name="to">The to.</param>
+    /// <param name="cc">The cc.</param>
+    /// <param name="bcc">The bcc.</param>
+    /// <param name="replyTo">The reply to.</param>
+    /// <param name="subject">The subject.</param>
+    /// <param name="body">The body.</param>
+    /// <param name="format">The format.</param>
+    /// <returns>The draft.</returns>
     private static OutgoingMailDraft Draft(string? to = "ap@example.com", string? cc = null, string? bcc = null, string? replyTo = null, string? subject = "Hello", string? body = "Body", string? format = null) =>
         new("noreply@corp.example", to, cc, bcc, replyTo, subject, body, format);
 

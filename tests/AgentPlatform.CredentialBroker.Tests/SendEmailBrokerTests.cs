@@ -74,6 +74,11 @@ public sealed class SendEmailBrokerTests
             return s;
         }
 
+        /// <summary>Builds the real Broker services over in-memory stores and a recording policy.</summary>
+        /// <returns>The stack.</returns>
+        /// <remarks>
+        /// Steps: create the stores and the spy policy, wire the real evaluator, link policy and Broker service over them, return the stack.
+        /// </remarks>
         public Stack Build()
         {
             var hosts = new CredentialHostPolicy(Bindings, NullLogger<CredentialHostPolicy>.Instance);
@@ -83,10 +88,21 @@ public sealed class SendEmailBrokerTests
             return this;
         }
 
+        /// <summary>Requests a send lease through the real Broker service for the given tenant and operation key.</summary>
+        /// <param name="tenant">The tenant.</param>
+        /// <param name="operationKey">The operation key.</param>
+        /// <param name="connection">The connection.</param>
+        /// <returns>The lease.</returns>
         public Task<CredentialLease> SendAsync(Guid? tenant = null, string? operationKey = MailboxOperationKeys.Send, Guid? connection = null) =>
             Broker.RequestAsync(new CredentialRequest(Run, ConnectionPair, new BrokerCaller("agent-runner", new TenantId(tenant ?? Tenant)), null, connection ?? Connection, operationKey));
     }
 
+    /// <summary>Requests a send lease that must be denied and returns the denial.</summary>
+    /// <param name="stack">The stack.</param>
+    /// <param name="tenant">The tenant.</param>
+    /// <param name="op">The op.</param>
+    /// <param name="connection">The connection.</param>
+    /// <returns>The exception the Broker raised.</returns>
     private static async Task<CredentialDeniedException> DeniedAsync(Stack stack, Guid? tenant = null, string? op = MailboxOperationKeys.Send, Guid? connection = null)
     {
         var ex = await Assert.ThrowsAsync<CredentialDeniedException>(() => stack.SendAsync(tenant, op, connection));
@@ -136,18 +152,23 @@ public sealed class SendEmailBrokerTests
         private readonly CredentialHostPolicy _inner;
         private readonly List<CredentialHostQuery> _queries;
 
+        /// <summary>Creates the spy.</summary>
+        /// <param name="inner">The inner.</param>
+        /// <param name="queries">The queries.</param>
         public SpyPolicy(CredentialHostPolicy inner, List<CredentialHostQuery> queries)
         {
             _inner = inner;
             _queries = queries;
         }
 
+        /// <inheritdoc/>
         public Task<CredentialHostDecision> EvaluateAsync(CredentialHostQuery query, CancellationToken cancellationToken)
         {
             _queries.Add(query);
             return _inner.EvaluateAsync(query, cancellationToken);
         }
 
+        /// <inheritdoc/>
         public Task<CredentialScopeBindingState> GetStateAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken) =>
             _inner.GetStateAsync(tenantId, targetType, scopeName, cancellationToken);
     }

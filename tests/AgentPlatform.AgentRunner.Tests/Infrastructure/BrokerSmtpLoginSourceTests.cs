@@ -30,6 +30,7 @@ public sealed class BrokerSmtpLoginSourceTests
         public Func<CredentialLeaseRequest, CredentialLease>? Respond { get; set; }
         public Exception? Throws { get; set; }
 
+        /// <inheritdoc/>
         public Task<CredentialLease> RequestAsync(CredentialLeaseRequest request, CancellationToken ct)
         {
             Requests.Add(request);
@@ -41,6 +42,7 @@ public sealed class BrokerSmtpLoginSourceTests
             return Task.FromResult(Respond!(request));
         }
 
+        /// <inheritdoc/>
         public Task RevokeAsync(CredentialLease lease, CancellationToken ct)
         {
             Revoked.Add(lease.LeaseId);
@@ -53,6 +55,7 @@ public sealed class BrokerSmtpLoginSourceTests
         public CredentialHostDecision Decision { get; set; } = CredentialHostDecision.Allowed;
         public List<CredentialHostQuery> Queries { get; } = new();
 
+        /// <inheritdoc/>
         public Task<CredentialHostDecision> EvaluateAsync(CredentialHostQuery query, CancellationToken cancellationToken)
         {
             Queries.Add(query);
@@ -60,12 +63,28 @@ public sealed class BrokerSmtpLoginSourceTests
         }
     }
 
+    /// <summary>Builds a Broker lease that answers the request with a good username and password and the given approved server and port.</summary>
+    /// <param name="request">The request.</param>
+    /// <param name="server">The server.</param>
+    /// <param name="port">The port.</param>
+    /// <param name="fields">The fields.</param>
+    /// <returns>The lease.</returns>
     private static CredentialLease GoodLease(CredentialLeaseRequest request, string server = "smtp.corp.example", int port = 587, Dictionary<string, string>? fields = null) =>
         new(Guid.NewGuid(), request.RunId, new CredentialScope("Mailbox", "link-login"), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(2),
             new LeasedSecret(fields ?? new Dictionary<string, string> { ["username"] = "u", ["password"] = "p" }), server, port, Guid.NewGuid(), Guid.NewGuid());
 
+    /// <summary>The login request every test starts from (an upper-case server name that the source must normalise).</summary>
+    /// <returns>The request.</returns>
     private static SmtpLoginRequest Request() => new(Tenant, Run, Connection, Revision, "ap-mailbox", "SMTP.Corp.Example.", 587);
 
+    /// <summary>Builds the real BrokerSmtpLoginSource over a scripted Broker client and a scripted host policy.</summary>
+    /// <param name="Source">The source.</param>
+    /// <param name="Broker">The broker.</param>
+    /// <param name="Policy">The policy.</param>
+    /// <returns>The source with its two doubles.</returns>
+    /// <remarks>
+    /// Steps: create the scripted Broker (grants a good lease) and the scripted policy (allows), construct the real source over them with a null logger, return all three so a test can change an answer or read the calls.
+    /// </remarks>
     private static (BrokerSmtpLoginSource Source, ScriptedBroker Broker, ScriptedPolicy Policy) Build()
     {
         var broker = new ScriptedBroker { Respond = r => GoodLease(r) };

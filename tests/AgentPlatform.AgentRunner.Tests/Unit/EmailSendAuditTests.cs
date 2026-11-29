@@ -29,8 +29,10 @@ public sealed class EmailSendAuditTests
         public List<(AuditEvent Event, AuditValidated Validated)> Written { get; } = new();
         public Exception? Throws { get; set; }
 
-        public ValidatingWriter() => _catalog.Register(new EmailSendAuditEventTypes());
+        /// <summary>Creates the writer with the real event types registered in a real catalog.</summary>
+        public ValidatingWriter() => _catalog.Register(new AgentPlatform.EmailIntake.Infrastructure.IntakeAuditEventTypes());
 
+        /// <inheritdoc/>
         public Task AppendAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
         {
             if (Throws is not null)
@@ -43,9 +45,18 @@ public sealed class EmailSendAuditTests
         }
     }
 
+    /// <summary>Builds the real EmailSendAudit over a capturing writer.</summary>
+    /// <param name="writer">The writer.</param>
+    /// <returns>The writer under test.</returns>
     private static EmailSendAudit Build(ValidatingWriter writer) =>
         new(writer, new AuditCallerContextBuilder(new AuditServiceInfo("test-machine", 1, "agent-runner", "1.0")), Options.Create(new ServiceAuthOptions { ClientId = "agent-runner" }), NullLogger<EmailSendAudit>.Instance);
 
+    /// <summary>Builds an audit record (a run send, or a test send when asked) with the given reason and address lists.</summary>
+    /// <param name="reason">The reason.</param>
+    /// <param name="to">The to.</param>
+    /// <param name="bcc">The bcc.</param>
+    /// <param name="isTest">The is test.</param>
+    /// <returns>The record.</returns>
     private static EmailSendAuditRecord Record(string? reason = null, string? to = "ap-team@demo.local;requester@demo.local", string? bcc = "audit@demo.local", bool isTest = false) =>
         new(Tenant, isTest ? Guid.Empty : Run, isTest ? null : "send", Project, Connection, Guid.NewGuid(), Guid.NewGuid(), reason, 42, 3, to, null, bcc, HasAttachment: true, IsHtml: false, IsTest: isTest, CallerUserId: isTest ? Guid.NewGuid() : null);
 
@@ -69,7 +80,7 @@ public sealed class EmailSendAuditTests
         Assert.Contains("\"connectionId\"", validated.AttributesJson, StringComparison.Ordinal);
         Assert.Contains("\"linkRevisionId\"", validated.AttributesJson, StringComparison.Ordinal);
         Assert.DoesNotContain("\"cc\":", validated.AttributesJson, StringComparison.Ordinal);
-        var names = new EmailSendAuditEventTypes().Definitions.Single().Attributes.Select(a => a.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        var names = new AgentPlatform.EmailIntake.Infrastructure.IntakeAuditEventTypes().Definitions.Single(d => d.EventType == "email.sent").Attributes.Select(a => a.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
         Assert.Equal(new[] { "bcc", "callerUserId", "cc", "connectionId", "hasAttachment", "html", "linkId", "linkRevisionId", "recipientCount", "recipientListSha256", "test", "to" }, names);
     }
 
@@ -125,12 +136,34 @@ public sealed class EmailSendAuditTests
         Assert.Contains("\"callerUserId\"", validated.AttributesJson, StringComparison.Ordinal);
     }
 
+    /// <summary>The Platform API's refusal of a send-test request (written by the intake audit writer as the signed-in user) is accepted by the same catalog: email.sent, category email, Denied with the stable reason, test=true and the caller's id; no address attribute.</summary>
+    [Fact]
+    public async Task SendTestRefusal_FromThePlatformApi_IsAcceptedByTheCatalog()
+    {
+        var writer = new ValidatingWriter();
+        var intake = new AgentPlatform.EmailIntake.Infrastructure.IntakeAuditWriter(
+            writer, new AuditCallerContextBuilder(new AuditServiceInfo("test-machine", 1, "platform-api", "1.0")), "platform-api", NullLogger<AgentPlatform.EmailIntake.Infrastructure.IntakeAuditWriter>.Instance);
+        var caller = Guid.NewGuid();
+
+        await intake.WriteAsync(
+            new AgentPlatform.EmailIntake.Application.IntakeAuditRecord(
+                "email.sent", Tenant, null, "Denied", "SEND_NOT_ENABLED",
+                new Dictionary<string, object?> { ["connectionId"] = Connection, ["test"] = true, ["callerUserId"] = caller, ["recipientCount"] = 0 }, UserActor: true),
+            required: false, default);
+
+        var (ev, validated) = Assert.Single(writer.Written);
+        Assert.Equal(("email.sent", "email", AuditOutcome.Denied, "SEND_NOT_ENABLED"), (ev.EventType, ev.Category, ev.Outcome, ev.ReasonCode));
+        Assert.Contains("\"test\":true", validated.AttributesJson, StringComparison.Ordinal);
+        Assert.Contains(caller.ToString("D"), validated.AttributesJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\"to\":", validated.AttributesJson, StringComparison.Ordinal);
+    }
+
     /// <summary>The catalog refuses any attribute the type does not declare (a body, subject or secret can never be added by mistake).</summary>
     [Fact]
     public void Catalog_RefusesABodyOrSecretAttribute()
     {
         var catalog = new AuditEventTypeCatalog();
-        catalog.Register(new EmailSendAuditEventTypes());
+        catalog.Register(new AgentPlatform.EmailIntake.Infrastructure.IntakeAuditEventTypes());
         foreach (var attribute in new[] { "body", "subject", "attachment", "password", "token" })
         {
             var ev = new AuditEvent

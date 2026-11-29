@@ -26,6 +26,8 @@ internal sealed class SendEmailSeed : IAsyncDisposable
 
     private readonly string _connectionString;
 
+    /// <summary>Creates the seed (use CreateAsync).</summary>
+    /// <param name="connectionString">The connection string.</param>
     private SendEmailSeed(string connectionString) => _connectionString = connectionString;
 
     /// <summary>The project (new for every seed).</summary>

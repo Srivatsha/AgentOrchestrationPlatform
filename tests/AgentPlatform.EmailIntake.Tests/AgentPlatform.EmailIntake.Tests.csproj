@@ -36,6 +36,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\SendEmailSeed.cs" Link="TestSupport\SendEmailSeed.cs" />
   </ItemGroup>
 
 </Project>

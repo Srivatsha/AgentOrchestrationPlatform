@@ -48,7 +48,7 @@ public static class RunnerAuditServiceCollectionExtensions
         services.AddSingleton<ITableReadAudit, TableReadAudit>();
 
         // build-send-email-step: the email.sent audit; the Granted record is required (written before the connection is opened), so the real writer replaces the fail-closed default.
-        services.AddSingleton<IAuditEventTypeProvider, EmailSendAuditEventTypes>();
+        // (the email.sent definition is registered with the email intake audit types, which every host that sends or writes it composes)
         services.RemoveAll<IEmailSendAudit>();
         services.AddSingleton<IEmailSendAudit, EmailSendAudit>();
 

@@ -408,6 +408,12 @@ public static class IntakeAuditEvents
     /// <summary>EI-R04: a Draft revision's mailbox details were saved, or the save was refused (category connectors).</summary>
     public const string MailboxDetailsSaved = "connectors.mailbox-details.saved";
 
+    /// <summary>build-send-email-step: one email sent (or refused) for a connection's "Send a test email to me" (category email). The Runner writes it for the attempt; the Platform API writes it, Denied, when it refuses the request.</summary>
+    public const string EmailSent = "email.sent";
+
+    /// <summary>The email category (the event above).</summary>
+    public const string EmailCategory = "email";
+
     /// <summary>The connectors category (the two events above).</summary>
     public const string ConnectorsCategory = "connectors";
 

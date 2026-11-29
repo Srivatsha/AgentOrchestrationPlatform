@@ -24,12 +24,27 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 [Collection(SchemaMutatingCollection.Name)]
 public sealed class SendEmailConnectionTests
 {
+    /// <summary>Builds the SMTP half of a connection's mailbox details input.</summary>
+    /// <param name="server">The server.</param>
+    /// <param name="port">The port.</param>
+    /// <param name="security">The security.</param>
+    /// <param name="sendAs">The send as.</param>
+    /// <returns>The send input.</returns>
     private static MailboxSendInput Smtp(string server = "smtp.corp.example", int? port = 587, string? security = "startTls", string? sendAs = "ap-robot@corp.example") => new(server, port, security, sendAs);
 
+    /// <summary>Builds an IMAP details input that carries the given send block.</summary>
+    /// <param name="send">The send.</param>
+    /// <returns>The details input.</returns>
     private static MailboxDetailsInput ImapWithSend(MailboxSendInput? send) => new("imap", "imap.example.test", 993, "implicitTls", null, send);
 
+    /// <summary>The seeded maker (Aaron Author) acting in the Dev Tenant with the given provider set.</summary>
+    /// <param name="providers">The providers.</param>
+    /// <returns>The actor.</returns>
     private static MailboxActor Maker(params string[] providers) => MailboxWizardSupport.Act(SendEmailSeed.TenantId, SendEmailSeed.MakerId, ConnectionWizardSupport.MakerCodes, providers);
 
+    /// <summary>The seeded checker (Maya Approver) acting in the Dev Tenant with the given provider set.</summary>
+    /// <param name="providers">The providers.</param>
+    /// <returns>The actor.</returns>
     private static MailboxActor Checker(params string[] providers) => MailboxWizardSupport.Act(SendEmailSeed.TenantId, SendEmailSeed.CheckerId, ConnectionWizardSupport.CheckerCodes, providers);
 
     // ------------------------------------------------------------------ connection
@@ -133,6 +148,12 @@ public sealed class SendEmailConnectionTests
 
     // ------------------------------------------------------------------ link
 
+    /// <summary>Builds the project-link service rig over the real stores for the fixed connection rows of a seed.</summary>
+    /// <param name="seed">The seed.</param>
+    /// <returns>The rig.</returns>
+    /// <remarks>
+    /// Steps: take the seed's fixed connection, revision, scope and project; build the rig the link service tests use; return it.
+    /// </remarks>
     private static ProjectConnectionLinkServiceTests.Rig RigFor(SendEmailSeed seed)
     {
         var rig = new ProjectConnectionLinkServiceTests.Rig { W = new LinkWorld(SendEmailSeed.TenantId, SendEmailSeed.MakerId, SendEmailSeed.CheckerId, seed.ProjectId, seed.ProjectId), Stranger = SendEmailSeed.CheckerId };

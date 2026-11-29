@@ -44,16 +44,28 @@ public sealed class EmailSendNodeExecutorTests
         public RecordingEmailAudit Audit { get; } = new();
         public FakeAttribution Attribution { get; } = new() { ProjectId = Project };
 
+        /// <summary>Creates the rig with its doubles.</summary>
         public Rig() =>
             Connections.Facts = new SendConnectionFacts(ConnectionId, "AP mailbox", Guid.NewGuid(), "Mailbox", "ap-mailbox", "smtp.corp.example", 587, "startTls", "ap-robot@corp.example");
 
+        /// <summary>Builds the real executor over the rig's doubles.</summary>
+        /// <returns>The executor.</returns>
         public EmailSendNodeExecutor Executor() =>
             new(Connections, Gate, new FakeLoginNames(), new RunArtifactScope(Artifacts, Attribution, null), Artifacts, Store, Logins, Sender, Audit, Attribution, NullLogger<EmailSendNodeExecutor>.Instance);
     }
 
+    /// <summary>Builds a node context for a run with the given properties and visit count.</summary>
+    /// <param name="runId">The run id.</param>
+    /// <param name="properties">The properties.</param>
+    /// <param name="visit">The visit.</param>
+    /// <param name="nodeId">The node id.</param>
+    /// <returns>The context.</returns>
     private static NodeContext Context(Guid runId, IReadOnlyDictionary<string, string>? properties = null, int visit = 1, string nodeId = "send") =>
         new(runId, Tenant, nodeId, EmailSendNodeExecutor.NodeType, properties ?? Props(), visit, null, null);
 
+    /// <summary>Builds the properties of a valid send step with the given keys replaced.</summary>
+    /// <param name="overrides">The overrides.</param>
+    /// <returns>The properties.</returns>
     private static IReadOnlyDictionary<string, string> Props(params (string Key, string Value)[] overrides)
     {
         var props = new Dictionary<string, string>
@@ -71,6 +83,9 @@ public sealed class EmailSendNodeExecutorTests
         return props;
     }
 
+    /// <summary>Parses a JSON text.</summary>
+    /// <param name="json">The json.</param>
+    /// <returns>The root element.</returns>
     private static JsonElement Parse(string? json) => JsonDocument.Parse(json!).RootElement;
 
     /// <summary>A plain send: the output carries sent, messageId, recipientCount and the email as sent; the sender got the validated message and the approved SMTP target; the lease was revoked.</summary>

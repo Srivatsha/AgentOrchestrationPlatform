@@ -3,7 +3,8 @@
 // external tool. It speaks enough ESMTP for the REAL MailKit adapter to run end to end against it: greeting, EHLO, STARTTLS (a self-signed certificate whose SPKI the test pins through the
 // Development option) or implicit TLS from the first byte, AUTH PLAIN and AUTH LOGIN against one configured user, MAIL FROM, RCPT TO, DATA with dot-unstuffing, RSET and QUIT.
 // It records every accepted message (envelope sender, envelope recipients, authenticated user, raw data) so a test can assert what really reached the server, including that Bcc never
-// appears in the data. Behaviour switches: a refused recipient, a refused DATA, a connection dropped right after DATA is accepted, a wrong password. Never used outside tests.
+// appears in the data. Behaviour switches: a refused recipient, a refused DATA, a connection dropped right after DATA is accepted, a wrong password, and (for the standalone listener tool
+// tests/Tools/AgentPlatform.FakeSmtpListener, which links this one file) accepting ANY login and a callback for every accepted message. Loopback only; never used by product code.
 
 using System.Net;
 using System.Net.Security;
@@ -62,6 +63,12 @@ public sealed class FakeSmtpServer : IAsyncDisposable
 
     /// <summary>The recipient address the server refuses with 550 (null: none).</summary>
     public string? RefuseRecipient { get; set; }
+
+    /// <summary>True to accept ANY user name and password with 235 (the standalone listener tool sets it; the tests keep the one configured login).</summary>
+    public bool AcceptAnyLogin { get; set; }
+
+    /// <summary>Called after each accepted message is recorded (the standalone listener tool writes it to a folder); exceptions it throws are swallowed.</summary>
+    public Action<ReceivedMail>? OnReceived { get; set; }
 
     /// <summary>True to answer DATA with 554 (the server refuses the message).</summary>
     public bool RefuseData { get; set; }
@@ -259,9 +266,19 @@ public sealed class FakeSmtpServer : IAsyncDisposable
                         data.Append(dataLine.StartsWith("..", StringComparison.Ordinal) ? dataLine[1..] : dataLine).Append("\r\n");
                     }
 
+                    var accepted = new ReceivedMail(from ?? string.Empty, recipients.ToList(), authUser, data.ToString());
                     lock (_received)
                     {
-                        _received.Add(new ReceivedMail(from ?? string.Empty, recipients.ToList(), authUser, data.ToString()));
+                        _received.Add(accepted);
+                    }
+
+                    try
+                    {
+                        OnReceived?.Invoke(accepted);
+                    }
+                    catch (Exception)
+                    {
+                        // a failing callback never changes the SMTP conversation
                     }
 
                     await WriteAsync(stream, "250 2.0.0 OK queued").ConfigureAwait(false);
@@ -293,10 +310,10 @@ public sealed class FakeSmtpServer : IAsyncDisposable
         }
     }
 
-    /// <summary>Checks the credentials and answers 235 or 535.</summary>
-    private static async Task<string?> CompleteAuthAsync(Stream stream, string? user, string? password)
+    /// <summary>Checks the credentials (the configured login, or any non-empty user name when <see cref="AcceptAnyLogin"/> is set) and answers 235 or 535.</summary>
+    private async Task<string?> CompleteAuthAsync(Stream stream, string? user, string? password)
     {
-        if (user == User && password == Password)
+        if (AcceptAnyLogin ? !string.IsNullOrEmpty(user) : user == User && password == Password)
         {
             await WriteAsync(stream, "235 2.7.0 Authentication successful").ConfigureAwait(false);
             return user;

@@ -24,8 +24,12 @@ public sealed class SendEmailRealReadersTests
 {
     private static readonly string ConnectionString = TestDatabase.ConnectionString();
 
+    /// <summary>Opens a Broker context over the test database.</summary>
+    /// <returns>The context.</returns>
     private static CredentialBrokerDbContext Db() => new(new DbContextOptionsBuilder<CredentialBrokerDbContext>().UseSqlServer(ConnectionString).Options);
 
+    /// <summary>Builds the real credential host policy over the real binding reader.</summary>
+    /// <returns>The policy.</returns>
     private static CredentialHostPolicy Policy() =>
         new(new SqlRevisionBindingReader(() => ConnectionString, NullLogger<SqlRevisionBindingReader>.Instance), NullLogger<CredentialHostPolicy>.Instance);
 

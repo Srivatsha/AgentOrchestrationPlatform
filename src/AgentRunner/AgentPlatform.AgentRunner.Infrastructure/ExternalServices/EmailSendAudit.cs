@@ -19,34 +19,14 @@ using AgentPlatform.Audit.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-/// <summary>The audit event type of a send.</summary>
-public sealed class EmailSendAuditEventTypes : IAuditEventTypeProvider
+/// <summary>The audit event type name and category of a send. The definition itself (its attributes) lives in IntakeAuditEventTypes (EmailIntake.Infrastructure), because the Platform API also writes email.sent for a refused send-test request.</summary>
+public static class EmailSendAuditEventTypes
 {
     /// <summary>The event type of one send attempt (any outcome).</summary>
     public const string EmailSent = "email.sent";
 
     /// <summary>The category.</summary>
     public const string Category = "email";
-
-    /// <inheritdoc/>
-    public IEnumerable<AuditEventTypeDefinition> Definitions { get; } = new[]
-    {
-        AuditEventTypeDefinition.Of(
-            EmailSent,
-            Category,
-            AuditAttributeSpec.Identifier("connectionId", loggable: true),
-            AuditAttributeSpec.Identifier("linkId", loggable: true),
-            AuditAttributeSpec.Identifier("linkRevisionId", loggable: true),
-            AuditAttributeSpec.Integer("recipientCount", loggable: true),
-            AuditAttributeSpec.Text("to", 2000),
-            AuditAttributeSpec.Text("cc", 2000),
-            AuditAttributeSpec.Text("bcc", 2000),
-            AuditAttributeSpec.Text("recipientListSha256", 64),
-            AuditAttributeSpec.Flag("hasAttachment", loggable: true),
-            AuditAttributeSpec.Flag("html", loggable: true),
-            AuditAttributeSpec.Flag("test", loggable: true),
-            AuditAttributeSpec.Identifier("callerUserId", loggable: true)),
-    };
 }
 
 /// <summary>The fail-closed audit of a host that composed no platform audit: a required write throws, so nothing is ever sent without a record.</summary>

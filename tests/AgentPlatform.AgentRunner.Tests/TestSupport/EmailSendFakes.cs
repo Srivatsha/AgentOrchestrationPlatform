@@ -123,6 +123,9 @@ public sealed class ScriptedLogins : ISmtpLoginSource
     {
         private readonly ScriptedLogins _owner;
 
+        /// <summary>Creates the lease.</summary>
+        /// <param name="owner">The owner.</param>
+        /// <param name="credential">The credential.</param>
         public FakeLease(ScriptedLogins owner, MailboxCredential credential)
         {
             _owner = owner;
@@ -135,6 +138,7 @@ public sealed class ScriptedLogins : ISmtpLoginSource
 
         public Guid? LinkRevisionId => _owner.LinkRevisionId;
 
+        /// <summary>Counts the disposal on the owner and clears the credential.</summary>
         public ValueTask DisposeAsync()
         {
             _owner.Disposed++;

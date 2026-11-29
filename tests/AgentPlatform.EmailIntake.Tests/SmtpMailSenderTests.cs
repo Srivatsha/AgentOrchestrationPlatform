@@ -16,15 +16,36 @@ namespace AgentPlatform.EmailIntake.Tests;
 /// <summary>The send adapter against a real SMTP conversation.</summary>
 public sealed class SmtpMailSenderTests
 {
+    /// <summary>Builds a validated message with the given parts.</summary>
+    /// <param name="subject">The subject.</param>
+    /// <param name="text">The text.</param>
+    /// <param name="html">The html.</param>
+    /// <param name="attachment">The attachment.</param>
+    /// <param name="cc">The cc.</param>
+    /// <param name="bcc">The bcc.</param>
+    /// <param name="replyTo">The reply to.</param>
+    /// <returns>The message.</returns>
     private static OutgoingMail Mail(string subject = "Invoice exceptions", string text = "Please review.", string? html = null, OutgoingAttachment? attachment = null, string[]? cc = null, string[]? bcc = null, string? replyTo = null) =>
         new("ap-robot@corp.example", new[] { "ap-team@demo.local", "requester@demo.local" }, cc ?? Array.Empty<string>(), bcc ?? Array.Empty<string>(), replyTo, subject, text, html, attachment);
 
+    /// <summary>Builds the leased login of the fake server, or with a chosen password.</summary>
+    /// <param name="password">The password.</param>
+    /// <returns>The credential.</returns>
     private static MailboxCredential Credential(string? password = null) =>
         new(new Dictionary<string, string> { ["username"] = FakeSmtpServer.User, ["password"] = password ?? FakeSmtpServer.Password });
 
+    /// <summary>Builds the real SMTP sender with a policy that pins the given server's certificate.</summary>
+    /// <param name="server">The server.</param>
+    /// <param name="environment">The environment.</param>
+    /// <param name="resolve">The resolve.</param>
+    /// <returns>The sender.</returns>
     private static SmtpMailSender Sender(FakeSmtpServer? server, string environment = "Development", Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null) =>
         new(Adapter.Policy(Adapter.Options(server?.SpkiSha256), environment), resolve);
 
+    /// <summary>Builds the target for the fake server on loopback.</summary>
+    /// <param name="server">The server.</param>
+    /// <param name="security">The security.</param>
+    /// <returns>The target.</returns>
     private static SmtpTarget Target(FakeSmtpServer server, string security = MailboxSecurityModes.StartTls) => new("127.0.0.1", server.Port, security);
 
     /// <summary>A plain message is delivered with STARTTLS: envelope, headers, authenticated user and Message-Id all match, and the result carries the same Message-Id.</summary>
@@ -55,6 +76,27 @@ public sealed class SmtpMailSenderTests
         await using var server = new FakeSmtpServer(62562, implicitTls: true);
         await Sender(server).SendAsync(Target(server, MailboxSecurityModes.ImplicitTls), Credential(), Mail(), CancellationToken.None);
         Assert.Single(server.Received);
+    }
+
+    /// <summary>The standalone listener tool's mode (AcceptAnyLogin): any user name and password is accepted over STARTTLS and implicit TLS, and the per-message callback is called with the envelope and the data. Without the switch the same login is refused.</summary>
+    [Fact]
+    public async Task AcceptAnyLogin_AcceptsAnyCredentials_AndCallsBack()
+    {
+        var seen = new List<ReceivedMail>();
+        await using var server = new FakeSmtpServer(62592) { AcceptAnyLogin = true, OnReceived = seen.Add };
+        var anyone = new MailboxCredential(new Dictionary<string, string> { ["username"] = "whoever", ["password"] = "whatever" });
+
+        await Sender(server).SendAsync(Target(server), anyone, Mail(bcc: new[] { "audit@demo.local" }), CancellationToken.None);
+
+        var received = Assert.Single(server.Received);
+        Assert.Equal("whoever", received.AuthenticatedUser);
+        Assert.Same(received, Assert.Single(seen));
+        Assert.Contains("audit@demo.local", received.Recipients);
+        Assert.DoesNotContain("Bcc:", received.Data, StringComparison.OrdinalIgnoreCase);
+
+        await using var strict = new FakeSmtpServer(62593);
+        var refused = await Assert.ThrowsAsync<MailboxException>(() => Sender(strict).SendAsync(Target(strict), anyone, Mail(), CancellationToken.None));
+        Assert.Equal(MailboxErrorCodes.AuthFailed, refused.Code);
     }
 
     /// <summary>An HTML message carries both an HTML part and the plain-text alternative.</summary>
@@ -235,6 +277,12 @@ public sealed class SmtpMailSenderTests
     /// <summary>Probe that composes an HTML message through the real composer so the adapter test sends what the step would send.</summary>
     private sealed class OutgoingMailComposer_Probe
     {
+        /// <summary>Composes an HTML message through the real composer.</summary>
+        /// <param name="html">The html.</param>
+        /// <returns>The message.</returns>
+        /// <remarks>
+        /// Steps: draft with the HTML body and format html; compose; fail the test when the composer refuses.
+        /// </remarks>
         public OutgoingMail Compose(string html)
         {
             Assert.True(OutgoingMailComposer.TryCompose(new OutgoingMailDraft("ap-robot@corp.example", "ap-team@demo.local", null, null, null, "HTML test", html, "html"), null, out var mail, out _));

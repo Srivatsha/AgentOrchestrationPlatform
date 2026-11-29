@@ -21,6 +21,9 @@ public sealed class EmailSendRealReadersTests
 {
     private static readonly string ConnectionString = TestDatabase.ConnectionString();
 
+    /// <summary>Builds the real project link gate over the test database for an optional project.</summary>
+    /// <param name="project">The project.</param>
+    /// <returns>The gate.</returns>
     private static SqlProjectConnectionLinkGate Gate(Guid? project) =>
         new(ConnectionString, new FakeAttribution { ProjectId = project }, NullLogger<SqlProjectConnectionLinkGate>.Instance);
 

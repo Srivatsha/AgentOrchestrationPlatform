@@ -188,6 +188,11 @@ public sealed class BrokerSmtpLoginSource : ISmtpLoginSource
         private readonly CredentialLease _lease;
         private int _disposed;
 
+        /// <summary>Creates the delivered lease.</summary>
+        /// <param name="owner">The source that issued it (it revokes at the Broker).</param>
+        /// <param name="tenantId">The tenant whose ServiceCallScope the revoke runs in.</param>
+        /// <param name="lease">The Broker lease (its secret already cleared into <paramref name="credential"/>).</param>
+        /// <param name="credential">The username and password for this one send.</param>
         public Lease(BrokerSmtpLoginSource owner, Guid tenantId, CredentialLease lease, MailboxCredential credential)
         {
             _owner = owner;
@@ -196,12 +201,17 @@ public sealed class BrokerSmtpLoginSource : ISmtpLoginSource
             Credential = credential;
         }
 
+        /// <inheritdoc/>
         public MailboxCredential Credential { get; }
 
+        /// <inheritdoc/>
         public Guid? LinkId => _lease.LinkId;
 
+        /// <inheritdoc/>
         public Guid? LinkRevisionId => _lease.LinkRevisionId;
 
+        /// <inheritdoc/>
+        /// <remarks>Steps: the first call only (a second is a no-op): clear the credential material, then revoke the lease at the Broker within the revoke budget (never throws).</remarks>
         public async ValueTask DisposeAsync()
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 1)

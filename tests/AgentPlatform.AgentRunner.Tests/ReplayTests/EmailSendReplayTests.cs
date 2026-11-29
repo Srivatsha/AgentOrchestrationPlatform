@@ -28,8 +28,17 @@ public sealed class EmailSendReplayTests
 {
     private static readonly JsonDataConverter Converter = JsonDataConverter.Default;
 
+    /// <summary>Gets the registered activity name of an activity type (the name the replay history uses).</summary>
+    /// <param name="activity">The activity.</param>
+    /// <returns>The name.</returns>
     private static string ActivityName(Type activity) => NameVersionHelper.GetDefaultName(activity);
 
+    /// <summary>Builds the loaded graph of a send step between a start and an end, with or without retry keys.</summary>
+    /// <param name="withRetryKeys">The with retry keys.</param>
+    /// <returns>The graph.</returns>
+    /// <remarks>
+    /// Steps: nodes start, send and end; edges start to send to end; the send step carries retry settings only when asked; return the graph DTO.
+    /// </remarks>
     private static LoadedGraphDto Graph(bool withRetryKeys) => new(
         Guid.NewGuid(),
         new GraphDocumentDto(
@@ -48,6 +57,13 @@ public sealed class EmailSendReplayTests
             new List<GraphEdgeDto> { new("e1", "send", "end", EdgeConditionType.Always) }),
         WorkflowId: Guid.NewGuid());
 
+    /// <summary>Replays the orchestration over a recorded history and returns what it decided next.</summary>
+    /// <param name="past">The past.</param>
+    /// <param name="newEvents">The new events.</param>
+    /// <returns>The orchestrator result (its actions are the new commands).</returns>
+    /// <remarks>
+    /// Steps: wrap the past events and the new events in a replay context; run the real orchestration class; return the result without side effects.
+    /// </remarks>
     private static OrchestratorExecutionResult Execute(List<HistoryEvent> past, params HistoryEvent[] newEvents)
     {
         var state = new OrchestrationRuntimeState(past.ToList());
@@ -60,6 +76,13 @@ public sealed class EmailSendReplayTests
         return new TaskOrchestrationExecutor(state, orchestration, BehaviorOnContinueAsNew.Carryover, null, ErrorPropagationMode.SerializeExceptions).Execute();
     }
 
+    /// <summary>Appends the events a result implies (scheduled tasks) and the given new events to the history, as the framework would.</summary>
+    /// <param name="history">The history.</param>
+    /// <param name="result">The result.</param>
+    /// <param name="delivered">The delivered.</param>
+    /// <remarks>
+    /// Steps: for every schedule-task action add a TaskScheduled event, then add the new events, so the next Execute replays a consistent history.
+    /// </remarks>
     private static void Record(List<HistoryEvent> history, OrchestratorExecutionResult result, params HistoryEvent[] delivered)
     {
         history.AddRange(delivered);
@@ -69,6 +92,13 @@ public sealed class EmailSendReplayTests
         }
     }
 
+    /// <summary>The outcome of driving a run to the end: the final history, the activity commands and the orchestration result.</summary>
+    /// <param name="History">The history.</param>
+    /// <param name="Commands">The commands.</param>
+    /// <param name="MidFlight">The mid flight.</param>
+    /// <param name="BeforeSendCompletion">The before send completion.</param>
+    /// <param name="SendDone">The send done.</param>
+    /// <param name="AllActions">The all actions.</param>
     private sealed record Driven(List<HistoryEvent> History, List<(string Name, int Id, string? Input)> Commands, List<HistoryEvent> MidFlight, List<HistoryEvent> BeforeSendCompletion, HistoryEvent[] SendDone, List<OrchestratorAction> AllActions);
 
     /// <summary>Drives the run through load graph and the send step; <paramref name="succeeded"/> chooses the recorded send result.</summary>
@@ -110,9 +140,15 @@ public sealed class EmailSendReplayTests
         return new Driven(history, commands, midFlight, beforeCompletion, done, actions);
     }
 
+    /// <summary>Reads the node properties out of an activity command's input.</summary>
+    /// <param name="node">The node.</param>
+    /// <returns>The properties object.</returns>
     private static JObject PropertiesOf((string Name, int Id, string? Input) node) =>
         ((JArray.Parse(node.Input!)[0] as JObject) ?? JObject.Parse(node.Input!)).Value<JObject>("Properties")!;
 
+    /// <summary>True when an activity command is the node executor activity (a node execution) rather than another activity.</summary>
+    /// <param name="c">The c.</param>
+    /// <returns>True for a node execution.</returns>
     private static bool IsSend((string Name, int Id, string? Input) c) => c.Name == ActivityName(typeof(NodeExecutionActivity)) && PropertiesOf(c).ContainsKey("ConnectionId");
 
     /// <summary>The send is ONE node activity; its input carries the resolved To and subject and no secret of any kind.</summary>
