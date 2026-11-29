@@ -14,6 +14,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: /^vitest$/, replacement: fileURLToPath(new URL('./vitest-shim.ts', import.meta.url)) },
+      { find: '@flow-canvas', replacement: fileURLToPath(new URL('../../packages/flow-canvas/src/index.ts', import.meta.url)) },
       { find: '@', replacement: fileURLToPath(new URL('../src', import.meta.url)) },
     ],
   },

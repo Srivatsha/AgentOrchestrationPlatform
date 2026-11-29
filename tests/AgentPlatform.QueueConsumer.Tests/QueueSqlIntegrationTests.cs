@@ -433,7 +433,7 @@ public sealed class QueueSqlIntegrationTests : IAsyncLifetime
         var itemId = await SeedClaimedItemAsync(w, DateTime.UtcNow.AddMinutes(-2));
         var runId = Guid.NewGuid();
         await Links().ReserveAttemptAsync(itemId, w.TriggerId, await ClaimTimeAsync(itemId), runId, default);
-        await SeedRunAsync(w, runId, "Completed", "{\"FinalNodeId\":\"reject\",\"Succeeded\":false,\"OutputSummary\":\"Total mismatch\"}");
+        await SeedRunAsync(w, runId, "Completed", System.Text.Json.JsonSerializer.Serialize(new { FinalNodeId = "reject", Succeeded = false, OutputSummary = "x", OutputPayloadJson = "{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"TOTAL_MISMATCH\",\"errorMessage\":\"Total mismatch\"}}" }));
 
         var audit = new RecordingAudit();
         await RealCycle(new Engine(_ => EngineRecoveryOutcome.StillActive), audit).RunCycleAsync(default);

@@ -49,6 +49,7 @@ import type { Point } from '@flow-canvas';
 import { isTerminalDefinition } from '../../domain/nodeTypes/terminalNodeType';
 import { isParallelGateway, type JoinCaption } from './gatewayInfo';
 import { formatDecisionRule } from './ruleText';
+import { captionPlacement } from './loopFrameGeometry';
 
 /** How far beyond the connection port the "+" add-next affordance sits, in SVG units (horizontal flow). */
 const ADD_NEXT_GAP = 24;
@@ -293,7 +294,7 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
         </text>
       )}
       {caption && (
-        <text x={NODE_WIDTH / 2} y={NODE_HEIGHT + 14} textAnchor="middle" pointerEvents="none" className="fill-ink-soft text-xs font-sans font-semibold" data-testid={`node-caption-${node.nodeId}`}>
+        <text x={captionPlacement(NODE_HEIGHT, readOnly).x} y={captionPlacement(NODE_HEIGHT, readOnly).y} textAnchor={captionPlacement(NODE_HEIGHT, readOnly).anchor} pointerEvents="none" className="fill-ink-soft text-xs font-sans font-semibold" data-testid={`node-caption-${node.nodeId}`}>
           {caption}
         </text>
       )}

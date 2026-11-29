@@ -61,17 +61,29 @@ public sealed class QueueClaimQueryPlanIntegrationTests
 
             await using var reader = await claimCommand.ExecuteReaderAsync();
 
-            // First result set: the OUTPUT clause's claimed row(s).
-            var claimedAnything = await reader.ReadAsync();
+            // Since migration 0076 the statement OUTPUTs INTO a table variable and then SELECTs it (the table has a trigger), so the batch yields several result sets: showplan XML
+            // documents (one column) and the claimed row (twelve columns). Read them all: the claimed row must be there and a showplan of the UPDATE must use the claim index.
+            var claimedAnything = false;
+            var planXml = string.Empty;
+            do
+            {
+                while (await reader.ReadAsync())
+                {
+                    if (reader.FieldCount == 1 && reader.GetFieldType(0) == typeof(string) && reader.GetString(0).Contains("ShowPlanXML", StringComparison.Ordinal))
+                    {
+                        planXml += reader.GetString(0);
+                    }
+                    else if (reader.FieldCount == 12)
+                    {
+                        claimedAnything = true;
+                    }
+                }
+            }
+            while (await reader.NextResultAsync());
+
             Assert.True(claimedAnything, "Expected the seeded queue to have a claimable item.");
-
-            // Second result set: the real showplan XML SQL Server generated for the statement just executed.
-            var movedToPlan = await reader.NextResultAsync();
-            Assert.True(movedToPlan, "Expected a second result set containing the STATISTICS XML showplan.");
-            Assert.True(await reader.ReadAsync(), "Expected one showplan XML row.");
-
-            var planXml = reader.GetString(0);
-            var plan = XDocument.Parse(planXml);
+            Assert.False(string.IsNullOrEmpty(planXml), "Expected showplan XML in the batch output.");
+            var plan = XDocument.Parse("<plans>" + System.Text.RegularExpressions.Regex.Replace(planXml, @"<\?xml[^>]*\?>", string.Empty) + "</plans>");
 
             var indexNames = plan.Descendants()
                 .Where(e => e.Name.LocalName is "Object")

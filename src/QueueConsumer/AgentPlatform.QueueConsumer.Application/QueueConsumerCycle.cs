@@ -37,7 +37,10 @@ public sealed class QueueConsumerCycle
     private readonly IRunEngineRecovery _engine;
     private readonly IQueueConsumerAudit _audit;
     private readonly Func<string, string>? _redact;
+    private readonly Func<string, string>? _redactData;
     private readonly IQueueItemRunStartHook? _startHook;
+    private readonly IQueueRunFactsReader? _facts;
+    private readonly IQueueItemHistoryStore? _history;
     private readonly TimeProvider _time;
     private readonly QueueConsumerOptions _options;
     private readonly ILogger<QueueConsumerCycle> _logger;
@@ -56,6 +59,9 @@ public sealed class QueueConsumerCycle
     /// <param name="logger">Operational log (ids and counts only).</param>
     /// <param name="redactionFilter">The shared run-text redaction filter, when the host has one.</param>
     /// <param name="startHook">The host's pre-dispatch hook (email attachment grant); null when the host has none.</param>
+    /// <param name="facts">Reads the version and approvals of a run for the item's attempts history (build-queue-dispatch); null in a host without it (no history is written).</param>
+    /// <param name="history">Writes the item's AttemptsData; null in a host without it.</param>
+    /// <param name="dataRedactor">The secrets-only redactor for item data (result and reporting fields; emails kept); null falls back to the full filter.</param>
     public QueueConsumerCycle(
         IQueueTriggerSource triggers,
         IQueueConsumerScope scope,
@@ -69,8 +75,13 @@ public sealed class QueueConsumerCycle
         QueueConsumerOptions options,
         ILogger<QueueConsumerCycle> logger,
         IRunTextRedactionFilter? redactionFilter = null,
-        IQueueItemRunStartHook? startHook = null)
+        IQueueItemRunStartHook? startHook = null,
+        IQueueRunFactsReader? facts = null,
+        IQueueItemHistoryStore? history = null,
+        IQueueTextRedactor? dataRedactor = null)
     {
+        _facts = facts;
+        _history = history;
         _startHook = startHook;
         _triggers = triggers;
         _scope = scope;
@@ -84,6 +95,7 @@ public sealed class QueueConsumerCycle
         _options = options;
         _logger = logger;
         _redact = redactionFilter is null ? null : redactionFilter.Redact;
+        _redactData = dataRedactor is null ? null : dataRedactor.Redact;
     }
 
     /// <summary>Runs one full cycle. Each step is isolated: a failure in one is logged and the next still runs.</summary>
@@ -118,9 +130,11 @@ public sealed class QueueConsumerCycle
     /// <remarks>
     /// Steps:
     /// 1. Read the finished runs of InProgress items in ONE query (bounded by MaxOutcomesPerCycle).
-    /// 2. Map each to Successful or Failed (QueueOutcomeMapper), then, inside the item's own tenant, call CompleteAsync or FailAsync with the trigger as the consumer id.
-    /// 3. After a failure read the item's status (New = retried, Failed = out of retries) for the audit row; audit Succeeded or Failed.
-    /// 4. A claim that is no longer ours (another worker or a manual action resolved the item) is skipped quietly; the next query no longer returns it.
+    /// 2. Map each to Successful or Failed (QueueOutcomeMapper), then, inside the item's own tenant, call CompleteClaimAsync (with the new-shape OutputData) or FailClaimAsync (with OutputData,
+    ///    and NO retry for a Business failure or a cancel) with the trigger as the consumer id. Both are claim-guarded.
+    /// 3. Only after that guarded update succeeded, complete the attempt in the item's AttemptsData (best effort and idempotent by run id, see RecordAttemptEndAsync). A stale claim records nothing.
+    /// 4. After a failure read the item's status (New = retried, Failed = out of retries) for the audit row; audit Succeeded or Failed.
+    /// 5. A claim that is no longer ours (another worker or a manual action resolved the item) is skipped quietly; the next query no longer returns it.
     /// </remarks>
     private async Task ReconcileOutcomesAsync(CancellationToken cancellationToken)
     {
@@ -128,7 +142,7 @@ public sealed class QueueConsumerCycle
         foreach (var run in finished)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var outcome = QueueOutcomeMapper.Map(run, _redact);
+            var outcome = QueueOutcomeMapper.Map(run, _redact, _redactData);
             try
             {
                 var (applied, willRetry) = await _scope.RunAsync(run.TenantId, async services =>
@@ -139,7 +153,7 @@ public sealed class QueueConsumerCycle
                         return (completed, (bool?)null);
                     }
 
-                    var failed = await services.Operations.FailClaimAsync(run.ItemId, run.TriggerId, run.ClaimedAtUtc, outcome.FailureMessage!).ConfigureAwait(false);
+                    var failed = await services.Operations.FailClaimAsync(run.ItemId, run.TriggerId, run.ClaimedAtUtc, outcome.FailureMessage!, outcome.AllowRetry, outcome.OutputJson).ConfigureAwait(false);
                     if (!failed)
                     {
                         return (false, (bool?)null);
@@ -155,6 +169,7 @@ public sealed class QueueConsumerCycle
                     continue;
                 }
 
+                await RecordAttemptEndAsync(run, outcome, cancellationToken).ConfigureAwait(false);
                 await _audit.RecordAsync(
                     new QueueItemAuditRecord(
                         outcome.Succeeded ? QueueItemEvent.Succeeded : QueueItemEvent.Failed,
@@ -193,7 +208,7 @@ public sealed class QueueConsumerCycle
                 if (result == EngineRecoveryOutcome.NoEngineInstance
                     && candidate.StoredStatus is "Queued" or "Dispatched")
                 {
-                    var changed = await _links.FailUndispatchedRunAsync(candidate.RunId, "Transient", "The run was never picked up by the orchestration engine; it is retried.", cancellationToken).ConfigureAwait(false);
+                    var changed = await _links.FailUndispatchedRunAsync(candidate.RunId, "Transient", QueueOutcomeMapper.UndispatchedDetail, cancellationToken).ConfigureAwait(false);
                     _logger.LogWarning("Run {RunId} never reached the orchestration engine; recorded Failed so its queue item can be retried (changed: {Changed}).", candidate.RunId, changed);
                 }
 
@@ -367,6 +382,8 @@ public sealed class QueueConsumerCycle
                 _logger.LogWarning("Queue item {ItemId} attempt {Attempt}: the start seam answered run {SeamRunId} (already started: {AlreadyStarted}) but the link reserved {LinkRunId}; the link's run id is audited.", item.ItemId, attempt, result.RunId, result.AlreadyStarted, runId);
             }
 
+            await RecordClaimAsync(trigger.TenantId, item, attempt, runId, claimedAt, cancellationToken).ConfigureAwait(false);
+
             await _audit.RecordAsync(
                 new QueueItemAuditRecord(QueueItemEvent.RunStarted, trigger.TenantId, trigger.ProjectId, config.QueueId, item.ItemId, trigger.TriggerId, trigger.WorkflowId, runId, attempt, null, null, null),
                 cancellationToken).ConfigureAwait(false);
@@ -418,6 +435,67 @@ public sealed class QueueConsumerCycle
         {
             _logger.LogError("Starting the run for queue item {ItemId} failed ({FailureType}); the claim and link stay, and the sweep or the engine recovery resolves them.", item.ItemId, ex.GetType().Name);
             return false;
+        }
+    }
+
+    /// <summary>Writes the claim entry of an attempt into the item's AttemptsData (n, runId, workflowVersionId, claimedAt). Best effort: a failure is logged and never stops the run or the item.</summary>
+    /// <param name="tenantId">The queue's tenant.</param>
+    /// <param name="item">The claimed item.</param>
+    /// <param name="attempt">The attempt number.</param>
+    /// <param name="runId">The run reserved for this attempt.</param>
+    /// <param name="claimedAt">The claim time.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>A task that completes when the write was attempted.</returns>
+    /// <remarks>Steps: skip when the host has no history store; read the run's pinned version (the run row exists after the start); add the entry under the item's row lock.</remarks>
+    private async Task RecordClaimAsync(Guid tenantId, QueueItem item, int attempt, Guid runId, DateTime claimedAt, CancellationToken cancellationToken)
+    {
+        if (_history is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Guid? version = _facts is null ? null : (await _facts.ReadAsync(tenantId, runId, cancellationToken).ConfigureAwait(false))?.WorkflowVersionId;
+            await _history.UpdateAsync(tenantId, item.ItemId, (current, created) => QueueAttemptsDocument.AddClaim(current, created, attempt, runId, version, claimedAt), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("The attempts history of queue item {ItemId} could not record the claim of run {RunId} ({FailureType}); the run and the item are not affected.", item.ItemId, runId, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Completes the attempt entry of a finished run in the item's AttemptsData and recalculates its summary. Best effort: a failure is logged and the outcome is still written to the item.</summary>
+    /// <param name="run">The finished run.</param>
+    /// <param name="outcome">What the run meant for the item.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>A task that completes when the write was attempted.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 0. Called only after the claim-guarded CompleteClaim or FailClaim succeeded, so a stale claim never records an ended attempt. Idempotent by run id (CompleteAttempt replaces the entry of the same run).
+    /// 1. Skip when the host has no history store. Read the run's facts (version, approvals); a missing run row leaves them empty.
+    /// 2. Build the end record: ended now (or at the run's completion), outcome, category, reason code, plain message (already redacted, cut at 500), last step, approvals {count, waitSeconds}.
+    /// 3. Complete the entry under the item's row lock; the document keeps itself within 16 KB (QueueAttemptsDocument).
+    /// </remarks>
+    private async Task RecordAttemptEndAsync(FinishedItemRun run, QueueOutcome outcome, CancellationToken cancellationToken)
+    {
+        if (_history is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var facts = _facts is null ? null : await _facts.ReadAsync(run.TenantId, run.RunId, cancellationToken).ConfigureAwait(false);
+            var ended = facts?.CompletedAtUtc ?? _time.GetUtcNow().UtcDateTime;
+            var end = new QueueAttemptEnd(
+                run.RunId, facts?.WorkflowVersionId, run.ClaimedAtUtc, ended, outcome.Kind.ToString(), outcome.Category, outcome.ReasonCode, outcome.ErrorMessage, outcome.LastStep,
+                facts?.ApprovalCount ?? 0, facts?.ApprovalWaitSeconds ?? 0);
+            await _history.UpdateAsync(run.TenantId, run.ItemId, (current, created) => QueueAttemptsDocument.CompleteAttempt(current, created, run.Attempt, end), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("The attempts history of queue item {ItemId} could not record the end of run {RunId} ({FailureType}); the outcome is still written to the item.", run.ItemId, run.RunId, ex.GetType().Name);
         }
     }
 

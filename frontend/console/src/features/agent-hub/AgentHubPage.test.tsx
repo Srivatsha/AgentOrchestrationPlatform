@@ -233,12 +233,13 @@ describe('Node types tab', () => {
   it('shows category chips with counts, filters by category and holds the filter in the URL', async () => {
     renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=node-types&cat=control' });
     const group = await screen.findByRole('group', { name: 'Filter node types by category' });
-    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['All16', 'Action9', 'Decision1', 'Human1', 'Control5']);
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['All18', 'Action11', 'Decision1', 'Human1', 'Control5']);
     expect(within(group).getByRole('button', { name: /^Control/ })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('node-type-terminal')).toBeInTheDocument();
     expect(screen.queryByTestId('node-type-toolkit.http')).not.toBeInTheDocument();
     fireEvent.click(within(group).getByRole('button', { name: /^Action/ }));
-    expect(await screen.findByTestId('node-type-toolkit.http')).toBeInTheDocument();
+    // Action now holds 11 types, so the list pages; agent.invoke sorts onto the first page.
+    expect(await screen.findByTestId('node-type-agent.invoke')).toBeInTheDocument();
     expect(screen.queryByTestId('node-type-terminal')).not.toBeInTheDocument();
   });
 

@@ -477,6 +477,9 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         var artifact = await WriteArtifactAsync(_tenant, seeded, seeded.ProjectId, "REQUIRED-SWEEP-MARKER");
         var author = await PersonaTenant.ScalarGuidAsync("SELECT RoleId FROM tenancy.Roles WHERE Name = 'Author'");
         var target = _tenant.Users[PersonaTenant.None];
+        var exportQueue = Guid.NewGuid();
+        await PersonaTenant.ScalarAsync("INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @T, @P, CONCAT(N'export-sweep-', LEFT(CONVERT(NVARCHAR(36), @Q), 8))); SELECT 0;",
+            ("@Q", exportQueue), ("@T", _tenant.TenantId), ("@P", seeded.ProjectId));
 
         // One scenario per Required route: the request that would succeed, and the proof that nothing was applied.
         var scenarios = new Dictionary<string, (Func<HttpClient, Task<HttpResponseMessage>> Send, Func<HttpResponseMessage, Task> NothingApplied)>(StringComparer.Ordinal)
@@ -496,6 +499,14 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
             ["GET api/v1/audit/events/export"] = (
                 c => c.GetAsync("/api/v1/audit/events/export"),
                 async r => Assert.DoesNotContain("Sequence", await r.Content.ReadAsStringAsync(), StringComparison.Ordinal)),
+            ["GET api/v1/queues/{}/items/export"] = (
+                c => c.GetAsync($"/api/v1/queues/{exportQueue}/items/export"),
+                r =>
+                {
+                    Assert.NotEqual("text/csv", r.Content.Headers.ContentType?.MediaType);
+                    Assert.False(r.Content.Headers.ContentDisposition is not null, "no attachment may be sent when the audit record cannot be written");
+                    return Task.CompletedTask;
+                }),
             ["GET api/v1/artifacts/{}/content"] = (
                 c => c.GetAsync($"/api/v1/artifacts/{artifact}/content"),
                 async r => Assert.DoesNotContain("REQUIRED-SWEEP-MARKER", await r.Content.ReadAsStringAsync(), StringComparison.Ordinal)),
@@ -546,6 +557,7 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
             Assert.Equal("Error", row.Outcome);
         });
         Assert.DoesNotContain(rows, r => failingTypes.Contains(r.EventType) && r.Outcome == "Granted");
+        await PersonaTenant.ScalarAsync("DELETE FROM queues.WorkQueues WHERE QueueId = @Q; SELECT 0;", ("@Q", exportQueue));
     }
 
     /// <summary>C50 settings: the Admin sets the retention (204) and reads it back; 0 and 366 are 400; a non-Admin is 403; another tenant's setting is unaffected.</summary>

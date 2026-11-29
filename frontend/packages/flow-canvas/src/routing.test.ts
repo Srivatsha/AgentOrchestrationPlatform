@@ -178,6 +178,36 @@ describe('routeEdge: loops', () => {
   });
 });
 
+describe('routeEdge: bypass lane (a For Each exit line round its frame)', () => {
+  it('horizontal layout: out the source top, along the lane above, down into the target top', () => {
+    const route = routeEdge({ from: rect(240, 100), to: rect(960, 100), direction: 'horizontal', bypass: { lane: 20 } });
+    expect(route.fromSide).toBe('top');
+    expect(route.toSide).toBe('top');
+    expect(route.points).toEqual([
+      { x: 240 + NODE_WIDTH / 2, y: 100 },
+      { x: 240 + NODE_WIDTH / 2, y: 20 },
+      { x: 960 + NODE_WIDTH / 2, y: 20 },
+      { x: 960 + NODE_WIDTH / 2, y: 100 },
+    ]);
+    expect(route.arrow.angle).toBe(90);
+    expect(route.labelHorizontal).toBe(true);
+  });
+
+  it('vertical layout: out the source right, down the lane to the right, back into the target right', () => {
+    const route = routeEdge({ from: rect(140, 0), to: rect(140, 500), direction: 'vertical', bypass: { lane: 460 } });
+    expect(route.fromSide).toBe('right');
+    expect(route.toSide).toBe('right');
+    expect(route.points[1].x).toBe(460);
+    expect(route.points[2].x).toBe(460);
+    expect(route.arrow.angle).toBe(180);
+  });
+
+  it('never runs the lane closer to the nodes than a short stub', () => {
+    const route = routeEdge({ from: rect(240, 100), to: rect(960, 100), direction: 'horizontal', bypass: { lane: 95 } });
+    expect(route.points[1].y).toBeLessThan(100 - 10);
+  });
+});
+
 describe('line jumps (Visio style)', () => {
   it('finds a hop where a horizontal segment crosses a vertical segment of another line, clear of both ends', () => {
     const horizontal = [{ x: 0, y: 100 }, { x: 300, y: 100 }];

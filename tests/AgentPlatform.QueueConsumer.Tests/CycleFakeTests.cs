@@ -47,6 +47,10 @@ public sealed class CycleFakeTests
 
         public List<(Guid Item, Guid Consumer)> Completed { get; } = new();
 
+        public List<(Guid Item, bool AllowRetry, string? Output)> FailedDetails { get; } = new();
+
+        public List<(Guid Item, string? Output)> CompletedOutputs { get; } = new();
+
         public List<Guid> DiscardedRuns { get; } = new();
 
         public List<(Guid Item, DateTime ClaimedAt)> ClaimTimes { get; } = new();
@@ -135,6 +139,7 @@ public sealed class CycleFakeTests
             }
 
             r.Completed.Add((itemId, consumerId));
+            r.CompletedOutputs.Add((itemId, outputJson));
             return Task.FromResult(true);
         }
 
@@ -148,6 +153,12 @@ public sealed class CycleFakeTests
 
             r.Failed.Add((itemId, consumerId, exceptionMessage));
             return Task.FromResult(true);
+        }
+
+        public Task<bool> FailClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc, string exceptionMessage, bool allowRetry, string? outputJson)
+        {
+            r.FailedDetails.Add((itemId, allowRetry, outputJson));
+            return FailClaimAsync(itemId, consumerId, claimedAtUtc, exceptionMessage);
         }
 
         public Task<QueueItemStatus?> GetItemStatusAsync(Guid itemId) => Task.FromResult<QueueItemStatus?>(r.StatusAfterFail);

@@ -15,6 +15,7 @@
     <ProjectReference Include="..\..\src\QueueConsumer\AgentPlatform.QueueConsumer.Application\AgentPlatform.QueueConsumer.Application.csproj" />
     <ProjectReference Include="..\..\src\QueueConsumer\AgentPlatform.QueueConsumer.Infrastructure\AgentPlatform.QueueConsumer.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\QueuesService\AgentPlatform.QueuesService.Infrastructure\AgentPlatform.QueuesService.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Observability\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
     <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
   </ItemGroup>
 
