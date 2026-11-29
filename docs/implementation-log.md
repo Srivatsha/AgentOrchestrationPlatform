@@ -9,6 +9,11 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-29: extract_table grids merged (18eade24; step 17c; no migration)
+- extract_table reads ARIA and div grids, merged cells, virtualized grids and open shadow DOM, with a bounded, honest stop reason. Revision cycle 1 (Security: width and cell bomb, silent early stop; QA: five test gaps) and cycle 2 (declared row count reports stalled; time budget on every grid call), Security and QA Approved. At merge the run cancellation token was threaded in (checked before each page or grid read).
+- Merge runs on OwnerTest: AgentRunner 1254/1257 (ConnectionTestAndPurgeTests collide with the running side-port Runner; passed alone in the step 13 run with it stopped), BrowserEngine live 459/459, AgentToolkit 437, AgentCatalog 1084 (three classes passed alone), WorkflowRegistry 319; Console build clean, vitest 2921/2921.
+- Follow-ups: total-characters budget, isolated world, patient re-scroll extra wait, unkeyed collapse, column virtualization, mixed row heights and shadow-root virtualized grid tests.
+
 ## 2026-11-29: Browser crash retry merged (8d9b4f79; queue step 16 item 2, split out to run in parallel; no migration)
 - A browser step is retried after a browser crash only while it has not submitted anything; an opt-in Studio option allows the retry even after a click. Renderer crashes stay BROWSER_RESOURCE_LIMIT (owner accepted the recommendation, 2026-11-29).
 - Merge runs on OwnerTest: AgentRunner 1252/1257 (BrowserCatalogRegistrationTests passed 4/4 with the Chromium path set; ConnectionTestAndPurgeTests collide with the running side-port Runner and passed alone in the step 13 run with it stopped; this branch does not touch them), BrowserEngine live 419/419 (memory-limit test included), AgentToolkit 437, AgentCatalog 1084 (one class passed alone), WorkflowRegistry 319; Console build clean, vitest 2921/2921.
