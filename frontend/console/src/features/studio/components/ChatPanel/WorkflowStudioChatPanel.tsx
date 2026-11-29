@@ -40,7 +40,7 @@ import { HttpChatSessionsClient, isGuid, type ChatSessionMessage, type IChatSess
 import type { ChatMessage, IWorkflowStudioChatClient } from '../../api/workflowStudioChatClient';
 import { subscribeAiPrompts } from '../../domain/aiEditing/aiPromptBus';
 import { describeAiOperations, validateSelection } from '../../domain/aiEditing/aiEditPreview';
-import { buildProjectContext, resolveNamedReferences, type ReferenceNote } from '../../domain/aiEditing/projectContext';
+import { EMPTY_PROJECT_CONTEXT_DATA, buildProjectContext, resolveNamedReferences, type ReferenceNote } from '../../domain/aiEditing/projectContext';
 import { loadProjectContextData, type ProjectContextClients } from './projectContextLoader';
 import { describeNodeTypesForPrompt, extractAiOperations, validateAiOperations, type AiGraphOperation } from '../../domain/aiEditing/aiWorkflowEditParser';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
@@ -219,7 +219,8 @@ export function WorkflowStudioChatPanel({
         entries.push({ role: 'assistant', content: `I proposed a graph change but it didn't check out, so nothing was applied: ${extraction.errors.join(' ')}`, kind: 'error' });
       } else if (extraction.kind === 'operations' && extraction.operations.length > 0) {
         // Resolve by-name references against this project's own lists BEFORE validating or previewing; refused ones are dropped and noted.
-        const resolved = contextData ? resolveNamedReferences(extraction.operations, contextData, graphRef.current) : { operations: extraction.operations, notes: [] };
+        // Fail closed: with no project, or lists that could not be built, the resolver still runs against an empty context, so any by-name or by-id property is refused.
+        const resolved = resolveNamedReferences(extraction.operations, contextData ?? EMPTY_PROJECT_CONTEXT_DATA, graphRef.current);
         const operations = resolved.operations;
         const validated = validateAiOperations(operations, graphRef.current, nodeTypesRef.current);
         if (validated.kind === 'invalid') {

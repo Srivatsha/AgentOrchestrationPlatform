@@ -36,9 +36,9 @@ async function settle<T>(load: () => Promise<T>, fallback: T): Promise<T> {
   }
 }
 
-/** True for an item that belongs to the project or is tenant-wide (null project). */
+/** True for an item that belongs to the project, or is tenant-wide: only an explicit null project counts as tenant-wide; a missing field means exclude (S6). */
 function inScope(itemProjectId: string | null | undefined, projectId: string): boolean {
-  return itemProjectId === null || itemProjectId === undefined || itemProjectId === projectId;
+  return itemProjectId === null || itemProjectId === projectId;
 }
 
 /**

@@ -46,7 +46,7 @@ function extractOperationsBlockJson(replyText: string): string | null {
 }
 
 /** Generates a node/edge id guaranteed not to collide with `existingIds`, derived from `base`. */
-function generateCollisionFreeId(existingIds: ReadonlySet<string>, base: string): string {
+export function generateCollisionFreeId(existingIds: ReadonlySet<string>, base: string): string {
   const safeBase = base.replace(/[^a-zA-Z0-9_]/g, '_') || 'node';
   if (!existingIds.has(safeBase)) {
     return safeBase;
