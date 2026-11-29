@@ -9,6 +9,8 @@
 //     for B's name), and a run in B answers with the same 404 as a missing run;
 //   * creating the same name in project A as a hidden project B holds succeeds, a collision inside A is the generic 409, and the
 //     collision answer is byte-identical whether or not B also holds the name (the cross-project existence oracle is gone).
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -39,7 +41,7 @@ public sealed class WorkflowNameScopeGatewayHttpTests : IClassFixture<AuthAndHea
     /// </summary>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateAsync();
+        _t = await PersonaTenant.CreateLegacyAsync();
         var tag = Guid.NewGuid().ToString("N")[..10];
         _sharedName = "Invoice-Approval-" + tag;
         _projectAName = "Finance-" + tag;

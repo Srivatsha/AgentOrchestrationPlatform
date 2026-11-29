@@ -12,7 +12,7 @@ using Xunit;
 /// <summary>Tests of the linked FixedTestData helper, piloted in the Gateway test project.</summary>
 public sealed class FixedTestDataTests
 {
-    private static readonly string[] FixedUserIds = Enumerable.Range(1, 19).Select(n => $"44444444-4444-4444-4444-{n:D12}").ToArray();
+    private static readonly string[] FixedUserIds = Enumerable.Range(1, 20).Select(n => $"44444444-4444-4444-4444-{n:D12}").ToArray();
 
     /// <summary>Runs a query and returns its first column as strings.</summary>
     /// <param name="sql">The query.</param>
@@ -49,15 +49,18 @@ public sealed class FixedTestDataTests
         CONVERT(varchar(10), (SELECT COUNT(*) FROM tenancy.TenantUsers WHERE UserId LIKE '44444444-4444-4444-4444-%')) + '|' +
         CONVERT(varchar(10), (SELECT COUNT(*) FROM tenancy.ServiceAccountPermissions WHERE ServiceAccountId LIKE '55555555-5555-5555-5555-%'))"))[0];
 
-    /// <summary>Seeding twice (and a forced reseed) leaves exactly 3 tenants, 19 users, 5 accounts, and the same grants.</summary>
+    /// <summary>Seeding twice (and a forced reseed) leaves exactly 3 tenants, 20 users, 5 accounts, and the same grants.</summary>
     /// <remarks>
     /// Steps:
     /// 1. EnsureAsync, count. 2. Force the seed section again twice, count again.
-    /// 3. Expect 3 tenants, 19 users, 5 accounts, 19 persona grants, 18 tenant memberships and 6 service permission rows.
+    /// 3. Expect 3 tenants, 20 users, 5 accounts, 20 persona grants, 19 tenant memberships and 6 service permission rows.
     /// </remarks>
     [Fact]
     public async Task EnsureAsync_IsIdempotent()
     {
+        // The persona grants of the Settings and Isolation users are changed by other tests under their locks, so this reads them under both (Settings first).
+        await using var settings = await FixedTestData.LockAsync(FixedTestData.TestSettings);
+        await using var isolation = await FixedTestData.LockAsync(FixedTestData.TestIsolation);
         await FixedTestData.EnsureAsync();
         var first = await CountsAsync();
         await FixedTestData.ReseedAsync();
@@ -65,7 +68,7 @@ public sealed class FixedTestDataTests
         var second = await CountsAsync();
 
         Assert.Equal(first, second);
-        Assert.Equal("3|19|5|19|18|6", second);
+        Assert.Equal("3|20|5|20|19|6", second);
     }
 
     /// <summary>Every fixed user holds exactly the persona set of its role; the No Access user and the Outsider hold none.</summary>
@@ -73,6 +76,9 @@ public sealed class FixedTestDataTests
     [Fact]
     public async Task FixedUsers_HoldTheirPersonas()
     {
+        // The persona grants of the Settings and Isolation users are changed by other tests under their locks, so this reads them under both (Settings first).
+        await using var settings = await FixedTestData.LockAsync(FixedTestData.TestSettings);
+        await using var isolation = await FixedTestData.LockAsync(FixedTestData.TestIsolation);
         await FixedTestData.EnsureAsync();
         var expected = new (Guid User, Guid Tenant, string[] Personas)[]
         {
@@ -87,6 +93,7 @@ public sealed class FixedTestDataTests
             (FixedTestData.Users.MainViewer, FixedTestData.TestMain, new[] { "Viewer" }),
             (FixedTestData.Users.MainNoAccess, FixedTestData.TestMain, Array.Empty<string>()),
             (FixedTestData.Users.MainOperator, FixedTestData.TestMain, new[] { "Operator" }),
+            (FixedTestData.Users.MainProjectOwnerTwo, FixedTestData.TestMain, new[] { "Project Owner" }),
             (FixedTestData.Users.SettingsAdmin, FixedTestData.TestSettings, new[] { "Admin" }),
             (FixedTestData.Users.SettingsAuthor, FixedTestData.TestSettings, new[] { "Author" }),
             (FixedTestData.Users.SettingsApprover, FixedTestData.TestSettings, new[] { "Approver" }),
@@ -110,7 +117,7 @@ public sealed class FixedTestDataTests
         Assert.Equal("0", outsiderTenants[0]);
         var users = await QueryAsync("SELECT COUNT(*) FROM tenancy.Users WHERE UserId = @U;", ("@U", FixedTestData.Users.Outsider));
         Assert.Equal("1", users[0]);
-        Assert.Equal(19, FixedUserIds.Length);
+        Assert.Equal(20, FixedUserIds.Length);
     }
 
     /// <summary>The Operator persona the fixed Operator user holds carries exactly the five agreed codes.</summary>

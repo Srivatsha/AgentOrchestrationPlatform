@@ -15,6 +15,8 @@
 // family; a fresh tenant returns zeroes and null rates; the service source holds no write statements
 // (the section 19 DIP exception guard); and the controller requires runs.view and 404s a foreign or
 // unknown project.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Data;
 using System.Net;
@@ -185,7 +187,7 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     /// </summary>
     private static async Task<Seeded> SeedFullMixAsync()
     {
-        var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
+        var (tenantId, userId) = await TestSupport.CreateLegacyTenantAsync();
         var now = DateTime.UtcNow;
         var windowStart = new DateTimeOffset(now.AddDays(-7), TimeSpan.Zero);
         var inWindow = now.AddDays(-1);
@@ -373,7 +375,7 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     [Fact]
     public async Task FreshTenant_ReturnsZeroesAndNulls()
     {
-        var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
+        var (tenantId, userId) = await TestSupport.CreateLegacyTenantAsync();
         var (projectId, _) = await SeedProjectWorkflowAsync(tenantId, userId);
 
         var summary = await Service().GetDashboardSummaryAsync(tenantId, null, DateTimeOffset.UtcNow.AddDays(-7));
@@ -414,7 +416,7 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     [Fact]
     public async Task Http_Summary_RequiresRunsView()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
 
         var denied = await (await tenant.ClientAsync(_factory, PersonaTenant.None)).GetAsync("/api/v1/dashboard/summary");
         var allowed = await (await tenant.ClientAsync(_factory, "Admin")).GetAsync("/api/v1/dashboard/summary");
@@ -427,7 +429,7 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     [Fact]
     public async Task Http_Summary_ProjectIdValidatedAndScoped()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var admin = tenant.Users["Admin"];
         var (projectId, versionId) = await SeedProjectWorkflowAsync(tenant.TenantId, admin);
         var (_, otherVersion) = await SeedProjectWorkflowAsync(tenant.TenantId, admin);

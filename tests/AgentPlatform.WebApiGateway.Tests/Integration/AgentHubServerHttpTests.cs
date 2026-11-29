@@ -15,6 +15,8 @@
 // pins, applies its cap after project filtering and reports truncation; agent and tool reads withhold unreachable project names.
 // The persona matrix for the routes is in AgentCatalogRoutePermissionTests.
 // build-destination-simplification (deliverable 4): saving a secure text tool draft (a Credential asset) needs access to the tool's project, else the same 404.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -101,8 +103,8 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task ArchiveAndUnarchive_AdminOnly_Others403_ForeignIs404()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var stranger = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
+        var stranger = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var toolId = await CreateToolAsync(admin);
@@ -140,8 +142,8 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task IncludeArchived_IsForArchivers_AndTheDefaultListHidesArchivedTools()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var stranger = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
+        var stranger = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var activeId = await CreateToolAsync(admin);
@@ -179,7 +181,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task Unarchive_RestoresTheTool_ForAgentsAndLists()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var (toolId, versionId) = await PublishedToolAsync(admin);
         var agent = await admin.PostAsJsonAsync("/api/v1/agents", new { name = "agent " + UniqueName() });
@@ -206,8 +208,8 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task AgentUsage_OmitsWorkflowsInProjectsTheCallerCannotReach_AndIsTenantScoped()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var stranger = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
+        var stranger = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var (agentId, agentVersionId) = await AgentWithDraftAsync(admin);
@@ -259,8 +261,8 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task ToolUsage_ListsPinningAgentVersions_ForeignIs404()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var stranger = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
+        var stranger = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var (toolId, toolVersionId) = await PublishedToolAsync(admin);
@@ -285,7 +287,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task AgentReads_CarryHubFields_AndTheVersionDtoCarriesTheCaps_AndSettingsStayAdminOnly()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var projectId = await NewProjectAsync(tenant);
         var created = await admin.PostAsJsonAsync("/api/v1/agents", new { name = "agent " + UniqueName(), projectId });
@@ -359,7 +361,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task ProjectOwnerPersona_IsRefusedArchiveUnarchiveAndIncludeArchived_AdminSucceeds()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var owner = await tenant.ClientAsync(_factory, "Project Owner");
         var otherProject = await NewProjectAsync(tenant);
@@ -388,7 +390,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task IncludeArchived_MalformedBooleanIs400_AndWithoutToolsArchiveIs403()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var viewer = await tenant.ClientAsync(_factory, "Viewer");
         using var author = await tenant.ClientAsync(_factory, "Author");
@@ -414,7 +416,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task AgentUsage_OmitsSoftDeletedWorkflows_AndFindsNonCanonicalPins()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var (agentId, agentVersionId) = await AgentWithDraftAsync(admin);
         var live = await NewPinningWorkflowAsync(tenant, null, agentId, agentVersionId);
@@ -440,7 +442,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task AgentUsage_CapAppliesAfterProjectFiltering_AndTruncationIsVisible()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var author = await tenant.ClientAsync(_factory, "Author");
         var (agentId, agentVersionId) = await AgentWithDraftAsync(admin);
@@ -473,7 +475,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task AgentAndToolReads_WithholdTheProjectName_FromNonMembers()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var author = await tenant.ClientAsync(_factory, "Author");
         using var approver = await tenant.ClientAsync(_factory, "Approver");
@@ -517,7 +519,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task SecureTextToolDraft_NeedsAccessToTheToolsProject()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var author = await tenant.ClientAsync(_factory, "Author");
         var projectId = await NewProjectAsync(tenant);

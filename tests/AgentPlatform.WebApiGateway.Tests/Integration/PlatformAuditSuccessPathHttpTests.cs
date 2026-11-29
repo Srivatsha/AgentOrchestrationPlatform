@@ -7,6 +7,8 @@
 // Studio chat sessions, runs (start, cancel, run again), queues (create, add item, re-queue), catalog (agent create, publish, archive; connector
 // definition version publish with its maker-checker refusal; connection create and archive), LLM routing, settings and keys, secret health, and the
 // artifact settings.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -157,8 +159,8 @@ public sealed class PlatformAuditSuccessPathHttpTests : IClassFixture<AuthAndHea
     /// <summary>Seeds a persona tenant and a second Admin (the checker of maker-checker actions).</summary>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateAsync();
-        _checker = await TestSupport.CreateUserWithPersonaAsync(_t.TenantId, "Admin");
+        _t = await PersonaTenant.CreateLegacyAsync();
+        _checker = await TestSupport.CreateLegacyUserWithPersonaAsync(_t.TenantId, "Admin");
     }
 
     /// <summary>Nothing to clean up (throwaway tenant; the audit table is append-only).</summary>

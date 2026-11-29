@@ -12,6 +12,8 @@
 //         request is asserted 2xx); asset rows carry the asset id (PA-F09), the name digest only for a refused create with no id.
 //   T4  a spoofed X-Forwarded-For from an untrusted peer is NULL on a new event.
 //   Hash-chain verification passes over the rows written here.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -162,7 +164,7 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
     /// <summary>Seeds a tenant with one user per persona and remembers the chain head.</summary>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateAsync();
+        _t = await PersonaTenant.CreateLegacyAsync();
         _firstSequence = await PersonaTenant.ScalarAsync("SELECT ISNULL(MAX(Sequence), 0) + 1 FROM audit.AuditEvents WHERE ChainId = 1");
     }
 
@@ -449,7 +451,7 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
     {
         var marker = Marker();
         using var client = await ClientAsync(_factory, "Admin", marker);
-        var checkerId = await TestSupport.CreateUserWithPersonaAsync(_t.TenantId, "Admin");
+        var checkerId = await TestSupport.CreateLegacyUserWithPersonaAsync(_t.TenantId, "Admin");
         using var checker = _factory.CreateClient();
         var checkerToken = await checker.PostAsJsonAsync("/api/v1/dev-auth/token", new AgentPlatform.WebApiGateway.Api.Contracts.DevTokenHttpRequest(checkerId, _t.TenantId));
         checker.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await checkerToken.Content.ReadFromJsonAsync<AgentPlatform.WebApiGateway.Api.Contracts.DevTokenHttpResponse>())!.AccessToken);

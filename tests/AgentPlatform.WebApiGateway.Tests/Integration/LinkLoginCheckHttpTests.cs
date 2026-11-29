@@ -9,6 +9,8 @@
 //     404 of a foreign or missing revision; a failing audit store is 503 and no job exists;
 //   * the revision view's new members and the approval rule over HTTP: 409 WRITABLE_LOGIN_NOT_ALLOWED with the exact message and a Denied connectors.link.approved row (no Granted row), then 204
 //     once read-only evidence exists.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -95,7 +97,7 @@ public sealed class LinkLoginCheckHttpTests : IClassFixture<PrincipalKindHttpTes
     /// <param name="engine">Relational (default) or HttpApi.</param>
     private async Task<Seed> SeedAsync(string engine = "Relational")
     {
-        var t = await PersonaTenant.CreateAsync();
+        var t = await PersonaTenant.CreateLegacyAsync();
         var project = Guid.NewGuid();
         await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U);", ("@P", project), ("@T", t.TenantId), ("@N", "Finance " + project.ToString("N")[..6]), ("@U", t.Users["Admin"]));
         foreach (var (persona, role) in new[] { ("Project Owner", "Project Owner"), ("Author", "Author") })

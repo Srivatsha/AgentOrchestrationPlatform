@@ -9,6 +9,8 @@
 //   * POST /api/v1/tools/{toolId}/archive: 204, idempotent, 404 for another tenant's tool, tools.manage only, and
 //     an archived tool refused when added to an agent draft.
 // The persona matrix for the new routes is in AgentCatalogRoutePermissionTests.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -71,7 +73,7 @@ public sealed class AgentToolCallingHttpTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task Draft_CarriesContractSchemas_AndSchemaLessDraftReadsNull()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         const string input = "{\"type\":\"object\",\"required\":[\"invoiceId\"]}";
         const string output = "{\"type\":\"object\",\"properties\":{\"total\":{\"type\":\"number\"}}}";
@@ -101,7 +103,7 @@ public sealed class AgentToolCallingHttpTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task Settings_DefaultThenSetThenRead_ForAnAdmin()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
 
         var before = await JsonAsync(await admin.GetAsync("/api/v1/agents/settings"));
@@ -127,7 +129,7 @@ public sealed class AgentToolCallingHttpTests : IClassFixture<AuthAndHealthInteg
     [InlineData("Viewer")]
     public async Task Settings_NonAdministrators_AreRefused_AndNothingIsStored(string persona)
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, persona);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/agents/settings")).StatusCode);
@@ -144,7 +146,7 @@ public sealed class AgentToolCallingHttpTests : IClassFixture<AuthAndHealthInteg
     [InlineData(10, 5)]
     public async Task Settings_InvalidValues_Are400(int perResponse, int perNode)
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
 
         var response = await admin.PutAsJsonAsync("/api/v1/agents/settings", new { maxToolCallsPerResponse = perResponse, maxToolCallsPerNode = perNode });
@@ -157,8 +159,8 @@ public sealed class AgentToolCallingHttpTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task Settings_TenantComesFromTheToken_NeverFromTheRequest()
     {
-        var tenantA = await PersonaTenant.CreateAsync();
-        var tenantB = await PersonaTenant.CreateAsync();
+        var tenantA = await PersonaTenant.CreateLegacyAsync();
+        var tenantB = await PersonaTenant.CreateLegacyAsync();
         using var adminA = await tenantA.ClientAsync(_factory, "Admin");
         using var adminB = await tenantB.ClientAsync(_factory, "Admin");
 
@@ -176,7 +178,7 @@ public sealed class AgentToolCallingHttpTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task DraftCaps_AreStored_AndReturnedOnVersionAndDetail()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         await admin.PutAsJsonAsync("/api/v1/agents/settings", new { maxToolCallsPerResponse = 20, maxToolCallsPerNode = 200 });
         var agentId = await CreateAgentAsync(admin);
@@ -204,7 +206,7 @@ public sealed class AgentToolCallingHttpTests : IClassFixture<AuthAndHealthInteg
     [InlineData(65, 100)]
     public async Task DraftCaps_AboveTheTenantMaximumOrOutOfRange_Are400(int perResponse, int perNode)
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var agentId = await CreateAgentAsync(admin);
 
@@ -218,8 +220,8 @@ public sealed class AgentToolCallingHttpTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task ArchiveTool_Is204_Idempotent_AndForeignIs404()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var stranger = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
+        var stranger = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var (toolId, _) = await PublishedToolAsync(admin);
@@ -238,7 +240,7 @@ public sealed class AgentToolCallingHttpTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task ArchivedTool_CannotBeAddedToAnAgentDraft()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var (toolId, versionId) = await PublishedToolAsync(admin);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{toolId}/archive", null)).StatusCode);

@@ -5,12 +5,12 @@
 // connection string, so it can only ever reach the database named by AGENTPLATFORM_TEST_DATABASE, never AgentPlatformDev).
 //
 // What it gives a test:
-//   * Constants: 3 fixed test tenants (plus the two seed tenants), 19 fixed users (id 20 is free), 5 fixed service accounts, and the persona names.
+//   * Constants: 3 fixed test tenants (plus the two seed tenants), 20 fixed users, 5 fixed service accounts, and the persona names.
 //   * EnsureAsync: idempotent seed (MERGE) from FixedTestData.sql, once per process; also runs the start-of-run sweep once.
 //   * LockAsync: a cross-process sp_getapplock scope on Test Settings or Test Isolation that resets the tenant's mutable state at acquire and at release.
 //   * UniqueName: a "tst-" prefixed unique name for projects and other named rows (the sweep finds them by the prefix).
 //   * CreateScope: a per-test scope that creates projects and memberships and removes every row it tracked, by id, when disposed.
-//   * SweepAsync: removes test-prefixed projects older than one hour in the three test tenants.
+//   * SweepAsync: removes test-prefixed projects older than one hour in the three test tenants, and cancels runs left active for over an hour in them and in Acme Corp.
 // Seeding writes nothing to the audit chain: it is plain SQL into tenancy.*, which carries no audit trigger (audit rows come from IAuditWriter in application code).
 // Tests must not log through this file (it has no logger); failures are thrown or recorded in Scope.CleanupFailures.
 
@@ -62,7 +62,7 @@ internal static class FixedTestData
         public const string Operator = "Operator";
     }
 
-    /// <summary>The fixed users. Ids are 44444444-4444-4444-4444-0000000000NN; 20 is left free (the cap is 20 users).</summary>
+    /// <summary>The fixed users. Ids are 44444444-4444-4444-4444-0000000000NN; 20 is the cap on fixed users.</summary>
     public static class Users
     {
         /// <summary>Test Main: Admin.</summary>
@@ -121,6 +121,9 @@ internal static class FixedTestData
 
         /// <summary>Acme Corp: Admin.</summary>
         public static readonly Guid AcmeAdmin = Id(19);
+
+        /// <summary>Test Main: a second Project Owner (for tests that need two users of that persona).</summary>
+        public static readonly Guid MainProjectOwnerTwo = Id(20);
 
         /// <summary>Builds the fixed user id for a sequence number.</summary>
         /// <param name="n">1 to 20.</param>
@@ -262,7 +265,42 @@ internal static class FixedTestData
             }
         }
 
+        await CancelStaleRunsAsync(connection, cancellationToken).ConfigureAwait(false);
         return removed;
+    }
+
+    /// <summary>
+    /// Marks runs that a test left Queued, Running or Paused in the fixed tenants (and Acme Corp) Cancelled once their workflow is over an hour old, so runs
+    /// that never finish (no worker serves the test task hubs) cannot fill the 50-run active quota of a shared tenant for the next test process.
+    /// </summary>
+    /// <param name="connection">An open connection.</param>
+    /// <param name="cancellationToken">Cancels the command.</param>
+    /// <returns>A task that completes when the update has run (a SqlException is ignored: the next process sweeps again).</returns>
+    /// <remarks>Steps: 1. Update the non-terminal runs of Test Main, Settings, Isolation and Acme whose workflow definition is more than an hour old. 2. Never delete a row.</remarks>
+    private static async Task CancelStaleRunsAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = @"
+                UPDATE r SET Status = 'Cancelled', CompletedAt = SYSUTCDATETIME()
+                FROM execution.RunHistory r
+                JOIN registry.WorkflowVersions v ON v.WorkflowVersionId = r.WorkflowVersionId
+                JOIN registry.WorkflowDefinitions w ON w.WorkflowId = v.WorkflowId
+                WHERE r.TenantId IN (@Main, @Settings, @Isolation, @Acme)
+                  AND r.Status NOT IN ('Completed', 'Failed', 'Cancelled')
+                  AND w.CreatedAt < DATEADD(HOUR, -1, SYSUTCDATETIME());";
+            command.Parameters.AddWithValue("@Main", TestMain);
+            command.Parameters.AddWithValue("@Settings", TestSettings);
+            command.Parameters.AddWithValue("@Isolation", TestIsolation);
+            command.Parameters.AddWithValue("@Acme", AcmeCorp);
+            command.CommandTimeout = 60;
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqlException)
+        {
+            // Left for the next process.
+        }
     }
 
     /// <summary>Takes the cross-process lock of one mutable fixed tenant and resets it to its fixed state.</summary>

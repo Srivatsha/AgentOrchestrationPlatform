@@ -8,7 +8,6 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Data.SqlClient;
 using Xunit;
 
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
@@ -17,6 +16,9 @@ namespace AgentPlatform.WebApiGateway.Tests.Integration;
 public sealed class ProjectMemberDisplayNameHttpTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>, IAsyncLifetime
 {
     private readonly WebApplicationFactory<Program> _factory;
+    private const string AuthorName = "Test Main Maker";
+    private const string OwnerName = "Test Main Project Owner";
+    private readonly FixedTestData.Scope _scope = FixedTestData.CreateScope();
     private PersonaTenant _t = null!;
     private Guid _project, _author, _owner;
 
@@ -24,27 +26,21 @@ public sealed class ProjectMemberDisplayNameHttpTests : IClassFixture<AuthAndHea
     /// <param name="factory">The real Gateway host.</param>
     public ProjectMemberDisplayNameHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
-    /// <summary>Seeds a project with two named members.</summary>
+    /// <summary>Seeds a project in the fixed Test Main tenant with two members, the fixed Maker and the fixed Project Owner, whose fixed display names are the ones read back.</summary>
+    /// <remarks>Steps: 1. Use the fixed Test Main users (no display name is changed). 2. Create a uniquely named project with the two members through the scope.</remarks>
     public async Task InitializeAsync()
     {
         _t = await PersonaTenant.CreateAsync();
         _author = _t.Users["Author"];
         _owner = _t.Users["Project Owner"];
-        _project = Guid.NewGuid();
-
-        await ExecAsync("UPDATE tenancy.Users SET DisplayName = @N WHERE UserId = @U;", ("@N", "Alice Author"), ("@U", _author));
-        await ExecAsync("UPDATE tenancy.Users SET DisplayName = @N WHERE UserId = @U;", ("@N", "Oscar Owner"), ("@U", _owner));
-        await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 1, @U, SYSUTCDATETIME());",
-            ("@P", _project), ("@T", _t.TenantId), ("@N", $"names-{_project:N}"), ("@U", _t.Users["Admin"]));
-        foreach (var (user, role) in new[] { (_author, "Author"), (_owner, "Project Owner") })
-        {
-            await ExecAsync("INSERT INTO projects.ProjectMembers (ProjectId, UserId, RoleId, AddedAt, TenantId) SELECT @P, @U, RoleId, SYSUTCDATETIME(), @T FROM tenancy.Roles WHERE Name = @R;",
-                ("@P", _project), ("@U", user), ("@T", _t.TenantId), ("@R", role));
-        }
+        _project = await _scope.CreateProjectAsync(
+            _t.TenantId, _t.Users["Admin"], "names",
+            (_author, FixedTestData.Personas.Author), (_owner, FixedTestData.Personas.ProjectOwner));
     }
 
-    /// <summary>Nothing to clean up (throwaway tenants).</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Removes the project and its members by id.</summary>
+    /// <returns>A task that completes when removal was attempted.</returns>
+    public async Task DisposeAsync() => await _scope.DisposeAsync();
 
     /// <summary>Every member carries its display name and no email address is returned.</summary>
     [Fact]
@@ -56,9 +52,9 @@ public sealed class ProjectMemberDisplayNameHttpTests : IClassFixture<AuthAndHea
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var rows = JsonDocument.Parse(text).RootElement.GetProperty("items").EnumerateArray().ToDictionary(r => r.GetProperty("userId").GetGuid());
-        Assert.Equal("Alice Author", rows[_author].GetProperty("displayName").GetString());
-        Assert.Equal("Oscar Owner", rows[_owner].GetProperty("displayName").GetString());
-        Assert.DoesNotContain("@webapigateway.tests.local", text);
+        Assert.Equal(AuthorName, rows[_author].GetProperty("displayName").GetString());
+        Assert.Equal(OwnerName, rows[_owner].GetProperty("displayName").GetString());
+        Assert.DoesNotContain("@test.agentplatform.local", text);
     }
 
     /// <summary>A member of the project (not an Admin) reads the same names; a non-member gets the usual 404.</summary>
@@ -68,27 +64,10 @@ public sealed class ProjectMemberDisplayNameHttpTests : IClassFixture<AuthAndHea
         using var member = await _t.ClientAsync(_factory, "Author");
         using var ok = await member.GetAsync($"/api/v1/projects/{_project}/members");
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
-        Assert.Contains("Oscar Owner", await ok.Content.ReadAsStringAsync());
+        Assert.Contains(OwnerName, await ok.Content.ReadAsStringAsync());
 
         using var outsider = await _t.ClientAsync(_factory, "Viewer");
         using var hidden = await outsider.GetAsync($"/api/v1/projects/{_project}/members");
         Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
-    }
-
-    /// <summary>Executes one parameterized statement.</summary>
-    /// <param name="sql">The statement.</param>
-    /// <param name="parameters">Named parameters.</param>
-    private static async Task ExecAsync(string sql, params (string Name, object Value)[] parameters)
-    {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        foreach (var (name, value) in parameters)
-        {
-            command.Parameters.AddWithValue(name, value);
-        }
-
-        await command.ExecuteNonQueryAsync();
     }
 }

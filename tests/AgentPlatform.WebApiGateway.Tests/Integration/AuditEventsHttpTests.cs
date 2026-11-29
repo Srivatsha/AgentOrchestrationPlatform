@@ -4,6 +4,8 @@
 // a service principal (a validly signed Runner service token, here also carrying the signed host claim, which validation must tolerate) is refused with
 // 403 on this person route; an Admin sees ONLY their own tenant's rows (never another tenant's, never a row with no tenant) whatever filter they send;
 // paging, the page-size ceiling and the filters work; reading the log is itself audited (event audit.read, with the reader's user id and persona).
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
@@ -38,8 +40,8 @@ public sealed class AuditEventsHttpTests : IClassFixture<AuthAndHealthIntegratio
     /// <summary>Seeds two tenants with one user per persona.</summary>
     public async Task InitializeAsync()
     {
-        _tenant = await PersonaTenant.CreateAsync();
-        _other = await PersonaTenant.CreateAsync();
+        _tenant = await PersonaTenant.CreateLegacyAsync();
+        _other = await PersonaTenant.CreateLegacyAsync();
     }
 
     /// <summary>Nothing to clean up (throwaway tenants; the audit table is append-only by design).</summary>

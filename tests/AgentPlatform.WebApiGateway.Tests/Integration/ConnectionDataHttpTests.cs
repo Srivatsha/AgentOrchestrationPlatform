@@ -7,6 +7,8 @@
 //     tenant, of any type, holds the SQL text or a sample value (SE-B09);
 //   * the query test request: 202 { jobId } with Cache-Control: no-store, the same header on the GET, 409 CONNECTION_NOT_ACTIVE with no job, 400 QUERY_INVALID with a Denied row, another user with
 //     connectors.manage gets 404 and a Viewer 403 (SE-B16), and an audit store that is down answers 503 and inserts no job (SE-B09).
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -69,7 +71,7 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
     }
 
     /// <summary>Seeds the tenant with one user per persona.</summary>
-    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
+    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateLegacyAsync();
 
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
     public Task DisposeAsync() => Task.CompletedTask;
@@ -168,7 +170,7 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
 
     /// <summary>Test helper: admins.</summary>
     private async Task<(HttpClient Maker, HttpClient Checker)> AdminsAsync(WebApplicationFactory<Program>? factory = null) =>
-        (await ClientForAsync(_tenant.Users["Admin"], factory), await ClientForAsync(await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin"), factory));
+        (await ClientForAsync(_tenant.Users["Admin"], factory), await ClientForAsync(await TestSupport.CreateLegacyUserWithPersonaAsync(_tenant.TenantId, "Admin"), factory));
 
     /// <summary>Test helper: query body.</summary>
     private static object QueryBody(string sql = VendorQuery, string? key = null) => new
@@ -320,7 +322,7 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
             view.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal(("Pending", false, 0), (view.GetProperty("status").GetString(), view.GetProperty("expired").GetBoolean(), view.GetProperty("rowCount").GetInt32()));
 
-        var other = await ClientForAsync(await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin"));
+        var other = await ClientForAsync(await TestSupport.CreateLegacyUserWithPersonaAsync(_tenant.TenantId, "Admin"));
         var notYours = await other.GetAsync($"/api/v1/connections/{connectionId}/query-tests/{jobId}");
         Assert.Equal(HttpStatusCode.NotFound, notYours.StatusCode);
         Assert.True(notYours.Headers.CacheControl?.NoStore);

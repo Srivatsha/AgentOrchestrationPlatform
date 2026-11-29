@@ -36,26 +36,13 @@ public sealed class ChatSessionStoreIntegrationTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// Inserts a second, independent real <c>tenancy.Users</c> row within an already-seeded
-    /// tenant - TestSupport.CreateTestTenantAsync always seeds a fresh tenant alongside its one
-    /// user, which is not enough on its own for sharing/isolation scenarios that need two
-    /// different users within the SAME tenant.
+    /// Returns a second or third fixed Test Main user (no <c>tenancy.Users</c> row is inserted), for sharing/isolation scenarios that need
+    /// different users within the SAME tenant. Slot 0 and 1 are different users; callers needing two extra users pass different slots.
     /// </summary>
-    private static async Task<Guid> CreateAdditionalUserAsync()
-    {
-        var userId = Guid.NewGuid();
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync().ConfigureAwait(false);
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = "INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@UserId, @Email, @Subject, 'ChatSessionStore Test User');";
-        command.Parameters.AddWithValue("@UserId", userId);
-        command.Parameters.AddWithValue("@Email", $"{userId:N}@chatsessionstore.tests.local");
-        command.Parameters.AddWithValue("@Subject", $"chatsessionstore-test-{userId:N}");
-        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-
-        return userId;
-    }
+    /// <param name="slot">0 for the first extra user, 1 for the second.</param>
+    /// <returns>The fixed user id (Maker for slot 0, Maker Two for slot 1).</returns>
+    /// <remarks>Steps: 1. Pick the fixed user for the slot. 2. Return it; the tests within this class run one at a time and assert on session ids they created.</remarks>
+    private static Guid AdditionalUser(int slot) => slot == 0 ? FixedTestData.Users.MainMaker : FixedTestData.Users.MainMakerTwo;
 
     /// <summary>Verifies CreateSessionAsync + two AppendMessageAsync calls are readable, in order, via GetSessionAsync as the owner.</summary>
     [Fact]
@@ -89,7 +76,7 @@ public sealed class ChatSessionStoreIntegrationTests : IAsyncLifetime
     public async Task GetSessionAsync_CallerNeitherOwnerNorShared_ReturnsNull()
     {
         var (tenantId, ownerUserId) = await TestSupport.CreateTestTenantAsync();
-        var strangerUserId = await CreateAdditionalUserAsync();
+        var strangerUserId = AdditionalUser(0);
 
         await TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>
         {
@@ -107,8 +94,8 @@ public sealed class ChatSessionStoreIntegrationTests : IAsyncLifetime
     public async Task ShareSessionAsync_ByOwner_Succeeds_AndGrantsVisibility_ByNonOwner_Throws()
     {
         var (tenantId, ownerUserId) = await TestSupport.CreateTestTenantAsync();
-        var sharedWithUserId = await CreateAdditionalUserAsync();
-        var otherNonOwnerUserId = await CreateAdditionalUserAsync();
+        var sharedWithUserId = AdditionalUser(0);
+        var otherNonOwnerUserId = AdditionalUser(1);
 
         await TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>
         {
@@ -136,8 +123,8 @@ public sealed class ChatSessionStoreIntegrationTests : IAsyncLifetime
     public async Task ListSessionsAsync_ReturnsOwnedAndSharedSessions_AndNothingElse()
     {
         var (tenantId, _) = await TestSupport.CreateTestTenantAsync();
-        var otherOwnerUserId = await CreateAdditionalUserAsync();
-        var callerUserId = await CreateAdditionalUserAsync();
+        var otherOwnerUserId = AdditionalUser(1);
+        var callerUserId = AdditionalUser(0);
 
         await TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>
         {

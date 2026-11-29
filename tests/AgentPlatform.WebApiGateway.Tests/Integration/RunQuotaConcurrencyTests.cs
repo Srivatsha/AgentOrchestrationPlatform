@@ -2,6 +2,8 @@
 // Real-database races that fakes cannot show: concurrent starts against one tenant's quota, and two
 // readers reconciling the same just-finished run. Both run through the production DI wiring and
 // separate DI scopes, which is how real concurrent requests reach these classes.
+// Both tests run in the fixed Test Settings tenant under FixedTestData.LockAsync (they change the quota and leave runs behind); the fixed Settings
+// Author and Approver author and promote the workflow, and each test cancels the runs it made before the lock resets the tenant.
 
 using AgentPlatform.WebApiGateway.Application.Dtos;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
@@ -56,17 +58,24 @@ public sealed class RunQuotaConcurrencyTests : IAsyncLifetime
         await command.ExecuteNonQueryAsync();
     }
 
-    /// <summary>Creates a throwaway tenant with one promoted workflow and returns its ids.</summary>
+    /// <summary>Marks every still-active run of a workflow Cancelled, so the quota-sensitive fixed tenant is left with none of this test's runs counting.</summary>
+    /// <param name="workflowId">The test's workflow.</param>
+    /// <remarks>Steps: 1. Find the workflow's versions. 2. Set every non-terminal run of them to Cancelled (runs and their rows stay, no child row is deleted).</remarks>
+    private static Task CancelRunsOfAsync(Guid workflowId) => ExecuteAsync(
+        @"UPDATE execution.RunHistory SET Status = 'Cancelled', CompletedAt = SYSUTCDATETIME()
+          WHERE WorkflowVersionId IN (SELECT WorkflowVersionId FROM registry.WorkflowVersions WHERE WorkflowId = @W)
+            AND Status NOT IN ('Completed', 'Failed', 'Cancelled');",
+        ("@W", workflowId));
+
+    /// <summary>Creates one promoted workflow in the fixed Test Settings tenant (the caller holds its lock) and returns its ids.</summary>
+    /// <remarks>Steps: 1. Use the fixed Settings Author as author and the fixed Settings Approver as the maker-checker approver. 2. Save and promote a workflow.</remarks>
     private async Task<(Guid TenantId, Guid WorkflowId, Guid VersionId)> SeedAsync()
     {
-        var (tenantId, authorId) = await TestSupport.CreateTestTenantAsync();
+        var tenantId = FixedTestData.TestSettings;
+        var authorId = FixedTestData.Users.SettingsAuthor;
         var workflowId = Guid.NewGuid();
-        var approverId = Guid.NewGuid();
+        var approverId = FixedTestData.Users.SettingsApprover;
         Guid versionId = default;
-
-        await ExecuteAsync(
-            "INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@Id, @Email, @Sub, 'Test Approver');",
-            ("@Id", approverId), ("@Email", $"{approverId:N}@webapigateway.tests.local"), ("@Sub", $"webapigateway-test-approver-{approverId:N}"));
 
         await TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>
         {
@@ -102,28 +111,36 @@ public sealed class RunQuotaConcurrencyTests : IAsyncLifetime
     [Fact]
     public async Task ConcurrentStarts_AtAQuotaOfOne_StartExactlyOneRun()
     {
+        await using var settings = await TestSupport.IsolationLock.AcquireAsync(FixedTestData.TestSettings);
         var (tenantId, workflowId, _) = await SeedAsync();
-        await ExecuteAsync("UPDATE tenancy.TenantQuotas SET MaxActiveRuns = 1 WHERE TenantId = @T;", ("@T", tenantId));
-
-        var outcomes = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>
+        try
         {
-            var started = false;
-            await TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>
-            {
-                try
-                {
-                    await scoped.GetRequiredService<IWorkflowRunService>()
-                        .StartRunAsync(new StartRunRequest(new WorkflowId(workflowId), "{}"), new TenantId(tenantId));
-                    started = true;
-                }
-                catch (RunQuotaExceededException)
-                {
-                }
-            });
-            return started;
-        })));
+            await ExecuteAsync("UPDATE tenancy.TenantQuotas SET MaxActiveRuns = 1 WHERE TenantId = @T;", ("@T", tenantId));
 
-        Assert.Equal(1, outcomes.Count(started => started));
+            var outcomes = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>
+            {
+                var started = false;
+                await TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>
+                {
+                    try
+                    {
+                        await scoped.GetRequiredService<IWorkflowRunService>()
+                            .StartRunAsync(new StartRunRequest(new WorkflowId(workflowId), "{}"), new TenantId(tenantId));
+                        started = true;
+                    }
+                    catch (RunQuotaExceededException)
+                    {
+                    }
+                });
+                return started;
+            })));
+
+            Assert.Equal(1, outcomes.Count(started => started));
+        }
+        finally
+        {
+            await CancelRunsOfAsync(workflowId);
+        }
     }
 
     /// <summary>
@@ -134,27 +151,36 @@ public sealed class RunQuotaConcurrencyTests : IAsyncLifetime
     [Fact]
     public async Task ConcurrentReconciles_OfTheSameFinishedRun_BothSucceed_AndTheContextStaysUsable()
     {
-        var (tenantId, _, versionId) = await SeedAsync();
-
-        for (var attempt = 0; attempt < 25; attempt++)
+        // The follow-up inserts leave non-terminal runs behind, which would count against a shared tenant's quota, so this runs in Test Settings under its
+        // lock and cancels every run it made when it ends.
+        await using var settings = await TestSupport.IsolationLock.AcquireAsync(FixedTestData.TestSettings);
+        var (tenantId, workflowId, versionId) = await SeedAsync();
+        try
         {
-            var runId = RunId.New();
-            var tenant = new TenantId(tenantId);
-            await TestSupport.RunAsTenantAsync(_root, tenantId, scoped =>
-                scoped.GetRequiredService<IWorkflowRunRepository>().InsertAsync(new WorkflowRun(runId, tenant, new WorkflowVersionId(versionId), triggerId: null), "{}"));
-
-            var reconcile = () => Task.Run(() => TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>
+            for (var attempt = 0; attempt < 25; attempt++)
             {
-                var repository = scoped.GetRequiredService<IWorkflowRunRepository>();
-                var run = (await repository.GetByIdAsync(runId, tenant))!;
-                run.ReconcileObservedStatus(RunStatus.Completed, DateTime.UtcNow);
-                await repository.UpdateStatusAsync(run, "{\"Succeeded\":true}");
+                var runId = RunId.New();
+                var tenant = new TenantId(tenantId);
+                await TestSupport.RunAsTenantAsync(_root, tenantId, scoped =>
+                    scoped.GetRequiredService<IWorkflowRunRepository>().InsertAsync(new WorkflowRun(runId, tenant, new WorkflowVersionId(versionId), triggerId: null), "{}"));
 
-                // A later write on the same request must not trip over anything left behind.
-                await repository.InsertAsync(new WorkflowRun(RunId.New(), tenant, new WorkflowVersionId(versionId), triggerId: null), "{}");
-            }));
+                var reconcile = () => Task.Run(() => TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>
+                {
+                    var repository = scoped.GetRequiredService<IWorkflowRunRepository>();
+                    var run = (await repository.GetByIdAsync(runId, tenant))!;
+                    run.ReconcileObservedStatus(RunStatus.Completed, DateTime.UtcNow);
+                    await repository.UpdateStatusAsync(run, "{\"Succeeded\":true}");
 
-            await Task.WhenAll(reconcile(), reconcile());
+                    // A later write on the same request must not trip over anything left behind.
+                    await repository.InsertAsync(new WorkflowRun(RunId.New(), tenant, new WorkflowVersionId(versionId), triggerId: null), "{}");
+                }));
+
+                await Task.WhenAll(reconcile(), reconcile());
+            }
+        }
+        finally
+        {
+            await CancelRunsOfAsync(workflowId);
         }
     }
 }

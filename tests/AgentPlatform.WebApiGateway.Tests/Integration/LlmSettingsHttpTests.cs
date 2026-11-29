@@ -10,6 +10,8 @@
 //     another tenant or a missing one is 404) and is refused every tenant-wide endpoint;
 //   * routing (switch the model behind "standard" with one PUT), the require-project-keys setting;
 //   * the usage report: tenant-scoped, an Admin sees the tenant, a Project Owner only their own projects.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -105,8 +107,8 @@ public sealed class LlmSettingsHttpTests : IClassFixture<AuthAndHealthIntegratio
     /// <summary>Creates two tenants, three projects, and makes the Project Owner an owner of project one only.</summary>
     public async Task InitializeAsync()
     {
-        _tenant = await PersonaTenant.CreateAsync();
-        _other = await PersonaTenant.CreateAsync();
+        _tenant = await PersonaTenant.CreateLegacyAsync();
+        _other = await PersonaTenant.CreateLegacyAsync();
         _project1 = await CreateProjectAsync(_tenant);
         _project2 = await CreateProjectAsync(_tenant);
         _otherProject = await CreateProjectAsync(_other);

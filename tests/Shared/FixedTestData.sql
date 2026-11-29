@@ -1,6 +1,6 @@
 -- File: FixedTestData.sql
 -- The fixed test data of queue step 16 (owner 2026-11-28, answers 2026-11-29): three test tenants (Test Main, Test Settings, Test Isolation),
--- 19 test users (one id left free, 20 is the cap), and 5 service accounts, all in the TEST database only. This script is TEST-ONLY: it is run by
+-- 20 test users (the cap; the 20th is a second Project Owner for tests that need two), and 5 service accounts, all in the TEST database only. This script is TEST-ONLY: it is run by
 -- tests/Shared/FixedTestData.cs (EnsureAsync, LockAsync, SweepAsync) against the database named by AGENTPLATFORM_TEST_DATABASE, never by DbUp and never by the
 -- dev seed, and it never touches AgentPlatformDev (TestDatabase.cs refuses that name before any connection is opened). The two seed tenants Dev Tenant
 -- (11111111-...-111) and Acme Corp (11111111-...-112) already exist from the dev seed; this script only adds the Acme Admin user to Acme Corp.
@@ -43,7 +43,8 @@ INSERT @Users VALUES
     ('44444444-4444-4444-4444-000000000016', N'settings-viewer',     N'Test Settings Viewer',     '33333333-3333-3333-3333-000000000002'),
     ('44444444-4444-4444-4444-000000000017', N'isolation-admin',     N'Test Isolation Admin',     '33333333-3333-3333-3333-000000000003'),
     ('44444444-4444-4444-4444-000000000018', N'isolation-author',    N'Test Isolation Author',    '33333333-3333-3333-3333-000000000003'),
-    ('44444444-4444-4444-4444-000000000019', N'acme-admin',          N'Test Acme Admin',          '11111111-1111-1111-1111-111111111112');
+    ('44444444-4444-4444-4444-000000000019', N'acme-admin',          N'Test Acme Admin',          '11111111-1111-1111-1111-111111111112'),
+    ('44444444-4444-4444-4444-000000000020', N'main-project-owner-two', N'Test Main Project Owner Two', '33333333-3333-3333-3333-000000000001');
 
 -- The persona (tenancy.Roles.Name) each fixed user holds in its tenant. The No Access user and the Outsider hold none.
 DECLARE @UserRoles TABLE (UserId UNIQUEIDENTIFIER NOT NULL, TenantId UNIQUEIDENTIFIER NOT NULL, Persona NVARCHAR(50) NOT NULL, PRIMARY KEY (TenantId, UserId, Persona));
@@ -69,7 +70,8 @@ JOIN (VALUES
     ('44444444-4444-4444-4444-000000000016', N'Viewer'),
     ('44444444-4444-4444-4444-000000000017', N'Admin'),
     ('44444444-4444-4444-4444-000000000018', N'Author'),
-    ('44444444-4444-4444-4444-000000000019', N'Admin')
+    ('44444444-4444-4444-4444-000000000019', N'Admin'),
+    ('44444444-4444-4444-4444-000000000020', N'Project Owner')
 ) v(UserId, Persona) ON v.UserId = u.UserId;
 
 -- The five fixed service accounts. The inactive one holds both lease and revoke so inactivity is the only reason it is refused.

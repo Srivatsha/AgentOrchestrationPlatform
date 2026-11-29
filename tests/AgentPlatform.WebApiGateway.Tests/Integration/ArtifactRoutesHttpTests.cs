@@ -3,6 +3,8 @@
 // real JWT validation, the real permission handler, the real database personas, a real Local artifact backend, real envelope encryption and the real
 // artifact SQL rows. The artifacts themselves are written with the real Runner-side writer (the Platform API cannot write: C49). The key ring is random
 // per test process (an environment variable read by the host while it registers services): no key is committed.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Net;
@@ -77,7 +79,7 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
     public ArtifactRoutesHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
     /// <summary>Seeds the tenant with one user per persona.</summary>
-    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
+    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateLegacyAsync();
 
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
     public Task DisposeAsync() => Task.CompletedTask;
@@ -280,7 +282,7 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.Equal(HttpStatusCode.NotFound, random.Status);
         Assert.Equal(random, nonMember);
 
-        var tenantB = await PersonaTenant.CreateAsync();
+        var tenantB = await PersonaTenant.CreateLegacyAsync();
         using var adminB = await tenantB.ClientAsync(_factory, "Admin");
         Assert.Equal(random, await ProblemAsync(await adminB.GetAsync($"/api/v1/artifacts/{id}/content")));
         Assert.Equal(random, await ProblemAsync(await adminB.GetAsync($"/api/v1/artifacts/{id}")));
@@ -367,7 +369,7 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         var seeded = await SeedProjectAndRunAsync(_tenant);
         var shot = await WriteBinaryAsync(_tenant, seeded, seeded.ProjectId, ArtifactContentTypes.Png, PngBytes);
         using var author = await _tenant.ClientAsync(_factory, "Author");
-        var tenantB = await PersonaTenant.CreateAsync();
+        var tenantB = await PersonaTenant.CreateLegacyAsync();
         using var adminB = await tenantB.ClientAsync(_factory, "Admin");
 
         var random = await ProblemAsync(await author.GetAsync($"/api/v1/artifacts/{Guid.NewGuid()}/content"));

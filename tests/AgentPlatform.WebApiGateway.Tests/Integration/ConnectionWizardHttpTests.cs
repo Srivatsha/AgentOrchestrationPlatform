@@ -14,6 +14,8 @@
 //     the sql-server card is "available" once the Relational engine is registered (a pinned source, and the REAL SqlRegisteredEngineSource over registry rows this test inserts and removes) and "comingSoon" when it is not.
 //     The Mailbox wizard test (build-email-intake) pins HttpApi plus Mailbox with the imap provider, so it also does not depend on what the shared database has registered.
 //   * W16 PlatformApiNeverFetches: the Platform API host holds no HTTP client for the engine and none of the new services depends on one.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -108,7 +110,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     }
 
     /// <summary>Seeds the tenant with one user per persona.</summary>
-    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
+    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateLegacyAsync();
 
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
     public Task DisposeAsync() => Task.CompletedTask;
@@ -130,7 +132,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     /// <param name="factory">The host to call (the class host when null).</param>
     private async Task<(HttpClient Maker, HttpClient Checker, Guid CheckerId)> AdminsAsync(WebApplicationFactory<Program>? factory = null)
     {
-        var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
+        var second = await TestSupport.CreateLegacyUserWithPersonaAsync(_tenant.TenantId, "Admin");
         return (await ClientForAsync(_tenant.Users["Admin"], factory), await ClientForAsync(second, factory), second);
     }
 
@@ -560,7 +562,7 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
             builder.ConfigureTestServices(services => PinEngines(services, relational: false, mailbox: true));
         });
         var (maker, checker, _) = await AdminsAsync(mailboxHost);
-        using var third = await ClientForAsync(await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin"), mailboxHost);
+        using var third = await ClientForAsync(await TestSupport.CreateLegacyUserWithPersonaAsync(_tenant.TenantId, "Admin"), mailboxHost);
         var response = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
         {
             typeKey = "mailbox", name = "mb3-" + Guid.NewGuid().ToString("N")[..10], credentialScopeName = "mailbox-intake",
@@ -719,7 +721,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)
     VALUES (N'HttpApi', N'definition', N'Definition operation', N'Definitions', N'Arranged row.', N'{}', N'{}', N'Read', NULL, N'Normal', N'Available', N'1.0.0', 20, 1, N'Builtin');");
         var (maker, checker, _) = await AdminsAsync();
-        var foreign = await PersonaTenant.CreateAsync();
+        var foreign = await PersonaTenant.CreateLegacyAsync();
         var foreignProject = await NewProjectAsync(foreign.TenantId, foreign.Users["Admin"]);
         var created = await CreateAsync(maker, null, ("list_vendors", "/vendors"), ("get_vendor", "/vendors/{id}"));
 

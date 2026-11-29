@@ -6,6 +6,8 @@
 // same problem body for a foreign id and a random id), the 413 limit of the import routes, the shape of validation errors (masked paths,
 // no secret text in any body), and the C27 rule that the Platform API host holds no data-source client. Routes() feeds the route
 // enumeration test, which proves every policy route has a matrix entry.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -41,7 +43,7 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
     public ConnectorFrameworkHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
     /// <summary>Seeds the tenant with one user per persona.</summary>
-    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
+    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateLegacyAsync();
 
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
     public Task DisposeAsync() => Task.CompletedTask;
@@ -208,7 +210,7 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
     [Fact]
     public async Task DefinitionAndConnectionFlow_EndToEnd()
     {
-        var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
+        var second = await TestSupport.CreateLegacyUserWithPersonaAsync(_tenant.TenantId, "Admin");
         using var maker = await ClientForAsync(_tenant, _tenant.Users["Admin"]);
         using var checker = await ClientForAsync(_tenant, second);
 
@@ -307,7 +309,7 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
     [Fact]
     public async Task TenantIsolation_ForeignIdsLookLikeRandomIds()
     {
-        var tenantB = await PersonaTenant.CreateAsync();
+        var tenantB = await PersonaTenant.CreateLegacyAsync();
         using var adminA = await ClientForAsync(_tenant, _tenant.Users["Admin"]);
         using var adminB = await ClientForAsync(tenantB, tenantB.Users["Admin"]);
         var created = await JsonAsync(await adminA.PostAsJsonAsync("/api/v1/connector-definitions", new { key = Key(), engine = "HttpApi", provider = "generic", displayName = "A", iconKey = "http", manifest = JsonDocument.Parse(Manifest()).RootElement }));
@@ -462,7 +464,7 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
     [Fact]
     public async Task ToolDraft_PinFields_AreMappedToThePin()
     {
-        var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
+        var second = await TestSupport.CreateLegacyUserWithPersonaAsync(_tenant.TenantId, "Admin");
         using var maker = await ClientForAsync(_tenant, _tenant.Users["Admin"]);
         using var checker = await ClientForAsync(_tenant, second);
         var created = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/connector-definitions", new { key = Key(), engine = "HttpApi", provider = "generic", displayName = "Pin API", iconKey = "http", manifest = JsonDocument.Parse(Manifest()).RootElement }));

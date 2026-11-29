@@ -13,6 +13,8 @@
 //     a rowVersion field; both publish routes need it as If-Match (missing 428, malformed 400, stale
 //     409 with the draft left unpublished); an Admin who authored a writing tool cannot publish it
 //     (409) and a different Approver can (204); the Author persona cannot publish a tool (403).
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -133,7 +135,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task GoldenPath_ToolThenAgent_PublishAndEdit()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var toolVersion = await CreateToolVersionAsync(admin, write: false, scope: null, publish: true);
         var (agentId, v1) = await CreateAgentDraftAsync(admin, toolVersion);
@@ -166,7 +168,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task MakerChecker_WriteTool_AuthorRefused_ApproverPublishes()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var author = await tenant.ClientAsync(_factory, "Author");
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var approver = await tenant.ClientAsync(_factory, "Approver");
@@ -193,7 +195,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task ReadOnlyAgent_AdminSelfPublishes()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var tool = await CreateToolVersionAsync(admin, write: false, scope: null, publish: true);
         var (_, version) = await CreateAgentDraftAsync(admin, tool);
@@ -205,7 +207,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task GetVersion_ReturnsAnETag_MatchingTheRowVersionField()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         // A Draft tool version for its own ETag, and a separate Published one for the agent to pin
         // (an agent draft may only pin Published tool versions).
@@ -236,7 +238,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task Publish_IfMatch_Missing428_Malformed400_Stale409_DraftLeftUnpublished_ThenCurrentSucceeds()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var author = await tenant.ClientAsync(_factory, "Author");
         using var approver = await tenant.ClientAsync(_factory, "Approver");
         var toolVersion = await CreateToolVersionAsync(author, write: false, scope: null, publish: false);
@@ -276,7 +278,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task ToolMakerChecker_AdminAuthorRefused_ApproverPublishes_AuthorPersonaForbidden()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var author = await tenant.ClientAsync(_factory, "Author");
         using var approver = await tenant.ClientAsync(_factory, "Approver");
@@ -304,8 +306,8 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task CrossTenantProbes_Return_TheSame404_AsMissing()
     {
-        var owner = await PersonaTenant.CreateAsync();
-        var stranger = await PersonaTenant.CreateAsync();
+        var owner = await PersonaTenant.CreateLegacyAsync();
+        var stranger = await PersonaTenant.CreateLegacyAsync();
         using var ownerAdmin = await owner.ClientAsync(_factory, "Admin");
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var toolVersion = await CreateToolVersionAsync(ownerAdmin, write: false, scope: null, publish: true);
@@ -354,8 +356,8 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task Draft_WithForeignOrMissingToolVersion_Is400()
     {
-        var owner = await PersonaTenant.CreateAsync();
-        var stranger = await PersonaTenant.CreateAsync();
+        var owner = await PersonaTenant.CreateLegacyAsync();
+        var stranger = await PersonaTenant.CreateLegacyAsync();
         using var ownerAdmin = await owner.ClientAsync(_factory, "Admin");
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var foreignToolVersion = await CreateToolVersionAsync(ownerAdmin, write: false, scope: null, publish: true);
@@ -376,7 +378,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task InvalidInput_Is400_AndDuplicateName_Is409()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var name = UniqueName();
         Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync("/api/v1/tools", new { name, description = "d" })).StatusCode);
@@ -408,7 +410,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task ToolWithSecret_Is400_NotEchoed_NotPersisted_AndResponsesCarryOnlyAPointer()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var toolId = (await JsonAsync(await admin.PostAsJsonAsync("/api/v1/tools", new { name = UniqueName(), description = "d" }))).GetProperty("toolId").GetGuid();
 
@@ -438,7 +440,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task ToolSchemaSecret_AndSecretKeyName_Are400_AndTheKeyIsMasked()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var toolId = (await JsonAsync(await admin.PostAsJsonAsync("/api/v1/tools", new { name = UniqueName(), description = "d" }))).GetProperty("toolId").GetGuid();
 
@@ -469,7 +471,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task AgentContractSchemas_AreValidatedAtSave_WithTheCodedShape()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var agent = await admin.PostAsJsonAsync("/api/v1/agents", new { name = "agent " + UniqueName(), description = "d" });
         var agentId = (await JsonAsync(agent)).GetProperty("agentId").GetGuid();
@@ -508,7 +510,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task UpdateAgent_RenamesAndEdits_WithRefusalsAndAudit()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var author = await tenant.ClientAsync(_factory, "Author");
         using var viewer = await tenant.ClientAsync(_factory, "Viewer");
@@ -552,7 +554,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
     [Fact]
     public async Task Archive_HidesFromList_KeepsPublishedVersionReadable()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var (agentId, version) = await CreateAgentDraftAsync(admin);
         Assert.Equal(HttpStatusCode.NoContent, (await PublishAsync(admin, "agents", version)).StatusCode);

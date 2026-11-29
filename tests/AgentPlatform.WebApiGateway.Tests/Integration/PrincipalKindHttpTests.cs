@@ -177,11 +177,24 @@ public sealed class PrincipalKindHttpTests : IClassFixture<PrincipalKindHttpTest
 
     private static object NewRunBody() => new { runId = Guid.NewGuid(), nodeId = "Gate", assigneeRule = "role:Approver", slaWindowMinutes = 30 };
 
-    private static async Task<Guid> InsertServiceAccountAsync(string clientId, bool active, params string[] permissionCodes)
+    /// <summary>
+    /// Inserts a service account holding approval-task codes. The five fixed service accounts hold credential codes only (none holds an approval-task code
+    /// and none is "inactive with the code"), so the two tests below that need an approval-task account of a specific shape still insert their own, and remove
+    /// it again in a finally block through the scope. This is the one remaining ServiceAccounts insert in this project (see the report of queue step 16).
+    /// </summary>
+    /// <param name="scope">The per-test scope that removes the rows by id.</param>
+    /// <param name="clientId">The client id.</param>
+    /// <param name="active">Whether the account is active.</param>
+    /// <param name="permissionCodes">The permission codes to grant.</param>
+    /// <returns>The new account id.</returns>
+    /// <remarks>Steps: 1. Insert the account and track it. 2. Insert each grant and track the account's grants (removed before the account).</remarks>
+    private static async Task<Guid> InsertServiceAccountAsync(FixedTestData.Scope scope, string clientId, bool active, params string[] permissionCodes)
     {
         var id = Guid.NewGuid();
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
+        scope.Track("tenancy.ServiceAccounts", "ServiceAccountId", id);
+        scope.Track("tenancy.ServiceAccountPermissions", "ServiceAccountId", id);
         await using var command = connection.CreateCommand();
         command.CommandText = "INSERT INTO tenancy.ServiceAccounts (ServiceAccountId, ClientId, DisplayName, IsActive) VALUES (@Id, @Client, 'test account', @Active);";
         command.Parameters.AddWithValue("@Id", id);
@@ -312,16 +325,23 @@ public sealed class PrincipalKindHttpTests : IClassFixture<PrincipalKindHttpTest
     {
         var tenant = await PersonaTenant.CreateAsync();
         var suffix = Guid.NewGuid().ToString("N")[..12];
-        var noPerms = $"it-noperms-{suffix}";
+        var noPerms = FixedTestData.ServiceAccounts.NoPermissionClientId;
         var inactive = $"it-inactive-{suffix}";
-        await InsertServiceAccountAsync(noPerms, active: true);
-        await InsertServiceAccountAsync(inactive, active: false, "svc.approval-tasks.create", "svc.approval-tasks.cancel-for-run");
-
-        foreach (var clientId in new[] { noPerms, inactive, $"it-unknown-{suffix}" })
+        var scope = FixedTestData.CreateScope();
+        try
         {
-            using var client = ClientWith(ServiceToken(clientId, tenant.TenantId));
-            using var response = await client.PostAsJsonAsync(CreateRoute, NewRunBody());
-            Assert.True(response.StatusCode == HttpStatusCode.Forbidden, $"{clientId} answered {(int)response.StatusCode}; expected 403.");
+            await InsertServiceAccountAsync(scope, inactive, active: false, "svc.approval-tasks.create", "svc.approval-tasks.cancel-for-run");
+
+            foreach (var clientId in new[] { noPerms, inactive, $"it-unknown-{suffix}" })
+            {
+                using var client = ClientWith(ServiceToken(clientId, tenant.TenantId));
+                using var response = await client.PostAsJsonAsync(CreateRoute, NewRunBody());
+                Assert.True(response.StatusCode == HttpStatusCode.Forbidden, $"{clientId} answered {(int)response.StatusCode}; expected 403.");
+            }
+        }
+        finally
+        {
+            await scope.DisposeAsync();
         }
     }
 
@@ -331,14 +351,22 @@ public sealed class PrincipalKindHttpTests : IClassFixture<PrincipalKindHttpTest
     {
         var tenant = await PersonaTenant.CreateAsync();
         var clientId = $"it-granted-{Guid.NewGuid():N}"[..28];
-        await InsertServiceAccountAsync(clientId, active: true, "svc.approval-tasks.create");
+        var scope = FixedTestData.CreateScope();
+        try
+        {
+            await InsertServiceAccountAsync(scope, clientId, active: true, "svc.approval-tasks.create");
 
-        using var client = ClientWith(ServiceToken(clientId, tenant.TenantId));
-        using var create = await client.PostAsJsonAsync(CreateRoute, NewRunBody());
-        using var cancel = await client.PostAsJsonAsync(CancelRoute, new { runId = Guid.NewGuid() });
+            using var client = ClientWith(ServiceToken(clientId, tenant.TenantId));
+            using var create = await client.PostAsJsonAsync(CreateRoute, NewRunBody());
+            using var cancel = await client.PostAsJsonAsync(CancelRoute, new { runId = Guid.NewGuid() });
 
-        Assert.Equal(HttpStatusCode.NotFound, create.StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, cancel.StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, create.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, cancel.StatusCode);
+        }
+        finally
+        {
+            await scope.DisposeAsync();
+        }
     }
 
     // ------------------------------------------------------------------ forged and mis-signed tokens

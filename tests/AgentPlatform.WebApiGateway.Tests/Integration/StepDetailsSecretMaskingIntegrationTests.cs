@@ -41,6 +41,7 @@ public sealed class StepDetailsSecretMaskingIntegrationTests : IClassFixture<Aut
     private readonly AuthAndHealthIntegrationTests.GatewayFactory _factory;
     private Guid _tenantId;
     private Guid _userId;
+    private TestSupport.IsolationLock _lock = null!;
 
     /// <summary>Scripted engine history.</summary>
     private sealed class ScriptedTrace : IRunTraceSource
@@ -56,11 +57,20 @@ public sealed class StepDetailsSecretMaskingIntegrationTests : IClassFixture<Aut
     /// <param name="factory">The real Gateway host.</param>
     public StepDetailsSecretMaskingIntegrationTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
-    /// <summary>Seeds a throwaway tenant with an Admin user.</summary>
-    public async Task InitializeAsync() => (_tenantId, _userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+    /// <summary>
+    /// Locks the fixed Test Settings tenant (the assets here are named tenant-wide, such as "ApiKey", and their secret flag is flipped, so the tenant must be this
+    /// test's alone) and uses its fixed Admin user.
+    /// </summary>
+    /// <remarks>Steps: 1. Take the Settings lock (the purge removes assets, workflows and runs a crashed holder left). 2. Use the Settings tenant and its Admin.</remarks>
+    public async Task InitializeAsync()
+    {
+        _lock = await TestSupport.IsolationLock.AcquireAsync(FixedTestData.TestSettings);
+        (_tenantId, _userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
+    }
 
-    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Removes the assets, workflows and runs this test seeded in the Settings tenant and releases the lock.</summary>
+    /// <returns>A task that completes when the lock is released.</returns>
+    public async Task DisposeAsync() => await _lock.DisposeAsync();
 
     private static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
     {
@@ -256,17 +266,25 @@ public sealed class StepDetailsSecretMaskingIntegrationTests : IClassFixture<Aut
     [Fact]
     public async Task AnotherTenantsFlag_DoesNotMaskThisTenantsRun()
     {
-        var (otherTenantId, _) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        var (otherTenantId, _) = await TestSupport.CreateOtherTenantAsync();
         var name = $"Shared{Guid.NewGuid():N}"[..16];
         await SeedAssetAsync(_tenantId, name, Secret, isSecret: false);
         await SeedAssetAsync(otherTenantId, name, "other", isSecret: true);
-        var runId = await SeedRunAsync();
-        using var client = await ClientAsync(SecretRun(name, snapshotIsSecret: false));
+        try
+        {
+            var runId = await SeedRunAsync();
+            using var client = await ClientAsync(SecretRun(name, snapshotIsSecret: false));
 
-        var (body, details) = await GetAsync(client, runId);
+            var (body, details) = await GetAsync(client, runId);
 
-        Assert.Contains(Secret, body);
-        Assert.Empty(details.WithheldProperties);
+            Assert.Contains(Secret, body);
+            Assert.Empty(details.WithheldProperties);
+        }
+        finally
+        {
+            // The other tenant is the shared Acme Corp: remove the uniquely named asset this test put there.
+            await ExecAsync("DELETE FROM assets.Assets WHERE TenantId = @T AND Name = @N;", ("@T", otherTenantId), ("@N", name));
+        }
     }
 
     /// <summary>Old histories (no asset lookup event) and runs binding only plain assets still render, with an empty list of withheld properties.</summary>

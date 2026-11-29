@@ -12,6 +12,8 @@
 //   PA-F07  an export filtered by projectId and runId has NULL ProjectId and RunId columns, and the filters in the filter attributes.
 //   PA-F08  a free-text (e-mail) eventType filter is recorded as "invalid", never verbatim.
 //   QA-03   two requests with the same token write exactly one first-seen row (User principal, tenant); a new token id writes a second.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
@@ -62,7 +64,7 @@ public sealed class PlatformAuditReviewFixesTests : IClassFixture<AuthAndHealthI
                 new RecordingAuditStore(ActivatorUtilities.CreateInstance<SqlAuditStore>(sp), sp.GetRequiredService<IHttpContextAccessor>())));
             services.AddSingleton<ILoggerProvider>(_logs);
         }));
-        _t = await PersonaTenant.CreateAsync();
+        _t = await PersonaTenant.CreateLegacyAsync();
     }
 
     /// <summary>Disposes the review host.</summary>

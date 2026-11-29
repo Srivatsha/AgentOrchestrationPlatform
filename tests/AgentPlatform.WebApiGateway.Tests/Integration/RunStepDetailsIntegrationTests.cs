@@ -13,6 +13,8 @@
 // Cases: payloads from a real run's history; key-based, Bearer and fail-closed redaction and the 8,000
 // character cut; attempts for a node that retried; usage split by visit; "no LLM calls" versus "not recorded";
 // tenant scoping of the ledger; identical 404s; and that the polled timeline still carries no payloads.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -70,8 +72,8 @@ public sealed class RunStepDetailsIntegrationTests : IClassFixture<AuthAndHealth
     /// <summary>Seeds two throwaway tenants, each with a user holding the Admin persona.</summary>
     public async Task InitializeAsync()
     {
-        (_tenantId, _userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
-        (_otherTenantId, _otherUserId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        (_tenantId, _userId) = await TestSupport.CreateLegacyTenantWithPersonaAsync("Admin");
+        (_otherTenantId, _otherUserId) = await TestSupport.CreateLegacyTenantWithPersonaAsync("Admin");
     }
 
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>

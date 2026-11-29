@@ -5,6 +5,8 @@
 // tenant's persona permissions, no membership ever created) and the dev-only GET
 // /api/v1/dev-auth/users listing. A second host in the Production environment proves the dev
 // endpoints do not exist outside Development.
+// Tenants and users are the fixed ones of tests/Shared/FixedTestData.cs: the multi-tenant user is the fixed Test Settings Admin, made a Viewer member of
+// Test Isolation for the test (both tenants locked, Settings first; the Isolation reset removes the extra membership), and the unrelated tenant is Acme Corp.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -87,14 +89,75 @@ public sealed class TenantSwitcherTests : IClassFixture<TenantSwitcherTests.DevF
         return client;
     }
 
-    /// <summary>Creates tenant A (user Admin) and tenant B (same user Viewer), plus an unrelated tenant C.</summary>
-    private static async Task<(Guid TenantA, Guid TenantB, Guid TenantC, Guid UserId)> TwoTenantUserAsync()
+    /// <summary>The fixed tenants of one test: A (the user is Admin), B (the same user is Viewer), C (an unrelated tenant), holding the Settings and Isolation locks.</summary>
+    private sealed class TwoTenants : IAsyncDisposable
     {
-        var (tenantA, userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
-        var (tenantB, _) = await TestSupport.CreateTestTenantAsync();
-        await TestSupport.GrantPersonaAsync(tenantB, userId, "Viewer");
-        var (tenantC, _) = await TestSupport.CreateTestTenantAsync();
-        return (tenantA, tenantB, tenantC, userId);
+        private readonly FixedTestData.LockScope _settings;
+        private readonly FixedTestData.LockScope _isolation;
+
+        /// <summary>Wraps the two held locks.</summary>
+        /// <param name="settings">The Test Settings lock.</param>
+        /// <param name="isolation">The Test Isolation lock.</param>
+        public TwoTenants(FixedTestData.LockScope settings, FixedTestData.LockScope isolation)
+        {
+            _settings = settings;
+            _isolation = isolation;
+        }
+
+        /// <summary>Tenant A: Test Settings, where the user is Admin.</summary>
+        public Guid TenantA => FixedTestData.TestSettings;
+
+        /// <summary>Tenant B: Test Isolation, where the same user is a Viewer for the test.</summary>
+        public Guid TenantB => FixedTestData.TestIsolation;
+
+        /// <summary>Tenant C: Acme Corp, where the user is no member.</summary>
+        public Guid TenantC => FixedTestData.AcmeCorp;
+
+        /// <summary>The user who belongs to A and B: the fixed Test Settings Admin.</summary>
+        public Guid UserId => FixedTestData.Users.SettingsAdmin;
+
+        /// <summary>Releases both locks (each reset removes the extra membership), Isolation first.</summary>
+        /// <returns>A task that completes when both are released.</returns>
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await _isolation.DisposeAsync();
+            }
+            finally
+            {
+                await _settings.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>Locks Test Settings then Test Isolation (always in that order) and makes the Settings Admin a Viewer member of Isolation.</summary>
+    /// <returns>The held tenants; dispose it (await using) at the end of the test.</returns>
+    /// <remarks>Steps: 1. Lock Settings, then Isolation. 2. Insert the membership and the Viewer persona grant (looked up by name) for the Settings Admin in Isolation.</remarks>
+    private static async Task<TwoTenants> TwoTenantUserAsync()
+    {
+        var settings = await FixedTestData.LockAsync(FixedTestData.TestSettings);
+        var isolation = await FixedTestData.LockAsync(FixedTestData.TestIsolation);
+        var tenants = new TwoTenants(settings, isolation);
+        try
+        {
+            await using var connection = new Microsoft.Data.SqlClient.SqlConnection(TestSupport.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = @"
+                INSERT INTO tenancy.TenantUsers (TenantId, UserId, JoinedAt) VALUES (@T, @U, SYSUTCDATETIME());
+                INSERT INTO tenancy.TenantUserRoles (TenantId, UserId, RoleId) SELECT @T, @U, RoleId FROM tenancy.Roles WHERE Name = 'Viewer';
+                IF @@ROWCOUNT <> 1 THROW 50000, 'Unknown persona.', 1;";
+            command.Parameters.AddWithValue("@T", tenants.TenantB);
+            command.Parameters.AddWithValue("@U", tenants.UserId);
+            await command.ExecuteNonQueryAsync();
+            return tenants;
+        }
+        catch
+        {
+            await tenants.DisposeAsync();
+            throw;
+        }
     }
 
     /// <summary>Reads a client's permission codes from /session/me.</summary>
@@ -109,7 +172,8 @@ public sealed class TenantSwitcherTests : IClassFixture<TenantSwitcherTests.DevF
     [Fact]
     public async Task Switch_ToMemberTenant_IssuesTokenForNewTenantWithNewTenantsPermissions()
     {
-        var (tenantA, tenantB, _, userId) = await TwoTenantUserAsync();
+        await using var tenants = await TwoTenantUserAsync();
+        var (tenantA, tenantB, userId) = (tenants.TenantA, tenants.TenantB, tenants.UserId);
         var client = await ClientForAsync(_dev, userId, tenantA);
         var adminCodes = await PermissionCodesAsync(client);
 
@@ -133,7 +197,8 @@ public sealed class TenantSwitcherTests : IClassFixture<TenantSwitcherTests.DevF
     [Fact]
     public async Task Switch_ToNonMemberOrUnknownTenant_IsIdentical404_AndCreatesNoMembership()
     {
-        var (tenantA, _, tenantC, userId) = await TwoTenantUserAsync();
+        await using var tenants = await TwoTenantUserAsync();
+        var (tenantA, tenantC, userId) = (tenants.TenantA, tenants.TenantC, tenants.UserId);
         var client = await ClientForAsync(_dev, userId, tenantA);
 
         var nonMember = await client.PostAsJsonAsync("/api/v1/dev-auth/switch-tenant", new DevSwitchTenantHttpRequest(tenantC));
@@ -153,7 +218,8 @@ public sealed class TenantSwitcherTests : IClassFixture<TenantSwitcherTests.DevF
     [Fact]
     public async Task Switch_WithoutToken_Returns401()
     {
-        var (_, tenantB, _, _) = await TwoTenantUserAsync();
+        await using var tenants = await TwoTenantUserAsync();
+        var tenantB = tenants.TenantB;
 
         var response = await _dev.CreateClient().PostAsJsonAsync("/api/v1/dev-auth/switch-tenant", new DevSwitchTenantHttpRequest(tenantB));
 
@@ -164,8 +230,9 @@ public sealed class TenantSwitcherTests : IClassFixture<TenantSwitcherTests.DevF
     [Fact]
     public async Task SessionTenants_ReturnsOnlyCallersMemberships()
     {
-        var (tenantA, tenantB, tenantC, userId) = await TwoTenantUserAsync();
-        var otherUser = await TestSupport.CreateUserWithPersonaAsync(tenantC, "Author");
+        await using var tenants = await TwoTenantUserAsync();
+        var (tenantA, tenantB, tenantC, userId) = (tenants.TenantA, tenants.TenantB, tenants.TenantC, tenants.UserId);
+        var otherUser = FixedTestData.Users.AcmeAdmin;
         var client = await ClientForAsync(_dev, userId, tenantA);
 
         var response = await client.GetAsync("/api/v1/session/tenants");
@@ -201,7 +268,8 @@ public sealed class TenantSwitcherTests : IClassFixture<TenantSwitcherTests.DevF
     [Fact]
     public async Task DevUsers_NoSearch_ListsSeedTenantMembersOnly()
     {
-        var (_, _, _, userId) = await TwoTenantUserAsync();
+        await using var tenants = await TwoTenantUserAsync();
+        var userId = tenants.UserId;
         await using var connection = new Microsoft.Data.SqlClient.SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
@@ -221,25 +289,27 @@ public sealed class TenantSwitcherTests : IClassFixture<TenantSwitcherTests.DevF
     [Fact]
     public async Task DevUsers_WithSearch_FindsNonSeedUserWithTheirTenants()
     {
-        var (tenantA, tenantB, _, userId) = await TwoTenantUserAsync();
-        var email = $"{userId:N}@webapigateway";
+        await using var tenants = await TwoTenantUserAsync();
+        var (tenantA, tenantB, userId) = (tenants.TenantA, tenants.TenantB, tenants.UserId);
+        var email = "fixed-settings-admin@";
 
         var response = await _dev.CreateClient().GetAsync($"/api/v1/dev-auth/users?search={Uri.EscapeDataString(email)}");
 
         response.EnsureSuccessStatusCode();
         var body = (await response.Content.ReadFromJsonAsync<DevUsersHttpResponse>())!;
         var user = body.Users.Single(u => u.UserId == userId);
-        Assert.Equal("WebApiGateway Test Author", user.DisplayName);
+        Assert.Equal("Test Settings Admin", user.DisplayName);
         Assert.False(string.IsNullOrWhiteSpace(user.Email));
         Assert.Equal(new[] { tenantA, tenantB }.OrderBy(i => i).ToArray(), user.Tenants.Select(t => t.TenantId).OrderBy(i => i).ToArray());
-        Assert.All(user.Tenants, t => Assert.StartsWith("WebApiGatewayTests ", t.TenantName));
+        Assert.All(user.Tenants, t => Assert.StartsWith("Test ", t.TenantName));
     }
 
     /// <summary>Outside Development neither dev endpoint exists (404), even with a valid token for the switch.</summary>
     [Fact]
     public async Task DevEndpoints_OutsideDevelopment_DoNotExist()
     {
-        var (_, tenantB, _, userId) = await TwoTenantUserAsync();
+        await using var tenants = await TwoTenantUserAsync();
+        var (tenantB, userId) = (tenants.TenantB, tenants.UserId);
         var client = _production.CreateClient();
 
         var listing = await client.GetAsync("/api/v1/dev-auth/users");

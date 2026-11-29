@@ -11,6 +11,8 @@
 //     failure code, attributes counts only; the file name, headers and values never reach the audit trail or the logs;
 //   * nothing stored (no artifact rows, no artifact writer in the host: C49), and the source of the route reads no form and no file name.
 // The limiter, the filter and the options parser also have unit tests at the end.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.IO.Compression;
 using System.Net;
@@ -65,7 +67,7 @@ public sealed class TablePreviewHttpTests : IClassFixture<PrincipalKindHttpTests
     /// <summary>Seeds a tenant with one user per persona and a project whose members are the Author and the Viewer.</summary>
     public async Task InitializeAsync()
     {
-        _tenant = await PersonaTenant.CreateAsync();
+        _tenant = await PersonaTenant.CreateLegacyAsync();
         _project = await NewProjectAsync(_tenant);
         await AddMemberAsync(_tenant, _project, _tenant.Users["Author"], "Author");
         await AddMemberAsync(_tenant, _project, _tenant.Users["Viewer"], "Viewer");
@@ -498,10 +500,10 @@ public sealed class TablePreviewHttpTests : IClassFixture<PrincipalKindHttpTests
     [Fact]
     public async Task NonMember_404()
     {
-        var other = await PersonaTenant.CreateAsync();
+        var other = await PersonaTenant.CreateLegacyAsync();
         var foreign = await NewProjectAsync(other);
         var memberless = await NewProjectAsync(_tenant);
-        var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Author");
+        var second = await TestSupport.CreateLegacyUserWithPersonaAsync(_tenant.TenantId, "Author");
         _tenant.Users["Author2"] = second;
         using var author = await _tenant.ClientAsync(_factory, "Author");
         using var nonMember = await _tenant.ClientAsync(_factory, "Author2");

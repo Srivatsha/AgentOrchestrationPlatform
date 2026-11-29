@@ -106,13 +106,13 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
         _factory = factory;
     }
 
-    /// <summary>Seeds a throwaway tenant whose user holds the Admin persona.</summary>
+    /// <summary>Uses the fixed Test Main tenant and its fixed Admin user.</summary>
     public async Task InitializeAsync()
     {
         (_tenantId, _userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
     }
 
-    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
+    /// <summary>Nothing to clean up here: every workflow, version and run is uniquely named or id-keyed inside the fixed tenant.</summary>
     public Task DisposeAsync() => Task.CompletedTask;
 
     private static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
@@ -382,7 +382,7 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
             {
                 WorkflowId = workflowId,
                 TenantId = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(_tenantId),
-                Name = "Redaction rerun workflow",
+                Name = $"Redaction rerun workflow {workflowId:N}",
                 CreatedBy = _userId,
                 CreatedAt = DateTime.UtcNow,
             });
@@ -398,10 +398,7 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
                 graph,
                 new AgentPlatform.WorkflowRegistry.Domain.ValueObjects.UserId(_userId));
 
-            var approverUserId = Guid.NewGuid();
-            await ExecAsync(
-                "INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@Id, @Email, @Sub, 'Redaction Test Approver');",
-                ("@Id", approverUserId), ("@Email", $"{approverUserId:N}@webapigateway.tests.local"), ("@Sub", $"webapigateway-redaction-approver-{approverUserId:N}"));
+            var approverUserId = FixedTestData.Users.MainChecker; // the fixed Test Main Approver; the promotion's maker-checker needs a user other than the author
 
             await scoped.GetRequiredService<AgentPlatform.WorkflowRegistry.Application.Interfaces.IPromotionService>()
                 .PromoteAsync(versionId, AgentPlatform.WorkflowRegistry.Domain.ValueObjects.EnvironmentName.Dev, new AgentPlatform.WorkflowRegistry.Domain.ValueObjects.UserId(approverUserId));

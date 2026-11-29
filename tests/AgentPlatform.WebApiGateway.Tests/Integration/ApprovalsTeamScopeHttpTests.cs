@@ -6,6 +6,8 @@
 //   - A task of a project the caller cannot reach never appears, and neither does another tenant's task.
 // Seed: tenant T has project A (the Approver is a member) and project B (nobody is). Pending tasks: role:Approver in A (mine),
 // user:<Author> in A (team only), role:Approver in B (hidden). A second tenant has its own project with a role:Approver task.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Text.Json;
@@ -33,8 +35,8 @@ public sealed class ApprovalsTeamScopeHttpTests : IClassFixture<AuthAndHealthInt
     /// <summary>Seeds both tenants, the projects, the memberships and the pending tasks.</summary>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateAsync();
-        _other = await PersonaTenant.CreateAsync();
+        _t = await PersonaTenant.CreateLegacyAsync();
+        _other = await PersonaTenant.CreateLegacyAsync();
         var projectA = await NewProjectAsync(_t, "A");
         var projectB = await NewProjectAsync(_t, "B");
         var otherProject = await NewProjectAsync(_other, "O");

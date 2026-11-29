@@ -5,6 +5,8 @@
 // Owner as owner, a second Project Owner-persona holder as a plain member), project B has none. For each route
 // family: a member is allowed, a non-member gets the same 404 a missing resource gets, a tenant Admin
 // without membership is allowed, lists exclude non-member projects, and a resource with no project is unchanged.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -42,8 +44,8 @@ public sealed class ProjectMembershipEnforcementHttpTests : IClassFixture<AuthAn
     /// <summary>Seeds the tenant, projects, members and one queue, workflow and run per project (A, B, none).</summary>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateAsync();
-        _t.Users["PO2"] = await TestSupport.CreateUserWithPersonaAsync(_t.TenantId, "Project Owner");
+        _t = await PersonaTenant.CreateLegacyAsync();
+        _t.Users["PO2"] = await TestSupport.CreateLegacyUserWithPersonaAsync(_t.TenantId, "Project Owner");
         _projectA = await NewProjectAsync("A");
         _projectB = await NewProjectAsync("B");
         await AddMemberAsync(_projectA, _t.Users["Author"], "Author");

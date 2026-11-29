@@ -7,6 +7,8 @@
 //     (409, naming the engines), refuses a project the caller cannot reach (404, the same as a missing one), and refuses callers without the permission (403);
 //   * the copy is a Draft: it is never published by the call, and the author without agents.publish cannot publish it.
 // (Service principals are refused on every user route by PlatformRouteEnumerationTests / PrincipalKindHttpTests, which enumerate these routes too.)
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -63,7 +65,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     public async Task List_ReturnsSixTemplatesWithDerivedStatus()
     {
         await ArrangeDocumentsEngineAsync();
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, "Viewer");
         var response = await client.GetAsync("/api/v1/agent-templates");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -94,7 +96,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     [Fact]
     public async Task List_NeedsAViewPermission_AndAToken()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var nobody = await tenant.ClientAsync(_factory, PersonaTenant.None);
         Assert.Equal(HttpStatusCode.Forbidden, (await nobody.GetAsync("/api/v1/agent-templates")).StatusCode);
         using var anonymous = await tenant.ClientAsync(_factory, null);
@@ -106,7 +108,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     public async Task Get_ReturnsThePreview_OrNotFound()
     {
         await ArrangeDocumentsEngineAsync();
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, "Author");
         var response = await client.GetAsync("/api/v1/agent-templates/validator");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -122,7 +124,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     public async Task Use_CreatesADraftAgent_NeverPublished()
     {
         await ArrangeDocumentsEngineAsync();
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var author = await tenant.ClientAsync(_factory, "Author");
         var response = await author.PostAsJsonAsync("/api/v1/agent-templates/document-extractor/use", new { name = "Invoice reader " + Guid.NewGuid().ToString("N")[..6], modelAlias = "standard" });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -151,7 +153,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     public async Task Publish_WhileTheTemplateToolIsDraft_Is409WithTheToolsAndAnAuditedDenial()
     {
         await ArrangeDocumentsEngineAsync();
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var author = await tenant.ClientAsync(_factory, "Author");
         var use = await author.PostAsJsonAsync("/api/v1/agent-templates/document-extractor/use", new { name = "Publish gate " + Guid.NewGuid().ToString("N")[..6], modelAlias = "standard" });
         Assert.Equal(HttpStatusCode.Created, use.StatusCode);
@@ -187,7 +189,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     [Fact]
     public async Task Use_ConnectionTemplate_WithoutItsEngine_Is409NamingTheEngine()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var author = await tenant.ClientAsync(_factory, "Author");
         // Which engines a Runner has registered in the shared database varies, so the expectation is read with the same rule the service uses (a built-in connector with an Available operation).
         foreach (var (template, engine) in new[] { ("data-fetcher", "Relational"), ("web-navigator", "Browser") })
@@ -211,7 +213,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     [Fact]
     public async Task Use_ConnectionIdsOnAModelOnlyTemplate_Is400WithACode()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var author = await tenant.ClientAsync(_factory, "Author");
 
         var withConnection = await author.PostAsJsonAsync("/api/v1/agent-templates/validator/use", new { modelAlias = "standard", connectionIds = new[] { Guid.NewGuid() } });
@@ -233,7 +235,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
             return; // the Planned answer is covered by the test above; this database has no Runner-registered Relational engine
         }
 
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var author = await tenant.ClientAsync(_factory, "Author");
 
         var none = await author.PostAsJsonAsync("/api/v1/agent-templates/data-fetcher/use", new { modelAlias = "standard" });
@@ -252,7 +254,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     [Fact]
     public async Task Use_UnknownTemplate_Forbidden_AndInvalidOverride()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var author = await tenant.ClientAsync(_factory, "Author");
         Assert.Equal(HttpStatusCode.NotFound, (await author.PostAsJsonAsync("/api/v1/agent-templates/nope/use", new { })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await author.PostAsJsonAsync("/api/v1/agent-templates/validator/use", new { modelAlias = "no-such-alias" })).StatusCode);
@@ -265,8 +267,8 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     [Fact]
     public async Task Use_ProjectAccessIsRespected()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var other = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
+        var other = await PersonaTenant.CreateLegacyAsync();
         var projectId = Guid.NewGuid();
         var foreignProjectId = Guid.NewGuid();
         await InsertProjectAsync(projectId, tenant.TenantId, tenant.Users["Admin"]);

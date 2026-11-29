@@ -10,6 +10,8 @@
 // index and part; 400 for bad paging and filters; a secret asset value masked in the paged route and BOTH payload
 // routes (and in the issue text); and a payload over 16,000 characters cut in the paged route but returned whole
 // (no 8,000 or 16,000 cut) by the payload route.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -57,8 +59,8 @@ public sealed class RunReadabilityIntegrationTests : IClassFixture<AuthAndHealth
     /// <summary>Seeds two throwaway tenants, each with an Admin user.</summary>
     public async Task InitializeAsync()
     {
-        (_tenantId, _userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
-        (_otherTenantId, _otherUserId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        (_tenantId, _userId) = await TestSupport.CreateLegacyTenantWithPersonaAsync("Admin");
+        (_otherTenantId, _otherUserId) = await TestSupport.CreateLegacyTenantWithPersonaAsync("Admin");
     }
 
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
@@ -236,7 +238,7 @@ public sealed class RunReadabilityIntegrationTests : IClassFixture<AuthAndHealth
         await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 1, @U, SYSUTCDATETIME());",
             ("@P", projectId), ("@T", _tenantId), ("@N", $"P-{projectId:N}"), ("@U", _userId));
         var hiddenRun = await SeedRunAsync(projectId);
-        var author = await TestSupport.CreateUserWithPersonaAsync(_tenantId, "Author");
+        var author = await TestSupport.CreateLegacyUserWithPersonaAsync(_tenantId, "Author");
 
         var history = SimpleHistory();
         using var owner = await ClientAsync(history);

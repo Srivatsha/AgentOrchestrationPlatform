@@ -8,6 +8,8 @@
 //      the decision and the taskId, and the comment appears nowhere;
 //   4. a second resolve of the same task is refused (409) with a Denied row;
 //   5. the Gateway's /api/v1/approvals route writes the type exactly once.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
@@ -35,7 +37,7 @@ public sealed class PlatformAuditApprovalsHttpTests : IClassFixture<PrincipalKin
     public PlatformAuditApprovalsHttpTests(PrincipalKindHttpTests.PlatformFactory factory) => _factory = factory;
 
     /// <summary>Seeds a persona tenant.</summary>
-    public async Task InitializeAsync() => _t = await PersonaTenant.CreateAsync();
+    public async Task InitializeAsync() => _t = await PersonaTenant.CreateLegacyAsync();
 
     /// <summary>Nothing to clean up.</summary>
     public Task DisposeAsync() => Task.CompletedTask;

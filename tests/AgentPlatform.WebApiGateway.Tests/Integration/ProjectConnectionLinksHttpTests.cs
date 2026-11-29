@@ -10,6 +10,8 @@
 //   * D7: CREDENTIAL_ASSET_LINKED on the Assets routes (pair, kind, type, delete) while a live link uses the asset; the Credential kind field and its validation; a project login add (a project admin
 //     WITHOUT connectors.manage; the asset in the project, scope derived from "project connection", the project recorded, never a value anywhere); replace rules (project admin, SE-P04 403 and
 //     publish for a linked login); the usage route; the kind in the asset list.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -203,7 +205,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
 
     private static async Task<Seed> SeedAsync()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var projectName = "Finance " + Guid.NewGuid().ToString("N")[..6];
         var project = await NewProjectAsync(tenant, projectName, ("Project Owner", "Project Owner"), ("Author", "Author"));
         var (connection, connectionName, scope) = await NewConnectionAsync(tenant);
@@ -519,7 +521,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
     [Fact]
     public async Task AssetsRoute_CarriesTheCredentialKind()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var name = "Kind login " + Guid.NewGuid().ToString("N")[..6];
 
@@ -600,7 +602,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
     [Fact]
     public async Task ProjectLoginCreate_ByAProjectAdmin_RecordsTheProject_AndTakesNoValue()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var project = await NewProjectAsync(tenant, "Finance", ("Project Owner", "Project Owner"), ("Author", "Author"));
         var erp = await ErpConnectionAsync(tenant);
         using var owner = await tenant.ClientAsync(_factory, "Project Owner");
@@ -644,7 +646,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
     [Fact]
     public async Task ProjectLoginCreate_MemberAndOutsider_AreRefused()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var project = await NewProjectAsync(tenant, "Finance", ("Author", "Author"));
         using var author = await tenant.ClientAsync(_factory, "Author");
         using var owner = await tenant.ClientAsync(_factory, "Project Owner"); // not a member of THIS project
@@ -667,7 +669,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
     [Fact]
     public async Task ProjectLoginCreate_NeverReusesAnExistingPair()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var project = await NewProjectAsync(tenant, "Finance", ("Project Owner", "Project Owner"));
         await NewAssetAsync(tenant.TenantId, "Relational", "finance-erp-db", name: "Hand made");
         await NewConnectionAsync(tenant, "Relational", "SqlServer", "Relational", pairScope: "finance-erp-db-2");
@@ -685,7 +687,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
     [Fact]
     public async Task ADeletedLoginsPair_StaysTaken()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var project = await NewProjectAsync(tenant, "Finance", ("Project Owner", "Project Owner"));
         var erp = await ErpConnectionAsync(tenant);
         using var owner = await tenant.ClientAsync(_factory, "Project Owner");
@@ -810,10 +812,10 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
     [Fact]
     public async Task ProjectLoginAdd_ReadsTheConnectionServerSide_AndIgnoresTheClientsNameAndType()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var project = await NewProjectAsync(tenant, "Finance", ("Project Owner", "Project Owner"));
         var erp = await ErpConnectionAsync(tenant, "Real Erp");
-        var foreign = await PersonaTenant.CreateAsync();
+        var foreign = await PersonaTenant.CreateLegacyAsync();
         var foreignConnection = await ErpConnectionAsync(foreign, "Foreign Erp");
         using var owner = await tenant.ClientAsync(_factory, "Project Owner");
 

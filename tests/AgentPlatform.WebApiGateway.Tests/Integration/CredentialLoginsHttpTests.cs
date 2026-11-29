@@ -16,6 +16,8 @@
 //   * audit: credentials.login.created Granted rows (required, first) carry the target type, scope name and kind; a refusal is Denied with its fixed code; when the required audit write fails the answer is
 //     503 and nothing is created or queued.
 //   * host composition: CredentialLogins:Store is obsolete and ignored; CredentialLogins:VaultEntryForm is Static, DynamicRole or the host stops; no vault writer exists in the Platform API.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -129,7 +131,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
 
     private async Task<(Guid AssetId, PersonaTenant Tenant)> CreatedAsync(string persona = "Admin")
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, persona);
         using var response = await client.PostAsJsonAsync(Collection, Wizard());
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -142,7 +144,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task NoToken_Is401()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, null);
         var asset = Guid.NewGuid();
 
@@ -163,7 +165,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [InlineData(PersonaTenant.None)]
     public async Task PersonaWithoutConnectorsManage_Is403(string persona)
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, persona);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(Collection + "/capabilities")).StatusCode);
@@ -180,7 +182,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task ServicePrincipal_IsRefused()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var claims = new[]
         {
             new Claim("sub", "agent-runner"), new Claim("client_id", "agent-runner"), new Claim("tenant_id", tenant.TenantId.ToString()), new Claim("token_use", "service"),
@@ -204,7 +206,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Capabilities_AreOpen_AndNoStore()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, "Admin");
 
         using var response = await client.GetAsync(Collection + "/capabilities");
@@ -222,7 +224,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_FromTheWizard_MakesAPointer_AndWritesNothingToAnyVault()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, "Admin");
 
         using var response = await client.PostAsJsonAsync(Collection, Wizard());
@@ -261,7 +263,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_ByConnectionId_ReadsTheConnectionServerSide_AndAppliesTheKindRule()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var (erp, erpName) = await NewConnectionAsync(tenant, "Relational", "SqlServer", "Relational");
         var (graph, _) = await NewConnectionAsync(tenant, "Mailbox", "mailbox", "Mailbox", protocol: "graph");
         using var client = await tenant.ClientAsync(_factory, "Admin");
@@ -286,7 +288,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
         Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM assets.Assets WHERE AssetId = @A AND CredentialKind = N'Microsoft365App';", ("@A", graphBody.GetProperty("assetId").GetGuid())));
 
         // Another tenant's connection id and an unknown one are the same 404; nothing is created for them.
-        var other = await PersonaTenant.CreateAsync();
+        var other = await PersonaTenant.CreateLegacyAsync();
         var (foreign, _) = await NewConnectionAsync(other, "Relational", "SqlServer", "Relational");
         using var foreignResponse = await client.PostAsJsonAsync(Collection, new { connectionId = foreign, loginName = "Foreign", kind = "UsernamePassword" });
         using var unknown = await client.PostAsJsonAsync(Collection, new { connectionId = Guid.NewGuid(), loginName = "Unknown", kind = "UsernamePassword" });
@@ -308,7 +310,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [InlineData("value")]
     public async Task AValueInTheBody_IsRefused_AndNeverKept(string member)
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, "Admin");
         var body = new Dictionary<string, string> { ["connectionType"] = "browser", ["connectionName"] = "Portal", ["loginName"] = "Portal login", ["kind"] = "UsernamePassword", [member] = Password };
 
@@ -341,7 +343,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [InlineData("scope")]
     public async Task AClientCannotChooseTheScopeOrTheEntryName(string member)
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, "Admin");
         var body = new Dictionary<string, string> { ["connectionType"] = "browser", ["connectionName"] = "Portal", ["loginName"] = "Portal login", ["kind"] = "UsernamePassword", [member] = "credentials/other-tenant/browser/evil" };
 
@@ -356,8 +358,8 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task TheEntryName_IsTenantBound_AndFollowsTheVaultEntryFormSetting()
     {
-        var a = await PersonaTenant.CreateAsync();
-        var b = await PersonaTenant.CreateAsync();
+        var a = await PersonaTenant.CreateLegacyAsync();
+        var b = await PersonaTenant.CreateLegacyAsync();
         using var clientA = await a.ClientAsync(_factory, "Admin");
         using var clientB = await b.ClientAsync(_factory, "Admin");
 
@@ -377,7 +379,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_DerivesTargetTypes_RefusesRest_AndSuffixesCollisions()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, "Admin");
 
         using var sql = await client.PostAsJsonAsync(Collection, Wizard("sql-server", "Erp DB", "Erp login"));
@@ -401,7 +403,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_NeverUsesAPlatformListScope()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var connection = "Platform Taken " + Guid.NewGuid().ToString("N")[..6];
         var baseScope = connection.ToLowerInvariant().Replace(' ', '-');
         await PersonaTenant.ScalarAsync("INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'Browser', @S); SELECT 1;", ("@S", baseScope));
@@ -416,7 +418,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_NameTaken_Is409_AndStoresNothing()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         await PersonaTenant.ScalarAsync("INSERT INTO assets.Assets (AssetId, TenantId, Name, AssetTypeId, TextValue) VALUES (NEWID(), @T, N'Taken name', 1, N'x'); SELECT 1;", ("@T", tenant.TenantId));
         using var client = await tenant.ClientAsync(_factory, "Admin");
 
@@ -436,7 +438,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [InlineData("kind", "Password")]
     public async Task Create_InvalidField_Is400_NamingTheFieldOnly(string field, string value)
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, "Admin");
         var body = new Dictionary<string, string> { ["connectionType"] = "browser", ["connectionName"] = "Portal", ["loginName"] = "Portal login", ["kind"] = "UsernamePassword" };
         body[field] = value;
@@ -453,7 +455,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_MalformedOrOversizeBody_IsAFixed400_ThatEchoesNothing()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, "Admin");
         var hostile = new[]
         {
@@ -482,7 +484,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_IsRateLimited_PerUser()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var client = await tenant.ClientAsync(_factory, "Admin");
         for (var i = 0; i < 10; i++)
         {
@@ -504,8 +506,8 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task List_ShowsSavedLoginsByType_ForTheTenantOnly()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var other = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
+        var other = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var otherAdmin = await other.ClientAsync(_factory, "Admin");
         using var added = await admin.PostAsJsonAsync(Collection, Wizard("browser", "Acme Portal", "Portal login"));
@@ -529,7 +531,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task List_FiltersMailboxLoginsByProtocol_AndCarriesKindAndVaultState()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var pw = await admin.PostAsJsonAsync(Collection, Wizard("mailbox", "Imap Box", "Imap password login", "UsernamePassword"));
         using var app = await admin.PostAsJsonAsync(Collection, new { connectionType = "mailbox", connectionName = "Graph Box", loginName = "Graph app login", kind = "Microsoft365App", mailboxProtocol = "graph" });
@@ -608,7 +610,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task VaultCheck_QueuesOnePendingRow_AndReadsTheBrokersAnswer()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var created = await JsonOf(await admin.PostAsJsonAsync(Collection, Wizard()));
         var asset = created.GetProperty("assetId").GetGuid();
@@ -680,7 +682,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task VaultCheck_RefusesAPairRegisteredForAnotherProject()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var projectA = Guid.NewGuid();
         var projectB = Guid.NewGuid();
         foreach (var project in new[] { projectA, projectB })
@@ -729,7 +731,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task WhenTheRequiredAuditWriteFails_Is503_AndNothingIsCreatedOrQueued()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         using var failing = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.Replace(ServiceDescriptor.Singleton<IAuditStore>(sp => new SelectivelyFailingAuditStore(
                 ActivatorUtilities.CreateInstance<SqlAuditStore>(sp), new[] { "credentials.login.created", "credentials.login.vault-check-requested" })))));

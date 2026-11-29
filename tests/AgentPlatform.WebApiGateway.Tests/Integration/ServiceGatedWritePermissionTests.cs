@@ -8,6 +8,8 @@
 //
 // Seeded grants this relies on: projects.manage -> Admin, Project Owner; queues.manage and
 // assets.manage -> Admin, Project Owner, Author; personas.manage -> Admin only.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -52,7 +54,7 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
     }
 
     /// <summary>Seeds one tenant with a user per persona.</summary>
-    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
+    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateLegacyAsync();
 
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
     public Task DisposeAsync() => Task.CompletedTask;

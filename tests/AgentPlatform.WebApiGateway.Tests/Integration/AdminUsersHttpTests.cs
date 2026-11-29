@@ -32,19 +32,19 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
         _factory = factory;
     }
 
-    /// <summary>Seeds two throwaway tenants, one persona-per-user, so tenant scoping can be proven.</summary>
+    /// <summary>Uses the fixed Test Main tenant (one fixed user per persona plus a persona-less member) and Acme Corp, so tenant scoping can be proven.</summary>
     /// <remarks>
     /// Steps:
-    /// 1. Create the tenant under test with one user per persona plus a persona-less member.
-    /// 2. Create a second tenant whose users must never appear in the first tenant's results.
+    /// 1. Take the fixed Test Main tenant under test with its fixed users.
+    /// 2. Take Acme Corp, whose users must never appear in the first tenant's results.
     /// </remarks>
     public async Task InitializeAsync()
     {
         _tenant = await PersonaTenant.CreateAsync();
-        _other = await PersonaTenant.CreateAsync();
+        _other = await PersonaTenant.CreateOtherAsync();
     }
 
-    /// <summary>Nothing to clean up (throwaway tenants).</summary>
+    /// <summary>Nothing to clean up (the fixed tenants are shared and nothing is created).</summary>
     public Task DisposeAsync() => Task.CompletedTask;
 
     /// <summary>The Admin-only routes: method, path, admitted personas, refused personas (feeds the route-enumeration guard).</summary>
@@ -226,17 +226,20 @@ public sealed class AdminUsersHttpTests : IClassFixture<AuthAndHealthIntegration
     [Fact]
     public async Task RevokingTheLastAdmin_Is409_WithCodeLastAdmin_AndSucceedsWithASecondAdmin()
     {
-        using var admin = await _tenant.ClientAsync(_factory, "Admin");
+        // Persona assignments change and the tenant must hold exactly one Admin, so this runs in Test Settings under its lock (reset at release).
+        await using var settings = await FixedTestData.LockAsync(FixedTestData.TestSettings);
+        var tenant = await PersonaTenant.CreateSettingsAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
         var adminRole = await PersonaTenant.ScalarGuidAsync("SELECT RoleId FROM tenancy.Roles WHERE Name = 'Admin'");
 
-        var refused = await admin.PostAsJsonAsync("/api/v1/personas/revoke", new { userId = _tenant.Users["Admin"], personaRoleId = adminRole });
+        var refused = await admin.PostAsJsonAsync("/api/v1/personas/revoke", new { userId = tenant.Users["Admin"], personaRoleId = adminRole });
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
         var problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync()).RootElement;
         Assert.Equal("LastAdmin", problem.GetProperty("code").GetString());
         Assert.Equal(1, await PersonaTenant.ScalarAsync(
-            "SELECT COUNT(*) FROM tenancy.TenantUserRoles WHERE TenantId = @T AND RoleId = @R", ("@T", _tenant.TenantId), ("@R", adminRole)));
+            "SELECT COUNT(*) FROM tenancy.TenantUserRoles WHERE TenantId = @T AND RoleId = @R", ("@T", tenant.TenantId), ("@R", adminRole)));
 
-        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync("/api/v1/personas/assign", new { userId = _tenant.Users["Author"], personaRoleId = adminRole })).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync("/api/v1/personas/revoke", new { userId = _tenant.Users["Admin"], personaRoleId = adminRole })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync("/api/v1/personas/assign", new { userId = tenant.Users["Author"], personaRoleId = adminRole })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync("/api/v1/personas/revoke", new { userId = tenant.Users["Admin"], personaRoleId = adminRole })).StatusCode);
     }
 }

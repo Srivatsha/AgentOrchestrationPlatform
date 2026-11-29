@@ -8,6 +8,8 @@
 //   * the limits: one open test per connection (409, as before), 10 per tenant per minute (429, as before), and the NEW 10 per requesting user per rolling 10 minutes and 20 per
 //     connection per rolling hour (429 with code TEST_RATE_LIMITED);
 //   * every request and every refusal is audited as connectors.test.requested (the refusal code, never the path).
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -33,7 +35,7 @@ public sealed class ConnectionTestRequestTests : IClassFixture<AuthAndHealthInte
     public ConnectionTestRequestTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
     /// <summary>Seeds the tenant with one user per persona.</summary>
-    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
+    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateLegacyAsync();
 
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
     public Task DisposeAsync() => Task.CompletedTask;
@@ -62,7 +64,7 @@ public sealed class ConnectionTestRequestTests : IClassFixture<AuthAndHealthInte
     /// <summary>Creates a published definition (maker, then a second Admin publishes) and a connection with a Draft revision; returns the connection id and the maker's client.</summary>
     private async Task<(Guid ConnectionId, Guid RevisionId, HttpClient Maker)> NewConnectionAsync(object? auth = null)
     {
-        var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
+        var second = await TestSupport.CreateLegacyUserWithPersonaAsync(_tenant.TenantId, "Admin");
         var maker = await ClientForAsync(_tenant.Users["Admin"]);
         using var checker = await ClientForAsync(second);
         var key = "k" + Guid.NewGuid().ToString("N")[..14];
@@ -251,7 +253,7 @@ public sealed class ConnectionTestRequestTests : IClassFixture<AuthAndHealthInte
         Assert.Equal((HttpStatusCode)429, limited.Status);
         Assert.Equal("TEST_RATE_LIMITED", limited.Code);
 
-        var other = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
+        var other = await TestSupport.CreateLegacyUserWithPersonaAsync(_tenant.TenantId, "Admin");
         using var otherClient = await ClientForAsync(other);
         Assert.Equal((HttpStatusCode.Accepted, null), await RequestAsync(otherClient, connectionId, new { kind = "reachability" }));
     }
@@ -262,7 +264,7 @@ public sealed class ConnectionTestRequestTests : IClassFixture<AuthAndHealthInte
     {
         var (connectionId, revisionId, maker) = await NewConnectionAsync();
         using var _ = maker;
-        var other = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
+        var other = await TestSupport.CreateLegacyUserWithPersonaAsync(_tenant.TenantId, "Admin");
         await InsertFinishedTestsAsync(_tenant.TenantId, connectionId, revisionId, other, 20, minutesAgo: 30);
 
         var limited = await RequestAsync(maker, connectionId, new { kind = "reachability" });

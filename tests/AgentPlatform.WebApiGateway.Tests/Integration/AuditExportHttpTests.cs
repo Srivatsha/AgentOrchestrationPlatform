@@ -6,6 +6,8 @@
 //           truncates beyond it (proven on a host whose cap is lowered to 50; the production cap stays 10,000, QA-10), and is itself audited
 //           (audit.exported with the row count).
 //   Filters projectId and principalType narrow the list.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -35,8 +37,8 @@ public sealed class AuditExportHttpTests : IClassFixture<AuthAndHealthIntegratio
     /// <summary>Seeds two tenants.</summary>
     public async Task InitializeAsync()
     {
-        _tenant = await PersonaTenant.CreateAsync();
-        _other = await PersonaTenant.CreateAsync();
+        _tenant = await PersonaTenant.CreateLegacyAsync();
+        _other = await PersonaTenant.CreateLegacyAsync();
     }
 
     /// <summary>Nothing to clean up.</summary>

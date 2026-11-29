@@ -8,6 +8,8 @@
 //     are tenant-level (a connection belongs to no project), so a same-tenant user with the permission legitimately reaches them;
 //   * an A caller who may act (the Admin, and a member of P for the reads) gets 200 / 201 / 202 / 204;
 //   * creating an intake with tenant B's mailbox connection id is 400 CONNECTION_INVALID.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -35,8 +37,8 @@ public sealed class IntakeIsolationHttpTests : IClassFixture<AuthAndHealthIntegr
     /// <inheritdoc/>
     public async Task InitializeAsync()
     {
-        _a = await PersonaTenant.CreateAsync();
-        _b = await PersonaTenant.CreateAsync();
+        _a = await PersonaTenant.CreateLegacyAsync();
+        _b = await PersonaTenant.CreateLegacyAsync();
         _seed = await SeedAsync(_a);
         _foreign = await SeedAsync(_b);
         await ExecAsync("INSERT INTO projects.ProjectMembers (ProjectId, UserId, RoleId, TenantId) SELECT @P, @U, RoleId, @T FROM tenancy.Roles WHERE Name = N'Author';", ("@P", _seed.ProjectId), ("@U", _a.Users["Author"]), ("@T", _a.TenantId));

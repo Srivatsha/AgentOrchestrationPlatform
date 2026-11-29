@@ -4,6 +4,8 @@
 // NO_ADMINISTRATOR), and the in-process trigger refuses an unknown trigger with a workflows.trigger.fired Denied row as the trigger-scheduler service.
 // QA-06: an enabled trigger of a promoted workflow, with the seeded permission, starts a run (one Granted row with the run id); a disabled trigger is
 // exactly TRIGGER_NOT_ENABLED; a host whose permission checker grants nothing gives exactly PermissionMissing.
+// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
+// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
 
 using System.Net.Http.Json;
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
@@ -31,7 +33,7 @@ public sealed class PlatformHostAuditTests : IClassFixture<AuthAndHealthIntegrat
     [Fact]
     public async Task EscalationAdapter_WritesSystemRows()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var run = Guid.NewGuid();
         var escalated = Guid.NewGuid();
         var refused = Guid.NewGuid();
@@ -57,7 +59,7 @@ public sealed class PlatformHostAuditTests : IClassFixture<AuthAndHealthIntegrat
     [Fact]
     public async Task UnknownTrigger_IsRefused_AndAudited()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var workflow = await tenant.CreateWorkflowAsync();
         var trigger = Guid.NewGuid();
         using var scope = _factory.Services.CreateScope();
@@ -94,8 +96,8 @@ public sealed class PlatformHostAuditTests : IClassFixture<AuthAndHealthIntegrat
     [Fact]
     public async Task EnabledTrigger_WithThePermission_IsOneGrantedRow_WithTheRunId()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var checkerId = await TestSupport.CreateUserWithPersonaAsync(tenant.TenantId, "Admin");
+        var tenant = await PersonaTenant.CreateLegacyAsync();
+        var checkerId = await TestSupport.CreateLegacyUserWithPersonaAsync(tenant.TenantId, "Admin");
         using var author = await tenant.ClientAsync(_factory, "Admin");
         using var checker = _factory.CreateClient();
         var token = await checker.PostAsJsonAsync("/api/v1/dev-auth/token", new AgentPlatform.WebApiGateway.Api.Contracts.DevTokenHttpRequest(checkerId, tenant.TenantId));
@@ -120,7 +122,7 @@ public sealed class PlatformHostAuditTests : IClassFixture<AuthAndHealthIntegrat
     [Fact]
     public async Task DisabledTrigger_IsRefused_WithExactlyTriggerNotEnabled()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var workflow = await tenant.CreateWorkflowAsync();
         var trigger = await InsertTriggerAsync(workflow, enabled: false);
         using var scope = _factory.Services.CreateScope();
@@ -134,7 +136,7 @@ public sealed class PlatformHostAuditTests : IClassFixture<AuthAndHealthIntegrat
     [Fact]
     public async Task TriggerWithoutThePermission_IsRefused_WithExactlyPermissionMissing()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = await PersonaTenant.CreateLegacyAsync();
         var workflow = await tenant.CreateWorkflowAsync();
         var trigger = await InsertTriggerAsync(workflow, enabled: true);
         await using var denying = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.Replace(ServiceDescriptor.Scoped<IPrincipalPermissionChecker, DenyingPermissionChecker>())));
