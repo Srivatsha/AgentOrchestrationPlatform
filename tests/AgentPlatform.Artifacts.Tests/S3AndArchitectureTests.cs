@@ -100,8 +100,18 @@ public class FakeS3 : DispatchProxy
 }
 
 /// <summary>S3 adapter, credential and architecture tests.</summary>
-public sealed class S3AndArchitectureTests
+public sealed class S3AndArchitectureTests : IAsyncLifetime
 {
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Takes the exclusive hold on the Test Settings tenant and the Test Isolation tenant (the other tenant) for this test (strips persona grants, purges leftovers).</summary>
+    /// <returns>A task that completes when the locks are held.</returns>
+    public async Task InitializeAsync() => _hold = await TestTenantHold.AcquireAsync(withOther: true);
+
+    /// <summary>Releases the hold: purges the workflow, run, approval and asset rows this test made and lets the lock reset restore the fixed state.</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
+
     private static S3ArtifactOptions Options(string sse = "AES256", string? prefix = "artifacts") => new() { BucketName = "bucket-x", Prefix = prefix, ServerSideEncryption = sse };
 
     /// <summary>C38: through the real writer, encryption and SQL rows, the S3 object holds ciphertext only, the put carries the SSE header and the prefix, and the content reads back; delete removes the object.</summary>

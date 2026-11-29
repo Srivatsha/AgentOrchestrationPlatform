@@ -1,6 +1,7 @@
 // File: ArtifactTestSupport.cs
 // Shared arrange helpers of the artifact store tests: plain SQL against the test database named by AGENTPLATFORM_TEST_DATABASE (every
-// test creates its own tenant, so nothing needs cleanup), a random key ring per run (no key material is committed anywhere, C52) and a
+// test holds Test Settings (and Test Isolation as the other tenant) through TestTenantHold, whose purge removes the artifacts, runs and workflows it made; nothing inserts
+// a tenant or a user: queue step 16, owner 2026-11-29), a random key ring per run (no key material is committed anywhere, C52) and a
 // full real stack over a temporary Local folder: real SQL stores, real encryption, real Local backend.
 
 using System.Security.Cryptography;
@@ -120,16 +121,15 @@ internal static class ArtifactTestSupport
         return Convert.ToString(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    /// <summary>Creates a tenant, user, project, workflow, version and run.</summary>
+    /// <summary>Picks the held tenant (Test Settings, or Test Isolation for the other tenant) and one of its fixed users, and creates a project, workflow, version and run in it.</summary>
+    /// <param name="other">True for the other tenant of a cross-tenant check.</param>
     /// <returns>The scope.</returns>
-    public static async Task<ArtifactScope> NewScopeAsync()
+    public static async Task<ArtifactScope> NewScopeAsync(bool other = false)
     {
-        var tenantId = Guid.NewGuid();
-        var userId = Guid.NewGuid();
+        var tenantId = other ? FixedTestData.TestIsolation : FixedTestData.TestSettings;
+        var userId = TestTenantHold.For(tenantId).NextUser(tenantId);
         var projectId = Guid.NewGuid();
-        await ExecAsync("INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion) VALUES (@T, @N, 'US');", ("@T", tenantId), ("@N", "ArtifactTests " + tenantId.ToString("N")));
-        await ExecAsync("INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@U, @E, @S, 'Artifact Test User');", ("@U", userId), ("@E", userId.ToString("N") + "@artifacts.tests.local"), ("@S", "artifact-test-" + userId.ToString("N")));
-        await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U);", ("@P", projectId), ("@T", tenantId), ("@N", "proj-" + projectId.ToString("N")), ("@U", userId));
+        await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U);", ("@P", projectId), ("@T", tenantId), ("@N", FixedTestData.UniqueName("art-proj")), ("@U", userId));
         return new ArtifactScope(tenantId, projectId, userId, await NewRunAsync(tenantId, userId));
     }
 
