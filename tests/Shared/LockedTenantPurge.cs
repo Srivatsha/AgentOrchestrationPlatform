@@ -1,5 +1,5 @@
 // File: LockedTenantPurge.cs
-// Removes the workflow, run, approval and asset rows a test left in a LOCKED fixed tenant (Test Settings or Test Isolation), so the tenant is empty again for the next
+// Removes the workflow, run, approval, relational job, project connection link and asset rows a test left in a LOCKED fixed tenant (Test Settings or Test Isolation), so the tenant is empty again for the next
 // holder (queue step 16, owner 2026-11-29). FixedTestData.LockAsync resets a tenant's projects, memberships, quotas, settings and persona grants, but not these rows
 // (an immutable published version cannot be deleted by anybody, so the lock cannot promise to remove everything); a test that holds the lock and creates drafts, runs
 // and approval tasks calls PurgeAsync at the end (and at the start, to clear what a crashed holder left). Each statement runs on its own and a refusal (a guard
@@ -46,6 +46,9 @@ internal static class LockedTenantPurge
         "DELETE FROM studio.WorkflowLayouts WHERE TenantId = @T;",
         "DELETE v FROM registry.WorkflowVersions v JOIN registry.WorkflowDefinitions w ON w.WorkflowId = v.WorkflowId WHERE w.TenantId = @T;",
         "DELETE FROM registry.WorkflowDefinitions WHERE TenantId = @T;",
+        "DELETE FROM connectors.RelationalQueryTestPayloads WHERE TenantId = @T;",
+        "DELETE FROM connectors.RelationalIntrospectionJobs WHERE TenantId = @T;",
+        "DELETE FROM connectors.ProjectConnectionLinkOperations WHERE TenantId = @T;",
         "UPDATE connectors.ProjectConnectionLinks SET ApprovedRevisionId = NULL WHERE TenantId = @T AND ApprovedRevisionId IS NOT NULL;",
         "DELETE FROM connectors.ProjectConnectionLinkRevisions WHERE TenantId = @T;",
         "DELETE FROM connectors.ProjectConnectionLinks WHERE TenantId = @T;",

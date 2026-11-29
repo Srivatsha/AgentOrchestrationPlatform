@@ -163,7 +163,7 @@ COMMIT;
 -- 2. Restore the quota row and the tenant name, remove the tenant's LLM tenant settings row, its tenant agent settings row (agents.TenantAgentSettings), its
 --    provider keys, its LLM routes and its connection test requests (no row means the defaults).
 -- 3. Restore the fixed users of this tenant (display name) and make their memberships and persona grants exactly the fixed set; remove any other persona grant
---    or membership in the tenant.
+--    or membership in the tenant. Memberships are restored BEFORE the persona grants (a grant needs its membership: a test that deleted one would otherwise wedge the reset).
 DELETE FROM llm.ProjectProviderKeys WHERE TenantId = @TenantId;
 DELETE FROM llm.TenantProviderKeys WHERE TenantId = @TenantId;
 DELETE e FROM llm.RouteChainEntries e JOIN llm.Routes r ON r.RouteId = e.RouteId WHERE r.TenantId = @TenantId;
@@ -196,16 +196,16 @@ DELETE t FROM tenancy.TenantUserRoles t
 WHERE t.TenantId = @TenantId
   AND NOT EXISTS (SELECT 1 FROM @UserRoles ur JOIN tenancy.Roles r ON r.Name = ur.Persona
                   WHERE ur.TenantId = t.TenantId AND ur.UserId = t.UserId AND r.RoleId = t.RoleId);
-INSERT tenancy.TenantUserRoles (TenantId, UserId, RoleId)
-SELECT ur.TenantId, ur.UserId, r.RoleId FROM @UserRoles ur JOIN tenancy.Roles r ON r.Name = ur.Persona
-WHERE ur.TenantId = @TenantId
-  AND NOT EXISTS (SELECT 1 FROM tenancy.TenantUserRoles t WHERE t.TenantId = ur.TenantId AND t.UserId = ur.UserId AND t.RoleId = r.RoleId);
-
 DELETE t FROM tenancy.TenantUsers t
 WHERE t.TenantId = @TenantId AND NOT EXISTS (SELECT 1 FROM @Users u WHERE u.TenantId = t.TenantId AND u.UserId = t.UserId);
 INSERT tenancy.TenantUsers (TenantId, UserId, JoinedAt)
 SELECT u.TenantId, u.UserId, SYSUTCDATETIME() FROM @Users u
 WHERE u.TenantId = @TenantId AND NOT EXISTS (SELECT 1 FROM tenancy.TenantUsers t WHERE t.TenantId = u.TenantId AND t.UserId = u.UserId);
+
+INSERT tenancy.TenantUserRoles (TenantId, UserId, RoleId)
+SELECT ur.TenantId, ur.UserId, r.RoleId FROM @UserRoles ur JOIN tenancy.Roles r ON r.Name = ur.Persona
+WHERE ur.TenantId = @TenantId
+  AND NOT EXISTS (SELECT 1 FROM tenancy.TenantUserRoles t WHERE t.TenantId = ur.TenantId AND t.UserId = ur.UserId AND t.RoleId = r.RoleId);
 COMMIT;
 
 -- @@SECTION sweep-list

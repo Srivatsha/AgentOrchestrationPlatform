@@ -26,11 +26,12 @@ internal static class ProjectLinkTestSupport
     /// <summary>The Published definition version each test connection's definition has (a tool that pins a connection must pin one).</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, Guid> DefinitionVersions = new();
 
-    /// <summary>Creates a tenant, two users and two projects.</summary>
+    /// <summary>Takes a fixed tenant (Test Main by default), two fixed users and creates two uniquely named projects (removed by id when the test process ends).</summary>
+    /// <param name="inTenant">The fixed tenant: null for Test Main, or the held Test Settings tenant for a class that holds it.</param>
     /// <returns>The world.</returns>
-    public static async Task<LinkWorld> NewWorldAsync()
+    public static async Task<LinkWorld> NewWorldAsync(Guid? inTenant = null)
     {
-        var f = await NewFixtureAsync();
+        var f = await NewFixtureAsync(inTenant);
         return new LinkWorld(f.TenantId, f.Maker, f.Checker, await CreateProjectAsync(f.TenantId, f.Maker), await CreateProjectAsync(f.TenantId, f.Maker));
     }
 
@@ -150,7 +151,8 @@ internal static class ProjectLinkTestSupport
     {
         var agentId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
-        await ExecAsync("INSERT INTO agents.Agents (AgentId, TenantId, Name, OwnerUserId) VALUES (@A, @T, @N, @U);", ("@A", agentId), ("@T", w.TenantId), ("@N", "agent-" + agentId.ToString("N")), ("@U", w.Maker));
+        await ExecAsync("INSERT INTO agents.Agents (AgentId, TenantId, Name, OwnerUserId) VALUES (@A, @T, @N, @U);", ("@A", agentId), ("@T", w.TenantId), ("@N", FixedTestData.UniqueName("agent")), ("@U", w.Maker));
+        TrackAgent(agentId);
         await ExecAsync(
             "INSERT INTO agents.AgentVersions (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, MaxIterations, MaxContextTokens, AuthoredBy) VALUES (@V, @A, 1, 'Draft', 'x', 5, 1000, @U);",
             ("@V", versionId), ("@A", agentId), ("@U", w.Maker));
@@ -188,7 +190,7 @@ internal static class ProjectLinkTestSupport
         var workflowId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         await ExecAsync("INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, CreatedBy, ProjectId) VALUES (@W, @T, @N, @U, @P);",
-            ("@W", workflowId), ("@T", w.TenantId), ("@N", "wf-" + workflowId.ToString("N")), ("@U", w.Maker), ("@P", projectId));
+            ("@W", workflowId), ("@T", w.TenantId), ("@N", FixedTestData.UniqueName("wf")), ("@U", w.Maker), ("@P", projectId));
         await ExecAsync("INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId) VALUES (@V, @W, 1, @G, 0x00, 'Draft', @U);",
             ("@V", versionId), ("@W", workflowId), ("@G", graph is null ? "{}" : GraphDocumentJsonMapper.ToJson(graph)), ("@U", w.Maker));
         if (status != "Draft")
@@ -229,7 +231,7 @@ internal static class ProjectLinkTestSupport
     public static Task NewIntakeAsync(LinkWorld w, Guid projectId, Guid connectionId) =>
         ExecAsync(
             "INSERT INTO intake.Intakes (TenantId, ProjectId, ConnectionId, Name, Folder, ProcessedAction, TargetKind, TargetWorkflowId, CreatedBy) VALUES (@T, @P, @C, @N, N'INBOX', N'Keyword', N'Workflow', NEWID(), @U);",
-            ("@T", w.TenantId), ("@P", projectId), ("@C", connectionId), ("@N", "intake-" + Guid.NewGuid().ToString("N")), ("@U", w.Maker));
+            ("@T", w.TenantId), ("@P", projectId), ("@C", connectionId), ("@N", FixedTestData.UniqueName("intake")), ("@U", w.Maker));
 
     /// <summary>Locates a migration script in the repository by its file prefix.</summary>
     /// <param name="prefix">For example "0070_".</param>

@@ -11,7 +11,7 @@
 //   * UniqueName: a "tst-" prefixed unique name for projects and other named rows (the sweep finds them by the prefix).
 //   * CreateScope: a per-test scope that creates projects and memberships and removes every row it tracked, by id, when disposed.
 //   * SweepAsync: removes test-prefixed projects older than one hour in the three test tenants, cancels runs left active for over an hour in them and in Acme Corp, and removes
-//     any LLM provider key and route of Test Main (which must hold none: tests that set provider keys or routes use a locked serialized tenant).
+//     any LLM provider key and route, agent tool-call settings row and artifact retention row of Test Main (which must hold none: tests that set provider keys, routes or tenant settings use a locked serialized tenant).
 // Seeding writes nothing to the audit chain: it is plain SQL into tenancy.*, which carries no audit trigger (audit rows come from IAuditWriter in application code).
 // Tests must not log through this file (it has no logger); failures are thrown or recorded in Scope.CleanupFailures.
 
@@ -294,13 +294,13 @@ internal static class FixedTestData
     /// <param name="connection">An open connection.</param>
     /// <param name="cancellationToken">Cancels the command.</param>
     /// <returns>A task that completes when the delete has run (a SqlException is ignored: the next process sweeps again).</returns>
-    /// <remarks>Steps: 1. Delete Test Main's project keys, tenant keys, route chain entries and routes. 2. Ignore a refusal.</remarks>
+    /// <remarks>Steps: 1. Delete Test Main's tenant agent settings row (a tenant maximum of tool calls lowers every agent draft of the tenant), its artifact retention row (one per tenant), project keys, tenant keys, route chain entries and routes. 2. Ignore a refusal.</remarks>
     private static async Task RemoveMainProviderKeysAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
         try
         {
             await using var command = connection.CreateCommand();
-            command.CommandText = "DELETE FROM llm.ProjectProviderKeys WHERE TenantId = @Main; DELETE FROM llm.TenantProviderKeys WHERE TenantId = @Main; "
+            command.CommandText = "DELETE FROM agents.TenantAgentSettings WHERE TenantId = @Main; DELETE FROM artifacts.TenantArtifactSettings WHERE TenantId = @Main; DELETE FROM llm.ProjectProviderKeys WHERE TenantId = @Main; DELETE FROM llm.TenantProviderKeys WHERE TenantId = @Main; "
                 + "DELETE e FROM llm.RouteChainEntries e JOIN llm.Routes r ON r.RouteId = e.RouteId WHERE r.TenantId = @Main; DELETE FROM llm.Routes WHERE TenantId = @Main;";
             command.Parameters.AddWithValue("@Main", TestMain);
             command.CommandTimeout = 60;
@@ -585,6 +585,8 @@ internal static class FixedTestData
 
         private readonly List<Guid> _projects = new();
 
+        private readonly object _gate = new();
+
         /// <summary>Failures met while removing rows (a failed removal never fails the test, the sweep retries it an hour later).</summary>
         public List<string> CleanupFailures { get; } = new();
 
@@ -628,7 +630,11 @@ internal static class FixedTestData
             }
 
             await transaction.CommitAsync().ConfigureAwait(false);
-            _projects.Add(projectId);
+            lock (_gate)
+            {
+                _projects.Add(projectId);
+            }
+
             return projectId;
         }
 
@@ -644,7 +650,21 @@ internal static class FixedTestData
                 throw new ArgumentException("Table must be schema.Table and the column a plain identifier.");
             }
 
-            _rows.Add((table, idColumn, id));
+            lock (_gate)
+            {
+                _rows.Add((table, idColumn, id));
+            }
+        }
+
+        /// <summary>Tracks a project the test inserted itself, so it is removed (memberships first) when the scope is disposed; safe to call from tests running in parallel.</summary>
+        /// <param name="projectId">The project id.</param>
+        /// <remarks>Steps: 1. Remember the id under the scope's lock. 2. <see cref="DisposeAsync"/> deletes it with its memberships in one transaction.</remarks>
+        public void TrackProject(Guid projectId)
+        {
+            lock (_gate)
+            {
+                _projects.Add(projectId);
+            }
         }
 
         /// <summary>Removes tracked rows (newest first), then created projects with their memberships, each in its own statement or transaction.</summary>
@@ -653,9 +673,17 @@ internal static class FixedTestData
         public async ValueTask DisposeAsync()
         {
             await using var connection = await OpenAsync(CancellationToken.None).ConfigureAwait(false);
-            for (var i = _rows.Count - 1; i >= 0; i--)
+            List<(string Table, string Column, Guid Id)> rows;
+            List<Guid> projects;
+            lock (_gate)
             {
-                var (table, column, id) = _rows[i];
+                rows = _rows.ToList();
+                projects = _projects.ToList();
+            }
+
+            for (var i = rows.Count - 1; i >= 0; i--)
+            {
+                var (table, column, id) = rows[i];
                 try
                 {
                     await using var command = connection.CreateCommand();
@@ -669,7 +697,7 @@ internal static class FixedTestData
                 }
             }
 
-            foreach (var projectId in _projects)
+            foreach (var projectId in projects)
             {
                 if (!await TryDeleteProjectAsync(connection, projectId, CancellationToken.None).ConfigureAwait(false))
                 {

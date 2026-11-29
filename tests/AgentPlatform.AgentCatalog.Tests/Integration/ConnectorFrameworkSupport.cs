@@ -21,10 +21,14 @@ internal static class ConnectorFrameworkSupport
     /// <summary>A 64-character lower-case hex string standing in for a manifest hash.</summary>
     public static readonly string Sha = new('a', 64);
 
-    /// <summary>Creates a tenant and two users.</summary>
+    /// <summary>Takes a fixed tenant (Test Main by default) and two fixed users.</summary>
+    /// <param name="inTenant">The fixed tenant to use: null for Test Main, <see cref="FixedTestData.AcmeCorp"/> for a foreign tenant that only probes, or <see cref="FixedTestData.TestSettings"/> when the caller holds its lock and the tenant keeps durable rows.</param>
     /// <returns>The fixture.</returns>
-    public static async Task<ConnectorFixture> NewFixtureAsync() =>
-        new(await CreateTenantAsync(), await CreateUserAsync(), await CreateUserAsync());
+    public static async Task<ConnectorFixture> NewFixtureAsync(Guid? inTenant = null)
+    {
+        var tenant = await TenantAsync(inTenant);
+        return new(tenant, UserFor(tenant, 0), UserFor(tenant, 1));
+    }
 
     /// <summary>Runs a statement that must be refused and returns the SQL error.</summary>
     /// <param name="sql">The parameterized statement.</param>
@@ -42,7 +46,7 @@ internal static class ConnectorFrameworkSupport
         var id = Guid.NewGuid();
         await ExecAsync(
             "INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, N'HttpApi', N'generic', N'Test definition', N'globe', @U);",
-            ("@D", id), ("@T", tenantId), ("@K", "d" + id.ToString("N")[..12]), ("@U", createdBy));
+            ("@D", id), ("@T", tenantId), ("@K", FixedTestData.UniqueName("d")), ("@U", createdBy));
         return id;
     }
 
@@ -91,7 +95,7 @@ internal static class ConnectorFrameworkSupport
         var id = Guid.NewGuid();
         await ExecAsync(
             "INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
-            ("@C", id), ("@T", tenantId), ("@D", definitionId), ("@N", "conn-" + id.ToString("N")), ("@U", createdBy));
+            ("@C", id), ("@T", tenantId), ("@D", definitionId), ("@N", FixedTestData.UniqueName("conn")), ("@U", createdBy));
         return id;
     }
 
@@ -145,7 +149,8 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     public static async Task<Guid> NewToolAsync(Guid tenantId)
     {
         var id = Guid.NewGuid();
-        await ExecAsync("INSERT INTO agents.Tools (ToolId, TenantId, Name, Description) VALUES (@I, @T, @N, N'a tool');", ("@I", id), ("@T", tenantId), ("@N", "t" + id.ToString("N")[..20]));
+        await ExecAsync("INSERT INTO agents.Tools (ToolId, TenantId, Name, Description) VALUES (@I, @T, @N, N'a tool');", ("@I", id), ("@T", tenantId), ("@N", FixedTestData.UniqueName("t")));
+        TrackTool(id);
         return id;
     }
 
@@ -183,9 +188,13 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         var workflowId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         var runId = Guid.NewGuid();
-        await ExecAsync("INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, CreatedBy) VALUES (@W, @T, @N, @U);", ("@W", workflowId), ("@T", tenantId), ("@N", "wf-" + workflowId.ToString("N")), ("@U", userId));
+        await ExecAsync("INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, CreatedBy) VALUES (@W, @T, @N, @U);", ("@W", workflowId), ("@T", tenantId), ("@N", FixedTestData.UniqueName("wf")), ("@U", userId));
         await ExecAsync("INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId) VALUES (@V, @W, 1, '{}', 0x00, 'Draft', @U);", ("@V", versionId), ("@W", workflowId), ("@U", userId));
         await ExecAsync("INSERT INTO execution.RunHistory (RunId, TenantId, WorkflowVersionId, Status, DtfInstanceId, StartedAt) VALUES (@R, @T, @V, 'Running', @D, SYSUTCDATETIME());", ("@R", runId), ("@T", tenantId), ("@V", versionId), ("@D", "cfw-test-" + runId.ToString("N")));
+        // Removed by id when the test process ends, newest first (an artifact that refers to the run is removed before it; a row SQL still protects stays, with its "tst-" workflow name).
+        TrackCleanup("DELETE FROM registry.WorkflowDefinitions WHERE WorkflowId = @W;", ("@W", workflowId));
+        TrackCleanup("DELETE FROM registry.WorkflowVersions WHERE WorkflowVersionId = @V;", ("@V", versionId));
+        TrackCleanup("DELETE FROM execution.RunHistory WHERE RunId = @R;", ("@R", runId));
         return runId;
     }
 
@@ -200,6 +209,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         await ExecAsync(
             "INSERT INTO artifacts.Artifacts (ArtifactId, TenantId, ProjectId, RunId, NodeKey, SizeBytes, RecordCount, ExpiresAt) VALUES (@A, @T, @P, @R, NEWID(), 1000, 10, DATEADD(DAY, 30, SYSUTCDATETIME()));",
             ("@A", id), ("@T", tenantId), ("@P", projectId), ("@R", runId));
+        TrackCleanup("DELETE FROM artifacts.Artifacts WHERE ArtifactId = @A;", ("@A", id));
         return id;
     }
 
