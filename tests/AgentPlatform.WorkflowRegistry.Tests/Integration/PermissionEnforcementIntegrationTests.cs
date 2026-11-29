@@ -68,16 +68,13 @@ public sealed class PermissionEnforcementIntegrationTests : IClassFixture<Permis
         _factory = factory;
     }
 
-    /// <summary>Seeds a throwaway tenant, one user per persona plus one with none, and a workflow with an Admin-authored draft.</summary>
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Holds Test Settings (persona grants stripped), hands one fixed user to each persona plus one with none, and seeds a workflow with an Admin-authored draft.</summary>
     public async Task InitializeAsync()
     {
-        _tenantId = Guid.NewGuid();
-        await using (var connection = new SqlConnection(TestSupport.ConnectionString))
-        {
-            await connection.OpenAsync();
-            await ExecuteAsync(connection, "INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion) VALUES (@T, @N, 'US'); INSERT INTO tenancy.TenantQuotas (TenantId) VALUES (@T);",
-                ("@T", _tenantId), ("@N", $"RegistryPerm {_tenantId:N}"));
-        }
+        _hold = await TestTenantHold.AcquireAsync();
+        _tenantId = FixedTestData.TestSettings;
 
         foreach (var persona in AllPersonas.Append(None))
         {
@@ -91,8 +88,8 @@ public sealed class PermissionEnforcementIntegrationTests : IClassFixture<Permis
         _adminDraftVersionId = await SaveDraftAsync(admin, _workflowId, authorIdInBody: _user["Viewer"]);
     }
 
-    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the tenant hold, which purges the workflows and versions this test made and whose reset restores the persona grants.</summary>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
 
     // ---- helpers -------------------------------------------------------------------------------
 
@@ -110,12 +107,7 @@ public sealed class PermissionEnforcementIntegrationTests : IClassFixture<Permis
 
     private async Task<Guid> CreateUserAsync(string? persona)
     {
-        var userId = Guid.NewGuid();
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
-        await ExecuteAsync(connection,
-            "INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@U, @E, @S, @D); INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@T, @U);",
-            ("@U", userId), ("@E", $"{userId:N}@registry.perm.tests.local"), ("@S", $"registry-perm-{userId:N}"), ("@D", $"Perm {persona ?? "None"}"), ("@T", _tenantId));
+        var userId = _hold.NextUser(_tenantId);
         if (persona is not null)
         {
             await GrantAsync(userId, persona);
@@ -124,7 +116,7 @@ public sealed class PermissionEnforcementIntegrationTests : IClassFixture<Permis
         return userId;
     }
 
-    /// <summary>Replaces the user's persona in the test tenant (the persona change under test).</summary>
+    /// <summary>Replaces the user's persona in the held test tenant (the persona change under test; the lock's reset restores the fixed grants).</summary>
     private async Task GrantAsync(Guid userId, string persona)
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);

@@ -28,16 +28,14 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
     private Guid _workflowId;
     private Guid _secondUserId;
 
-    /// <summary>Creates a fresh workflow and a second real user.</summary>
+    /// <summary>Creates a fresh workflow; the second user is the fixed Test Main Checker (nothing is inserted).</summary>
     public async Task InitializeAsync()
     {
         _workflowId = Guid.NewGuid();
-        _secondUserId = Guid.NewGuid();
+        await FixedTestData.EnsureAsync();
+        _secondUserId = FixedTestData.Users.MainChecker;
 
         await using var context = TestSupport.BuildContext();
-        await context.Database.ExecuteSqlInterpolatedAsync($@"
-            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
-            VALUES ({_secondUserId}, {$"vh-{_secondUserId:N}@agentplatform.local"}, {$"vh-idp|{_secondUserId:N}"}, 'VH Reviewer', SYSUTCDATETIME())");
 
         context.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
         {
@@ -61,8 +59,6 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
 
         context.WorkflowDefinitions.RemoveRange(context.WorkflowDefinitions.Where(d => d.WorkflowId == _workflowId));
         await context.SaveChangesAsync();
-
-        await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Users WHERE UserId = {_secondUserId}");
     }
 
     /// <summary>A minimal graph whose tag makes each version's content distinct.</summary>

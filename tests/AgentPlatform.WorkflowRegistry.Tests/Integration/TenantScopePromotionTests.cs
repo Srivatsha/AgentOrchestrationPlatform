@@ -25,17 +25,14 @@ namespace AgentPlatform.WorkflowRegistry.Tests.Integration;
 public sealed class TenantScopePromotionTests : IAsyncLifetime
 {
     private readonly Guid _workflowId = Guid.NewGuid();
-    private readonly Guid _approverId = Guid.NewGuid();
+    private readonly Guid _approverId = FixedTestData.Users.MainChecker;
     private readonly List<(Guid Tenant, string Scope)> _scopeRows = new();
-    private readonly List<Guid> _extraTenants = new();
 
-    /// <summary>Creates the workflow definition and the approver user.</summary>
+    /// <summary>Creates the workflow definition (the approver is the fixed Test Main Checker; "another tenant" is Acme Corp).</summary>
     public async Task InitializeAsync()
     {
+        await FixedTestData.EnsureAsync();
         await using var context = TestSupport.BuildContext();
-        await context.Database.ExecuteSqlInterpolatedAsync($@"
-            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
-            VALUES ({_approverId}, {$"it-{_approverId:N}@agentplatform.local"}, {$"it-idp|{_approverId:N}"}, 'IT Approver', SYSUTCDATETIME())");
         context.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
         {
             WorkflowId = _workflowId,
@@ -65,12 +62,6 @@ public sealed class TenantScopePromotionTests : IAsyncLifetime
             await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM security.TenantCredentialScopes WHERE TenantId = {tenant} AND ScopeName = {scope}");
         }
 
-        foreach (var tenant in _extraTenants)
-        {
-            await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Tenants WHERE TenantId = {tenant}");
-        }
-
-        await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Users WHERE UserId = {_approverId}");
     }
 
     private async Task RegisterScopeAsync(Guid tenant, string scope)
@@ -81,14 +72,8 @@ public sealed class TenantScopePromotionTests : IAsyncLifetime
         _scopeRows.Add((tenant, scope));
     }
 
-    private async Task<Guid> NewOtherTenantAsync()
-    {
-        var tenant = Guid.NewGuid();
-        await using var context = TestSupport.BuildContext();
-        await context.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion) VALUES ({tenant}, {"TenantScopePromotion " + tenant:N}, 'US')");
-        _extraTenants.Add(tenant);
-        return tenant;
-    }
+    /// <summary>Returns Acme Corp, the fixed other tenant (the scope names are unique per run, so nothing collides; the scope rows are removed in DisposeAsync).</summary>
+    private static Task<Guid> NewOtherTenantAsync() => Task.FromResult(FixedTestData.AcmeCorp);
 
     private async Task<(WorkflowVersionId Version, IAgentPinResolver Resolver)> DraftWithBrowserToolAsync(WorkflowRegistryDbContext context, string scope)
     {
