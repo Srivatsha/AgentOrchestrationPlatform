@@ -24,7 +24,8 @@ public sealed class QueueItemRecordConfiguration : IEntityTypeConfiguration<Queu
     /// <param name="builder">The builder for <see cref="QueueItemRecord"/>.</param>
     public void Configure(EntityTypeBuilder<QueueItemRecord> builder)
     {
-        builder.ToTable("QueueItems", "queues");
+        // The table carries the write-once trigger of migration 0077; declaring it makes EF use OUTPUT ... INTO for any generated value, which a table with a trigger requires.
+        builder.ToTable("QueueItems", "queues", table => table.HasTrigger("TR_QueueItems_InputMetadataImmutable"));
         builder.HasKey(x => x.ItemId);
         builder.Property(x => x.ItemId).ValueGeneratedNever();
 
@@ -38,7 +39,7 @@ public sealed class QueueItemRecordConfiguration : IEntityTypeConfiguration<Queu
         builder.Property(x => x.AddedByNodeKey).HasMaxLength(300);
 
         // InputMetadata is written once, when the item is added. EF never writes it again: an UPDATE built by SaveChanges leaves it out even if the tracked value was changed.
-        // (There is no database trigger: it would break UPDATE ... OUTPUT in the claim path of builds without OUTPUT INTO. See migration 0076 and docs/queue-dispatch.md.)
+        // (The database also refuses the change with the trigger of migration 0077, once applied. See docs/queue-dispatch.md.)
         builder.Property(x => x.InputMetadata).Metadata.SetAfterSaveBehavior(Microsoft.EntityFrameworkCore.Metadata.PropertySaveBehavior.Ignore);
 
         builder.HasIndex(x => new { x.QueueId, x.StatusId, x.Priority, x.CreatedAt }).HasDatabaseName("IX_QueueItems_Claimable");

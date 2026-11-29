@@ -1,8 +1,8 @@
 // File: QueueItemJsonColumnsIntegrationTests.cs
 // Real-database proof of migration 0076 and what is built on it (build-queue-dispatch, owner decisions of 2026-11-28), on the shared test database:
-//   - the migration objects exist (InputMetadata, AttemptsData, the three CHECK constraints, and no trigger on the table);
+//   - the migration objects exist (InputMetadata, AttemptsData, the three CHECK constraints, and no trigger on the table other than the write-once trigger of migration 0077);
 //   - each JSON column refuses text that is not JSON and text over its cap; a NULL is always allowed;
-//   - InputMetadata is write-once without a trigger: a claim and a completion leave it byte-identical, and an EF update never writes it;
+//   - InputMetadata is write-once in code (and, once 0077 is applied, in the database: see QueueItemInputMetadataTriggerTests): a claim and a completion leave it byte-identical, and an EF update never writes it;
 //   - FailClaimAsync with allowRetry false ends the item Failed even with retries left and stores the attempt's OutputData; with allowRetry true it retries as before;
 //   - the item list shows the new pieces (source, run, attempts summary, category, reason, message, output), filters by category, and the item detail adds the attempts; an unreachable item is the same
 //     QueueItemNotFoundException;
@@ -96,7 +96,7 @@ public sealed class QueueItemJsonColumnsIntegrationTests : IAsyncLifetime
 
     // ---------------------------------------------------------------- migration objects
 
-    /// <summary>Migration 0076 added the two columns and the three CHECK constraints, and left no trigger on the table.</summary>
+    /// <summary>Migration 0076 added the two columns and the three CHECK constraints, and left no trigger on the table other than the write-once one of 0077 (present only once 0077 is applied).</summary>
     [Fact]
     public async Task Migration_ObjectsExist()
     {
@@ -104,7 +104,7 @@ public sealed class QueueItemJsonColumnsIntegrationTests : IAsyncLifetime
         await connection.OpenAsync();
         Assert.Equal(2, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('queues.QueueItems') AND name IN ('InputMetadata', 'AttemptsData');"));
         Assert.Equal(3, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID('queues.QueueItems') AND name IN ('CK_QueueItems_InputMetadata', 'CK_QueueItems_AttemptsData', 'CK_QueueItems_OutputData');"));
-        Assert.Equal(0, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM sys.triggers WHERE parent_id = OBJECT_ID('queues.QueueItems');"));
+        Assert.Equal(0, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM sys.triggers WHERE parent_id = OBJECT_ID('queues.QueueItems') AND name <> 'TR_QueueItems_InputMetadataImmutable';"));
         Assert.Equal(1, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM dbo.SchemaMigrationsJournal WHERE ScriptName LIKE '%0076_Queues_ItemMetadataAttemptsOutput%';"));
         Assert.Equal(0, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM queues.QueueItems WHERE OutputData IS NOT NULL AND ISJSON(OutputData) = 0;"));
     }
@@ -143,14 +143,14 @@ public sealed class QueueItemJsonColumnsIntegrationTests : IAsyncLifetime
 
     // ---------------------------------------------------------------- InputMetadata is write-once (no trigger; enforced in code)
 
-    /// <summary>There is no trigger on queues.QueueItems (it would break UPDATE ... OUTPUT); the claim, the sweep and a status change work and InputMetadata stays as it was added.</summary>
+    /// <summary>The claim, the sweep and a status change work (with or without the write-once trigger of 0077, which needs OUTPUT ... INTO) and InputMetadata stays as it was added.</summary>
     /// <remarks>Steps: seed an item with InputMetadata, claim it twice (the second claim finds nothing), complete it through the consumer, and compare InputMetadata byte for byte.</remarks>
     [Fact]
-    public async Task ClaimAndComplete_LeaveInputMetadataByteIdentical_AndNoTriggerExists()
+    public async Task ClaimAndComplete_LeaveInputMetadataByteIdentical()
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
-        Assert.Equal(0, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM sys.triggers WHERE parent_id = OBJECT_ID('queues.QueueItems');"));
+        Assert.Equal(0, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM sys.triggers WHERE parent_id = OBJECT_ID('queues.QueueItems') AND name <> 'TR_QueueItems_InputMetadataImmutable';"));
 
         var queue = await NewQueueAsync(connection, DevTenant);
         var item = await TestSupport.SeedQueueItemAsync(connection, queue);

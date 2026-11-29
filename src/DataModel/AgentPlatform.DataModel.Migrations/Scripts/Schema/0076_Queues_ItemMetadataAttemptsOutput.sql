@@ -60,7 +60,8 @@ IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_QueueItems_
 GO
 
 -- No trigger on queues.QueueItems: a trigger on this table makes SQL Server refuse "UPDATE ... OUTPUT" (without INTO), error 334, which breaks the claim path of any build that
--- lacks OUTPUT ... INTO. Write-once InputMetadata is enforced in code instead (INSERT paths only, EF after-save behaviour Ignore, and a source-scanning test).
+-- lacks OUTPUT ... INTO. Write-once InputMetadata is enforced in code (INSERT paths only, EF after-save behaviour Ignore, and a source-scanning test). Migration 0077 (owner decision
+-- 2026-11-29) restores the trigger, once every UPDATE ... OUTPUT on the table uses OUTPUT ... INTO.
 -- This drop cleans any database that received an earlier version of this script that created the trigger.
 DROP TRIGGER IF EXISTS queues.TR_QueueItems_InputMetadataImmutable;
 GO
