@@ -8,7 +8,7 @@
     Safety (all checked before anything is read or written):
       - The database must be exactly AgentPlatformOwnerTest and the server must be local ('.', 'localhost', '(local)', 127.0.0.1, or the machine name,
         with or without an instance name). Any other database or server is refused. AgentPlatformDev is never touched. Windows authentication only.
-      - The two dev seed tenants (ids 11111111-1111-1111-1111-...) and everything in them are always kept.
+      - The two dev seed tenants (ids 11111111-1111-1111-1111-...) and the three fixed test tenants (ids 33333333-3333-3333-3333-..., tests/Shared/FixedTestData.sql) and everything in them are always kept; fixed test users (ids 44444444-4444-4444-4444-...) are kept too.
       - Tenants younger than -MinAgeMinutes (default 60) are kept, so a test run in progress on the same database is not cut under.
         Do not run -Apply while another suite is running against OwnerTest.
       - It never creates or drops a database, and never alters a constraint or turns one off.
@@ -177,13 +177,13 @@ try {
     # plus orphan users (no membership at all, old enough, not a seed user). Orphans enter the same set, so the same "still referenced by a surviving row" test applies.
     Invoke-Sql $conn "CREATE TABLE #DoomedTenants (TenantId uniqueidentifier NOT NULL PRIMARY KEY);
         INSERT #DoomedTenants SELECT TenantId FROM tenancy.Tenants
-          WHERE TenantId NOT LIKE '11111111-1111-1111-1111-%' AND CreatedAt < DATEADD(MINUTE, -$MinAgeMinutes, SYSUTCDATETIME());
+          WHERE TenantId NOT LIKE '11111111-1111-1111-1111-%' AND TenantId NOT LIKE '33333333-3333-3333-3333-%' AND CreatedAt < DATEADD(MINUTE, -$MinAgeMinutes, SYSUTCDATETIME());
         CREATE TABLE #DoomedUsers (UserId uniqueidentifier NOT NULL PRIMARY KEY);
         INSERT #DoomedUsers SELECT DISTINCT tu.UserId FROM tenancy.TenantUsers tu JOIN #DoomedTenants d ON d.TenantId = tu.TenantId
           WHERE NOT EXISTS (SELECT 1 FROM tenancy.TenantUsers k WHERE k.UserId = tu.UserId AND k.TenantId NOT IN (SELECT TenantId FROM #DoomedTenants));
         CREATE TABLE #OrphanUsers (UserId uniqueidentifier NOT NULL PRIMARY KEY);
         INSERT #OrphanUsers SELECT u.UserId FROM tenancy.Users u
-          WHERE u.UserId NOT LIKE '22222222-2222-2222-2222-%' AND u.CreatedAt < DATEADD(MINUTE, -$MinAgeMinutes, SYSUTCDATETIME())
+          WHERE u.UserId NOT LIKE '22222222-2222-2222-2222-%' AND u.UserId NOT LIKE '44444444-4444-4444-4444-%' AND u.CreatedAt < DATEADD(MINUTE, -$MinAgeMinutes, SYSUTCDATETIME())
             AND NOT EXISTS (SELECT 1 FROM tenancy.TenantUsers k WHERE k.UserId = u.UserId);
         INSERT #DoomedUsers SELECT UserId FROM #OrphanUsers WHERE UserId NOT IN (SELECT UserId FROM #DoomedUsers);" | Out-Null
     $orphanCount = [int](Get-Scalar $conn 'SELECT COUNT(*) FROM #OrphanUsers')
