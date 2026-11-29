@@ -23,8 +23,11 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectorServiceSuppor
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Browser connections and browser tools through the real catalog services.</summary>
-public sealed class BrowserToolValidationTests
+public sealed class BrowserToolValidationTests : SettingsTenantTests
 {
+    /// <summary>The no-scope test builds a second world with its own Credential assets, so the class holds Test Isolation too (asset names are unique per tenant and project).</summary>
+    protected override bool WithOther => true;
+
     private const string Scope = "portal-login";
 
     private sealed record World(Guid TenantId, ConnectorActor Maker, ConnectorActor Checker, Actor Author, Actor Approver, Guid DefinitionId, Guid DefinitionVersionId, Guid ConnectionId, Guid RevisionId);
@@ -33,18 +36,18 @@ public sealed class BrowserToolValidationTests
     private static ConnectionRevisionContent Content(string? scope = Scope, string parameters = "{\"outboundHosts\":[\"cdn.example.test\"],\"sessionMode\":\"perRun\",\"acceptDownloads\":false,\"screenshotOnFailure\":true,\"trace\":false}") =>
         new("https://" + AllowedHost + "/start", parameters, scope is null ? null : "Browser", scope, null);
 
-    /// <summary>Creates a tenant with a published Browser definition and an active Browser connection (maker-checker), plus an author and an approver.</summary>
-    private static async Task<World> NewWorldAsync(string? scope = Scope)
+    /// <summary>Takes a held fixed tenant with a published Browser definition and an active Browser connection (maker-checker), plus an author and an approver.</summary>
+    private static async Task<World> NewWorldAsync(string? scope = Scope, Guid? inTenant = null)
     {
         await ConnectorCatalogTestSeed.EnsureBrowserOperationsAvailableAsync(ConnectionString);
-        var (tenant, maker, checker) = await NewTenantAsync();
+        var (tenant, maker, checker) = await NewTenantAsync(inTenant ?? HeldTenant);
         var created = await maker.Definitions.CreateAsync(new NewDefinition(NewKey(), BrowserDefinitionRules.EngineType, BrowserDefinitionRules.Provider, "Portal browser", "Test", "generic"), BrowserDefinitionRules.Manifest("Portal browser"), default);
         await checker.Definitions.PublishAsync(created.DefinitionVersionId, await TokenAsync(checker, created.DefinitionVersionId), default);
-        var connection = await maker.Connections.CreateAsync(created.DefinitionId, "browser-" + Guid.NewGuid().ToString("N")[..10], "A browser connection", Content(scope), default);
+        var connection = await maker.Connections.CreateAsync(created.DefinitionId, FixedTestData.UniqueName("browser"), "A browser connection", Content(scope), default);
         var revision = await checker.Connections.GetRevisionAsync(connection.RevisionId, default);
         await checker.Connections.ActivateRevisionAsync(connection.RevisionId, revision.RowVersion, default);
-        var author = ActAs(tenant, await CreateUserAsync(), AuthorCodes);
-        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
+        var author = ActAs(tenant, UserFor(tenant, 0), AuthorCodes);
+        var approver = ActAs(tenant, UserFor(tenant, 1), ApproverCodes);
         return new World(tenant, maker, checker, author, approver, created.DefinitionId, created.DefinitionVersionId, connection.ConnectionId, connection.RevisionId);
     }
 
@@ -55,7 +58,7 @@ public sealed class BrowserToolValidationTests
     /// <summary>Creates a tool and saves the draft as the author.</summary>
     private static async Task<(Guid ToolId, Guid VersionId)> SaveAsync(World w, ToolDraft draft)
     {
-        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "A browser tool."), default);
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("bt"), "A browser tool."), default);
         return (toolId, await w.Author.Tools.SaveDraftVersionAsync(toolId, draft, default));
     }
 
@@ -90,7 +93,7 @@ public sealed class BrowserToolValidationTests
     public async Task ToolWithoutConnectionRefusedAtSaveAndPublish()
     {
         var w = await NewWorldAsync();
-        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "No pin."), default);
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("bt"), "No pin."), default);
 
         var onSave = await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
             w.Author.Tools.SaveDraftVersionAsync(toolId, new ToolDraft("BrowserAutomation", "{}", "{}", ToolSideEffect.Write, null, null, "click"), default));
@@ -124,9 +127,9 @@ public sealed class BrowserToolValidationTests
         await CredentialAssetAsync(w.TenantId, null, "Portal login");
         await CredentialAssetAsync(w.TenantId, null, "Other scope login", scope: "another-scope");
         await ExecAsync("INSERT INTO assets.Assets (TenantId, ProjectId, Name, AssetTypeId, TextValue) VALUES (@T, NULL, N'Plain text', 1, N'not a credential');", ("@T", w.TenantId));
-        var otherProject = await CreateProjectAsync(w.TenantId, await CreateUserAsync());
+        var otherProject = await CreateProjectAsync(w.TenantId, UserFor(w.TenantId, 6));
         await CredentialAssetAsync(w.TenantId, otherProject, "Project login");
-        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "Secure text."), default);
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("bt"), "Secure text."), default);
 
         async Task<AgentCatalogValidationException> Refused(string key, string fixedJson) =>
             await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, Browser(w, key, fixedJson), default));
@@ -153,9 +156,9 @@ public sealed class BrowserToolValidationTests
         Assert.Equal(DefinitionStatus.Published, (await ReadAsync(w, versionId)).Status);
 
         // a connection with no scope cannot back a secure reference
-        var noScope = await NewWorldAsync(scope: null);
+        var noScope = await NewWorldAsync(scope: null, inTenant: HeldOtherTenant);
         await CredentialAssetAsync(noScope.TenantId, null, "Portal login");
-        var tool2 = await noScope.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "No scope."), default);
+        var tool2 = await noScope.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("bt"), "No scope."), default);
         var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
             noScope.Author.Tools.SaveDraftVersionAsync(tool2, Browser(noScope, "type_into", "{\"secureTextRef\":{\"credentialAsset\":\"Portal login\"}}"), default));
         Assert.Equal("SECURE_TEXT_SCOPE_MISMATCH", refused.Code);
@@ -166,7 +169,7 @@ public sealed class BrowserToolValidationTests
     public async Task ProjectToolReachesItsProjectAndSharedAssetsOnly()
     {
         var w = await NewWorldAsync();
-        var owner = await CreateUserAsync();
+        var owner = HeldUser(6);
         var (projectA, projectB) = (await CreateProjectAsync(w.TenantId, owner), await CreateProjectAsync(w.TenantId, owner));
         await CredentialAssetAsync(w.TenantId, null, "Shared login");
         await CredentialAssetAsync(w.TenantId, projectA, "A login");
@@ -176,7 +179,7 @@ public sealed class BrowserToolValidationTests
 
         async Task<string?> SaveCode(Guid? project, string asset)
         {
-            var tool = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(project, "bt_" + Guid.NewGuid().ToString("N")[..10], "Project tool."), default);
+            var tool = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(project, FixedTestData.UniqueName("bt"), "Project tool."), default);
             try
             {
                 await w.Author.Tools.SaveDraftVersionAsync(tool, Browser(w, "type_into", "{\"secureTextRef\":{\"credentialAsset\":\"" + asset + "\"}}"), default);
@@ -225,7 +228,7 @@ public sealed class BrowserToolValidationTests
     public async Task LiteralSecretsRefused()
     {
         var w = await NewWorldAsync();
-        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "Literal secrets."), default);
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("bt"), "Literal secrets."), default);
 
         async Task<AgentCatalogValidationException> Refused(string key, string fixedJson) =>
             await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, Browser(w, key, fixedJson), default));
@@ -244,7 +247,7 @@ public sealed class BrowserToolValidationTests
     {
         var w = await NewWorldAsync();
         var (toolId, versionId) = await SaveAsync(w, Browser(w, "click"));
-        var other = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "HttpApi row."), default);
+        var other = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("bt"), "HttpApi row."), default);
         var draft = await w.Author.Tools.SaveDraftVersionAsync(other, ToolDraft(), default);
 
         // an HttpApi row with the pin columns and a browser operation key is refused by the CHECK (547)

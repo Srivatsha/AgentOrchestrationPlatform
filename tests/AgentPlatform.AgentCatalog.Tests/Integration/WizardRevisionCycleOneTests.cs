@@ -28,7 +28,7 @@ public sealed partial class OwnedDefinitionLegacyRouteTests
     /// <summary>A tenant, a wizard-saved connection (so its definition is owned) and the manifest of its Draft version.</summary>
     private static async Task<(WizardActor Maker, WizardSaveResult Saved, string Manifest)> OwnedAsync()
     {
-        var (_, maker, _) = await NewTenantAsync();
+        var (_, maker, _) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
         var manifest = (await maker.Definitions.GetVersionAsync(saved.DefinitionVersionId!.Value, default)).ManifestJson;
         return (maker, saved, manifest);
@@ -93,8 +93,8 @@ public sealed partial class OwnedDefinitionLegacyRouteTests
     [Fact]
     public async Task UnownedDefinition_KeepsItsLegacyRoutes()
     {
-        var (_, maker, _) = await NewTenantAsync();
-        var created = await maker.Definitions.CreateAsync(new NewDefinition("legacy" + Guid.NewGuid().ToString("N")[..8], "HttpApi", "generic", "Legacy", "d", "http"), null, default);
+        var (_, maker, _) = await NewTenantAsync(HeldTenant);
+        var created = await maker.Definitions.CreateAsync(new NewDefinition(FixedTestData.UniqueName("legacy"), "HttpApi", "generic", "Legacy", "d", "http"), null, default);
         var manifest = (await maker.Definitions.GetVersionAsync(created.DefinitionVersionId, default)).ManifestJson;
 
         var versionId = await maker.Definitions.SaveDraftAsync(created.DefinitionId, manifest, default);
@@ -106,14 +106,14 @@ public sealed partial class OwnedDefinitionLegacyRouteTests
 }
 
 /// <summary>The list and submission view contracts the Console needs.</summary>
-public sealed class ConnectionContractTests
+public sealed class ConnectionContractTests : SettingsTenantTests
 {
     /// <summary>The list carries typeKey (rest-api), target (the base URL's host only: no path, no scheme, no credentials) and toolCount (tenant-wide tools pinned to the connection, archived ones excluded).</summary>
     [Fact]
     public async Task List_CarriesTypeTargetAndToolCount()
     {
         await ConnectorFrameworkSupport.EnsureDefinitionOperationAsync();
-        var (tenant, maker, checker) = await NewTenantAsync();
+        var (tenant, maker, checker) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(scope: "invoke", baseUrl: "https://api.example.test/v1/secret-looking-path", operations: new[] { Operation("list_vendors", "/vendors"), Operation("get_vendor", "/vendors/{id}") }), default);
         var before = (await maker.Connections.ListAsync(null, false, default)).Single(c => c.ConnectionId == saved.ConnectionId);
         Assert.Equal(("rest-api", "api.example.test", 0), (before.TypeKey, before.Target, before.ToolCount));
@@ -134,9 +134,9 @@ public sealed class ConnectionContractTests
         Assert.Contains("\"toolCount\":2", json, StringComparison.Ordinal);
         Assert.DoesNotContain("secret-looking-path", json, StringComparison.Ordinal);
 
-        // another tenant's tools never count
-        var (_, other, _) = await NewTenantAsync();
-        Assert.Empty((await other.Connections.ListAsync(null, false, default)));
+        // another tenant never sees this connection, so its tools never count
+        var (_, other, _) = await NewTenantAsync(FixedTestData.AcmeCorp);
+        Assert.DoesNotContain(await other.Connections.ListAsync(null, false, default), c => c.ConnectionId == saved.ConnectionId);
         Assert.Equal(tenant, maker.TenantId);
     }
 
@@ -159,30 +159,23 @@ public sealed class ConnectionContractTests
         Assert.Equal("db.example.test:1444/erp", ConnectionTypeKeys.DatabaseTarget("db.example.test", 1444, "erp"));
     }
 
-    /// <summary>Gives a user a display name and makes them a member of the tenant (the tenant users table).</summary>
-    private static async Task MakeMemberAsync(Guid tenantId, Guid userId, string displayName)
-    {
-        await ExecAsync("UPDATE tenancy.Users SET DisplayName = @N WHERE UserId = @U;", ("@N", displayName), ("@U", userId));
-        await ExecAsync("INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@T, @U);", ("@T", tenantId), ("@U", userId));
-    }
-
-    /// <summary>The submission view carries the submitter's and every contributor's display name beside the ids (same order, never an e-mail address); a person outside the tenant is "Unknown user".</summary>
+    /// <summary>The submission view carries the submitter's and every contributor's display name beside the ids (same order, never an e-mail address); a person outside the tenant is "Unknown user".
+    /// The fixed Test Main users are members with their fixed display names (read from the database), and the fixed Outsider user belongs to no tenant.</summary>
     [Fact]
     public async Task SubmissionView_CarriesDisplayNames()
     {
-        var (tenant, maker, checker) = await NewTenantAsync();
-        var editor = await AnotherAsync(maker, CheckerCodes);
-        await MakeMemberAsync(tenant, maker.UserId, "Maker Mia");
-        await MakeMemberAsync(tenant, checker.UserId, "Checker Chi");
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
+        var editor = ActAsWizard(maker.TenantId, FixedTestData.Users.Outsider, CheckerCodes, maker.Audit);
+        var makerName = await DisplayNameAsync(maker.UserId);
         var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
         await editor.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: (await maker.Connections.GetAsync(saved.ConnectionId, default)).Connection.Name), default); // editor is not a tenant member in the table
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
 
         var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
 
-        Assert.Equal("Maker Mia", view.SubmitterName);
+        Assert.Equal(makerName, view.SubmitterName);
         Assert.Equal(view.Contributors, view.ContributorNames!.Select(p => p.UserId).ToList());
-        Assert.Equal("Maker Mia", view.ContributorNames!.Single(p => p.UserId == maker.UserId).DisplayName);
+        Assert.Equal(makerName, view.ContributorNames!.Single(p => p.UserId == maker.UserId).DisplayName);
         Assert.Equal("Unknown user", view.ContributorNames!.Single(p => p.UserId == editor.UserId).DisplayName);
         Assert.DoesNotContain(view.ContributorNames!, p => p.DisplayName.Contains('@', StringComparison.Ordinal));
         Assert.Contains(maker.UserId, view.Contributors);
@@ -261,7 +254,7 @@ public class NoSchemaStoreProxy : System.Reflection.DispatchProxy
 }
 
 /// <summary>WA-F05, WA-F06, WA-F09 on the request side.</summary>
-public sealed class ConnectionTestRequestHardeningTests
+public sealed class ConnectionTestRequestHardeningTests : SettingsTenantTests
 {
     /// <summary>Builds a connection service over the given store and audit stand-ins for a maker.</summary>
     private static ConnectionService ServiceWith(WizardActor actor, IConnectionStore store, IConnectorTestAudit? testAudit, IConnectionWizardAudit? discovery) =>
@@ -271,7 +264,7 @@ public sealed class ConnectionTestRequestHardeningTests
     [Fact]
     public async Task TestRequest_WithUnreadableDefinition_IsRefused()
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
         var proxy = System.Reflection.DispatchProxy.Create<IConnectionStore, NoSchemaStoreProxy>();
         ((NoSchemaStoreProxy)(object)proxy).Inner = new SqlConnectionStore(ConnectionString);
@@ -291,7 +284,7 @@ public sealed class ConnectionTestRequestHardeningTests
     [InlineData("https://api.example.test/v1/vendors?api_key=abc123", "TEST_PATH_INVALID")]
     public async Task RefusedSampleRequest_WritesADeniedDiscoveryRecord(string url, string code)
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
 
         await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Connections.RequestConnectionTestAsync(saved.ConnectionId, new ConnectionTestRequest(null, "sampleRequest", null, null, url), default));
@@ -306,7 +299,7 @@ public sealed class ConnectionTestRequestHardeningTests
     [Fact]
     public async Task RefusedTestRequest_WritesNoDiscoveryRecord()
     {
-        var (_, maker, _) = await NewTenantAsync();
+        var (_, maker, _) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
 
         await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Connections.RequestConnectionTestAsync(saved.ConnectionId, new ConnectionTestRequest(null, "testRequest", "GET", "/vendors?api_key=abc"), default));
@@ -318,7 +311,7 @@ public sealed class ConnectionTestRequestHardeningTests
     [Fact]
     public async Task TestAudit_IsWrittenBeforeTheRow()
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
         var audit = new RowCheckingTestAudit();
         var service = ServiceWith(maker, new SqlConnectionStore(ConnectionString), audit, maker.Audit);
@@ -336,7 +329,7 @@ public sealed class ConnectionTestRequestHardeningTests
     [Fact]
     public async Task ImportAudit_IsWrittenBeforeTheRow()
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
         var audit = new JobCheckingWizardAudit();
         var guard = GuardFor(tenant, maker.UserId, MakerCodes);
         var service = new SpecImportService(new SqlSpecImportStore(ConnectionString), new SqlConnectionStore(ConnectionString), maker.Definitions, ConnectorServiceSupport.Policy, guard, NullLogger<SpecImportService>.Instance, audit);
@@ -350,7 +343,7 @@ public sealed class ConnectionTestRequestHardeningTests
 }
 
 /// <summary>WA-F08: the preview-only file import stores nothing.</summary>
-public sealed class FileImportPreviewTests
+public sealed class FileImportPreviewTests : SettingsTenantTests
 {
     /// <summary>The petstore OpenAPI fixture text.</summary>
     private static string Petstore() => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "petstore.openapi.json"));
@@ -363,7 +356,8 @@ public sealed class FileImportPreviewTests
     [Fact]
     public async Task OpenApiPreview_StoresNothing_AndIsAudited()
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
+        var before = await StoredAsync(tenant);
 
         var preview = await maker.Imports.PreviewFileAsync("openapi", Petstore(), default);
 
@@ -375,7 +369,7 @@ public sealed class FileImportPreviewTests
             Assert.Equal("HttpApi", manifest.RootElement.GetProperty("engine").GetString());
         }
 
-        Assert.Equal(0, await StoredAsync(tenant));
+        Assert.Equal(before, await StoredAsync(tenant)); // the held tenant keeps the durable rows of earlier tests, so "nothing stored" is "unchanged"
         var audit = Assert.Single(maker.Audit.Events, e => e.Action == WizardAuditAction.DiscoveryRequested && e.Outcome == WizardAuditOutcome.Granted);
         Assert.Equal(("ImportFile", null), (audit.Kind, audit.Host));
     }
@@ -384,7 +378,7 @@ public sealed class FileImportPreviewTests
     [Fact]
     public async Task ManifestPreview_StoresNothing()
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
         var manifest = (await maker.Definitions.GetVersionAsync(saved.DefinitionVersionId!.Value, default)).ManifestJson;
         var before = await StoredAsync(tenant);
@@ -403,13 +397,14 @@ public sealed class FileImportPreviewTests
     [InlineData("openapi", "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"w\"},\"paths\":{\"/a\":{\"post\":{\"responses\":{}}}}}", "MANIFEST_INVALID")]
     public async Task Refusals_AreCodedAndAudited(string format, string content, string code)
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
+        var before = await StoredAsync(tenant);
 
         var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(
             () => maker.Imports.PreviewFileAsync(format, content == "TOO_LARGE" ? new string('x', 2 * 1024 * 1024 + 1) : content, default));
 
         Assert.Equal(code, refused.Code);
-        Assert.Equal(0, await StoredAsync(tenant));
+        Assert.Equal(before, await StoredAsync(tenant));
         Assert.Contains(maker.Audit.Events, e => e.Action == WizardAuditAction.DiscoveryRequested && e.Outcome == WizardAuditOutcome.Denied && e.ReasonCode == code && e.Kind == "ImportFile");
     }
 
@@ -417,8 +412,8 @@ public sealed class FileImportPreviewTests
     [Fact]
     public async Task Preview_NeedsManage_AndAudit()
     {
-        var (_, maker, _) = await NewTenantAsync();
-        var viewer = ActAsWizard(maker.TenantId, await CreateUserAsync(), new[] { "agents.view" });
+        var (_, maker, _) = await NewTenantAsync(HeldTenant);
+        var viewer = ActAsWizard(maker.TenantId, UserFor(maker.TenantId, 6), new[] { "agents.view" });
 
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Imports.PreviewFileAsync("openapi", Petstore(), default));
         maker.Audit.FailRequired = true;
@@ -427,12 +422,12 @@ public sealed class FileImportPreviewTests
 }
 
 /// <summary>QA-A05: the boundaries of every rate limit.</summary>
-public sealed class RateLimitBoundaryTests
+public sealed class RateLimitBoundaryTests : SettingsTenantTests
 {
     /// <summary>A tenant with two makers and one saved connection.</summary>
     private static async Task<(WizardActor Maker, WizardActor Other, WizardSaveResult Saved)> ConnectionAsync()
     {
-        var (_, maker, _) = await NewTenantAsync();
+        var (_, maker, _) = await NewTenantAsync(HeldTenant);
         var other = await AnotherAsync(maker, MakerCodes);
         return (maker, other, await maker.Wizard.SaveDraftAsync(Save(), default));
     }

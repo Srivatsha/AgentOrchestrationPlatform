@@ -13,21 +13,25 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectorServiceSuppor
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Connections: revisions, maker-checker activation, validation, kill switch, tests, isolation.</summary>
-public sealed class ConnectionServiceTests
+public sealed class ConnectionServiceTests : SettingsTenantTests
 {
+    /// <summary>The per-tenant duplicate-name test needs a second tenant that keeps durable rows, so this class holds Test Isolation too.</summary>
+    protected override bool WithOther => true;
+
     /// <summary>C18 (a): a connection PUT changes the name and description only; the service has no way to change a security field except through a revision.</summary>
     [Fact]
     public async Task Rename_ChangesNothingSecurityRelevant()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
         var (connectionId, revisionId) = await ActiveConnectionAsync(maker, checker, definitionId, "invoke");
         var before = await checker.Connections.GetRevisionAsync(revisionId, default);
 
-        await maker.Connections.UpdateDetailsAsync(connectionId, "renamed", "new text", default);
+        var renamed = FixedTestData.UniqueName("renamed");
+        await maker.Connections.UpdateDetailsAsync(connectionId, renamed, "new text", default);
 
         var detail = await checker.Connections.GetAsync(connectionId, default);
-        Assert.Equal(("renamed", "new text"), (detail.Connection.Name, detail.Connection.Description));
+        Assert.Equal((renamed, "new text"), (detail.Connection.Name, detail.Connection.Description));
         var after = await checker.Connections.GetRevisionAsync(revisionId, default);
         Assert.Equal((before.BaseUrl, before.ParametersJson, before.CredentialScopeName, before.MaxRecordsPerCall), (after.BaseUrl, after.ParametersJson, after.CredentialScopeName, after.MaxRecordsPerCall));
         Assert.Equal(revisionId, detail.Connection.ActiveRevisionId);
@@ -37,12 +41,12 @@ public sealed class ConnectionServiceTests
     [Fact]
     public async Task ActivationNeedsASecondPerson_AndSupersedesThePreviousRevision()
     {
-        var tenant = await CreateTenantAsync();
-        var author = ActAsConnector(tenant, await CreateUserAsync(), ConnectorAdminCodes);
-        var second = ActAsConnector(tenant, await CreateUserAsync(), ConnectorAdminCodes);
+        var tenant = await HeldTenantAsync();
+        var author = ActAsConnector(tenant, UserFor(tenant, 6), ConnectorAdminCodes);
+        var second = ActAsConnector(tenant, UserFor(tenant, 7), ConnectorAdminCodes);
         var (definitionId, _) = await PublishedDefinitionAsync(author, second);
 
-        var created = await author.Connections.CreateAsync(definitionId, "main-" + Guid.NewGuid().ToString("N")[..8], "d", Revision(), default);
+        var created = await author.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("main"), "d", Revision(), default);
         var first = await author.Connections.GetRevisionAsync(created.RevisionId, default);
         await Assert.ThrowsAsync<ConnectorMakerCheckerException>(() => author.Connections.ActivateRevisionAsync(created.RevisionId, first.RowVersion, default));
         Assert.Null((await author.Connections.GetAsync(created.ConnectionId, default)).Connection.ActiveRevisionId);
@@ -67,9 +71,9 @@ public sealed class ConnectionServiceTests
     [Fact]
     public async Task ActivationConcurrency()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
-        var created = await maker.Connections.CreateAsync(definitionId, "c-" + Guid.NewGuid().ToString("N")[..8], "", Revision(), default);
+        var created = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("c"), "", Revision(), default);
         var stale = (await checker.Connections.GetRevisionAsync(created.RevisionId, default)).RowVersion;
         await maker.Connections.SaveDraftRevisionAsync(created.ConnectionId, Revision(baseUrl: "https://" + AllowedHost + "/other"), default);
 
@@ -99,27 +103,27 @@ public sealed class ConnectionServiceTests
     [Fact]
     public async Task ParametersValidatedAgainstSchema()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
         async Task<AgentCatalogValidationException> Refused(string parameters) => await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
-            maker.Connections.CreateAsync(definitionId, "p-" + Guid.NewGuid().ToString("N")[..8], "", Revision() with { ParametersJson = parameters }, default));
+            maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("p"), "", Revision() with { ParametersJson = parameters }, default));
 
         Assert.Contains((await Refused("{\"region\":\"asia\"}")).Details!, d => d.Code == "PARAMETER_ENUM");
         Assert.Contains((await Refused("{\"other\":1}")).Details!, d => d.Code == "PARAMETER_UNKNOWN");
         var secret = await Refused("{\"password\":\"hunter2-secret\"}");
         Assert.Contains(secret.Details!, d => d.Code == "LITERAL_SECRET");
         Assert.DoesNotContain("hunter2", secret.Message, StringComparison.Ordinal);
-        await maker.Connections.CreateAsync(definitionId, "ok-" + Guid.NewGuid().ToString("N")[..8], "", Revision() with { ParametersJson = "{\"region\":\"us\"}" }, default);
+        await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("ok"), "", Revision() with { ParametersJson = "{\"region\":\"us\"}" }, default);
     }
 
     /// <summary>C23: an unknown scope, a wrong target type and a half-set pair are refused; the platform-listed scope passes; the base URL rule runs at save (C21).</summary>
     [Fact]
     public async Task RefusesUnknownScopeAndTargetType()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
         async Task<AgentCatalogValidationException> Refused(ConnectionRevisionContent content) => await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
-            maker.Connections.CreateAsync(definitionId, "s-" + Guid.NewGuid().ToString("N")[..8], "", content, default));
+            maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("s"), "", content, default));
 
         Assert.Contains((await Refused(Revision("not-allowed-scope"))).Details!, d => d.Code == "CREDENTIAL_SCOPE_NOT_ALLOWED");
         Assert.Contains((await Refused(Revision("invoke") with { CredentialTargetType = "Database" })).Details!, d => d.Code == "CREDENTIAL_TARGET_INVALID");
@@ -128,16 +132,16 @@ public sealed class ConnectionServiceTests
         Assert.Contains((await Refused(Revision(baseUrl: "https://169.254.169.254/"))).Details!, d => d.Code == "BASE_URL_PRIVATE_ADDRESS"); // a fixed protection, not a list
         Assert.Contains((await Refused(Revision(baseUrl: "https://" + AllowedHost + "/?a=1"))).Details!, d => d.Code == "BASE_URL_QUERY");
         Assert.Contains((await Refused(Revision(cap: 1001))).Details!, d => d.Code == "MAX_RECORDS_INVALID");
-        await maker.Connections.CreateAsync(definitionId, "good-" + Guid.NewGuid().ToString("N")[..8], "", Revision("invoke", cap: 1000), default);
+        await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("good"), "", Revision("invoke", cap: 1000), default);
     }
 
     /// <summary>C34: a record cap of 1,000 is stored and 1,001 is refused before SQL (and by the CHECK constraint if it got there).</summary>
     [Fact]
     public async Task RecordCap_IsOneToOneThousand()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
-        var ok = await maker.Connections.CreateAsync(definitionId, "cap-" + Guid.NewGuid().ToString("N")[..8], "", Revision(cap: 1), default);
+        var ok = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("cap"), "", Revision(cap: 1), default);
         Assert.Equal(1, (await maker.Connections.GetRevisionAsync(ok.RevisionId, default)).MaxRecordsPerCall);
         await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Connections.SaveDraftRevisionAsync(ok.ConnectionId, Revision(cap: 0), default));
         var sql = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() => ExecAsync("UPDATE connectors.ConnectionRevisions SET MaxRecordsPerCall = 1001 WHERE RevisionId = @R;", ("@R", ok.RevisionId)));
@@ -148,9 +152,9 @@ public sealed class ConnectionServiceTests
     [Fact]
     public async Task DiscardDraft()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
-        var created = await maker.Connections.CreateAsync(definitionId, "d-" + Guid.NewGuid().ToString("N")[..8], "", Revision(), default);
+        var created = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("d"), "", Revision(), default);
         var token = (await checker.Connections.GetRevisionAsync(created.RevisionId, default)).RowVersion;
 
         await maker.Connections.DiscardDraftAsync(created.ConnectionId, default);
@@ -164,7 +168,7 @@ public sealed class ConnectionServiceTests
     [Fact]
     public async Task ArchiveIsAnAuditedKillSwitch()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
         var (connectionId, revisionId) = await ActiveConnectionAsync(maker, checker, definitionId);
 
@@ -183,8 +187,8 @@ public sealed class ConnectionServiceTests
     [Fact]
     public async Task TenantIsolation_SameNotFound()
     {
-        var (_, makerA, checkerA) = await NewTenantAsync();
-        var (_, makerB, checkerB) = await NewTenantAsync();
+        var (_, makerA, checkerA) = await NewTenantAsync(HeldTenant);
+        var (_, makerB, checkerB) = await NewTenantAsync(FixedTestData.AcmeCorp);
         var (definitionA, _) = await PublishedDefinitionAsync(makerA, checkerA);
         var (connectionA, revisionA) = await ActiveConnectionAsync(makerA, checkerA, definitionA);
         var draftA = await makerA.Connections.SaveDraftRevisionAsync(connectionA, Revision(baseUrl: "https://" + AllowedHost + "/x"), default);
@@ -204,7 +208,7 @@ public sealed class ConnectionServiceTests
             await Record(() => makerB.Connections.ArchiveAsync(connectionId, default));
             await Record(() => makerB.Connections.RequestTestAsync(connectionId, null, default));
             await Record(() => checkerB.Connections.GetTestAsync(connectionId, testId, default));
-            await Record(() => makerB.Connections.CreateAsync(definitionId, "x-" + Guid.NewGuid().ToString("N")[..8], "", Revision(), default));
+            await Record(() => makerB.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("x"), "", Revision(), default));
             return string.Join("|", messages);
         }
 
@@ -221,9 +225,9 @@ public sealed class ConnectionServiceTests
     [Fact]
     public async Task TestRequest_InsertsAPendingRowOfIdsOnly()
     {
-        var (tenant, maker, checker) = await NewTenantAsync();
+        var (tenant, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
-        var created = await maker.Connections.CreateAsync(definitionId, "t-" + Guid.NewGuid().ToString("N")[..8], "", Revision(), default);
+        var created = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("t"), "", Revision(), default);
 
         // a checker can test the DRAFT before activating it
         var test = await checker.Connections.RequestTestAsync(created.ConnectionId, created.RevisionId, default);
@@ -245,23 +249,23 @@ public sealed class ConnectionServiceTests
     [Fact]
     public async Task TestLimits()
     {
-        var (tenant, maker, checker) = await NewTenantAsync();
+        var (tenant, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
-        var created = await maker.Connections.CreateAsync(definitionId, "l-" + Guid.NewGuid().ToString("N")[..8], "", Revision(), default);
+        var created = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("l"), "", Revision(), default);
         await maker.Connections.RequestTestAsync(created.ConnectionId, null, default);
         await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Connections.RequestTestAsync(created.ConnectionId, null, default));
 
         // nine more connections tested once each: ten in the minute so far; the eleventh request (any connection) is refused
         for (var i = 0; i < 9; i++)
         {
-            var other = await maker.Connections.CreateAsync(definitionId, $"l{i}-" + Guid.NewGuid().ToString("N")[..8], "", Revision(), default);
+            var other = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName($"l{i}"), "", Revision(), default);
             await maker.Connections.RequestTestAsync(other.ConnectionId, null, default);
         }
 
-        var last = await maker.Connections.CreateAsync(definitionId, "last-" + Guid.NewGuid().ToString("N")[..8], "", Revision(), default);
+        var last = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("last"), "", Revision(), default);
         await Assert.ThrowsAsync<ConnectorRateLimitedException>(() => maker.Connections.RequestTestAsync(last.ConnectionId, null, default));
 
-        var viewer = ActAsConnector(tenant, await CreateUserAsync(), ViewerCodes);
+        var viewer = ActAsConnector(tenant, UserFor(tenant, 6), ViewerCodes);
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Connections.RequestTestAsync(last.ConnectionId, null, default));
     }
 
@@ -269,9 +273,9 @@ public sealed class ConnectionServiceTests
     [Fact]
     public async Task ConcurrentTestRequests_InsertOneOpenRow()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
-        var created = await maker.Connections.CreateAsync(definitionId, "r-" + Guid.NewGuid().ToString("N")[..8], "", Revision(), default);
+        var created = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("r"), "", Revision(), default);
         var outcomes = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Task.Run(async () =>
         {
             try
@@ -292,14 +296,15 @@ public sealed class ConnectionServiceTests
     [Fact]
     public async Task DuplicateName_IsAConflict_PerTenant()
     {
-        var (_, makerA, checkerA) = await NewTenantAsync();
-        var (_, makerB, checkerB) = await NewTenantAsync();
+        var (_, makerA, checkerA) = await NewTenantAsync(HeldTenant);
+        var (_, makerB, checkerB) = await NewTenantAsync(HeldOtherTenant);
         var (definitionA, _) = await PublishedDefinitionAsync(makerA, checkerA);
         var (definitionB, _) = await PublishedDefinitionAsync(makerB, checkerB);
-        await makerA.Connections.CreateAsync(definitionA, "shared-name", "", Revision(), default);
-        await Assert.ThrowsAsync<AgentCatalogConflictException>(() => makerA.Connections.CreateAsync(definitionA, "shared-name", "", Revision(), default));
-        await makerB.Connections.CreateAsync(definitionB, "shared-name", "", Revision(), default);
-        await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => makerB.Connections.CreateAsync(definitionA, "other-name", "", Revision(), default));
+        var shared = FixedTestData.UniqueName("shared-name");
+        await makerA.Connections.CreateAsync(definitionA, shared, "", Revision(), default);
+        await Assert.ThrowsAsync<AgentCatalogConflictException>(() => makerA.Connections.CreateAsync(definitionA, shared, "", Revision(), default));
+        await makerB.Connections.CreateAsync(definitionB, shared, "", Revision(), default);
+        await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => makerB.Connections.CreateAsync(definitionA, FixedTestData.UniqueName("other-name"), "", Revision(), default));
     }
 
     private static async Task<string> RevisionStatusAsync(Guid revisionId) =>

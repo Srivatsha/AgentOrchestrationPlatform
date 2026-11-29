@@ -16,8 +16,8 @@ public sealed class SqlRegisteredEngineSourceTests
     [Fact]
     public async Task RegisteredRelationalRows_ReportRelationalWithSqlServer()
     {
-        var available = "WizQaRel" + Guid.NewGuid().ToString("N")[..10];
-        var planned = "WizQaPlanned" + Guid.NewGuid().ToString("N")[..8];
+        var available = FixedTestData.UniqueName("WizQaRel");
+        var planned = FixedTestData.UniqueName("WizQaPlanned");
         await CatalogTestSupport.ExecAsync(
             @"INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source) VALUES (NEWID(), @A, N'Relational test row', N'1.0.0', N'Relational', N'Builtin');
               INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)

@@ -12,7 +12,7 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectorServiceSuppor
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Publish, activation and test-request races, gated and repeated.</summary>
-public sealed class ConnectorConcurrencyTests
+public sealed class ConnectorConcurrencyTests : SettingsTenantTests
 {
     private const int Iterations = 20;
 
@@ -84,9 +84,9 @@ public sealed class ConnectorConcurrencyTests
     [Fact]
     public async Task Activation_RefusesAConnectionArchivedAfterTheServiceRead()
     {
-        var (tenant, maker, checker) = await NewTenantAsync();
+        var (tenant, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
-        var created = await maker.Connections.CreateAsync(definitionId, "a-" + Guid.NewGuid().ToString("N")[..10], string.Empty, Revision(), default);
+        var created = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("a"), string.Empty, Revision(), default);
         var token = (await checker.Connections.GetRevisionAsync(created.RevisionId, default)).RowVersion;
 
         var real = new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectionStore(ConnectionString);
@@ -108,7 +108,7 @@ public sealed class ConnectorConcurrencyTests
     [Fact]
     public async Task DefinitionPublish_ExactlyOneWinner_Repeated()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         for (var i = 0; i < Iterations; i++)
         {
             var created = await CreateDefinitionAsync(maker);
@@ -125,7 +125,7 @@ public sealed class ConnectorConcurrencyTests
     [Fact]
     public async Task DefinitionPublish_StaleTokenOnBothRacers_BothConflict()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         for (var i = 0; i < Iterations; i++)
         {
             var created = await CreateDefinitionAsync(maker);
@@ -143,11 +143,11 @@ public sealed class ConnectorConcurrencyTests
     [Fact]
     public async Task RevisionActivation_ExactlyOneWinner_Repeated()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
         for (var i = 0; i < Iterations; i++)
         {
-            var created = await maker.Connections.CreateAsync(definitionId, "g-" + Guid.NewGuid().ToString("N")[..10], string.Empty, Revision(), default);
+            var created = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("g"), string.Empty, Revision(), default);
             var token = (await checker.Connections.GetRevisionAsync(created.RevisionId, default)).RowVersion;
 
             var outcomes = await RaceAsync(() => checker.Connections.ActivateRevisionAsync(created.RevisionId, token, default));
@@ -161,11 +161,11 @@ public sealed class ConnectorConcurrencyTests
     [Fact]
     public async Task RevisionActivation_StaleTokenOnBothRacers_BothConflict()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
         for (var i = 0; i < Iterations; i++)
         {
-            var created = await maker.Connections.CreateAsync(definitionId, "s-" + Guid.NewGuid().ToString("N")[..10], string.Empty, Revision(), default);
+            var created = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("s"), string.Empty, Revision(), default);
             var stale = (await checker.Connections.GetRevisionAsync(created.RevisionId, default)).RowVersion;
             await maker.Connections.SaveDraftRevisionAsync(created.ConnectionId, Revision(baseUrl: "https://" + AllowedHost + "/stale-" + i), default);
 
@@ -182,10 +182,11 @@ public sealed class ConnectorConcurrencyTests
     {
         for (var i = 0; i < Iterations; i++)
         {
-            // A fresh tenant per round: the per-tenant limit of ten test requests a minute would otherwise stop the twentieth round.
-            var (_, maker, checker) = await NewTenantAsync();
+            // The held tenant's test requests are cleared every round: the per-tenant limit of ten test requests a minute would otherwise stop the eleventh round.
+            await ClearLimitRowsAsync();
+            var (_, maker, checker) = await NewTenantAsync(HeldTenant);
             var (definitionId, _) = await PublishedDefinitionAsync(maker, checker);
-            var created = await maker.Connections.CreateAsync(definitionId, "t-" + Guid.NewGuid().ToString("N")[..10], string.Empty, Revision(), default);
+            var created = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("t"), string.Empty, Revision(), default);
 
             var outcomes = await RaceAsync(() => maker.Connections.RequestTestAsync(created.ConnectionId, null, default));
 

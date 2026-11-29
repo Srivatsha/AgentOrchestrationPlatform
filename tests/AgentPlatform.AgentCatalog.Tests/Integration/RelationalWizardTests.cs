@@ -107,13 +107,15 @@ internal static class RelationalWizardSupport
             relAudit);
     }
 
-    /// <summary>A fresh tenant with a maker and a checker.</summary>
-    public static async Task<(Guid TenantId, RelActor Maker, RelActor Checker)> NewTenantAsync(bool engineRegistered = true)
+    /// <summary>A fixed tenant (Test Main by default) with a maker and a checker, both fixed users.</summary>
+    /// <param name="engineRegistered">True when the Relational engine counts as registered.</param>
+    /// <param name="inTenant">The fixed tenant to use: null for Test Main, <see cref="FixedTestData.AcmeCorp"/> for a foreign tenant that only probes, or <see cref="FixedTestData.TestSettings"/> when the caller holds its lock and the tenant keeps durable rows.</param>
+    public static async Task<(Guid TenantId, RelActor Maker, RelActor Checker)> NewTenantAsync(Guid? inTenant = null, bool engineRegistered = true)
     {
-        var tenant = await CreateTenantAsync();
+        var tenant = await TenantAsync(inTenant);
         var audit = new RecordingWizardAudit();
         var rel = new RecordingRelationalAudit();
-        return (tenant, Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.MakerCodes, audit, rel, engineRegistered), Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.CheckerCodes, audit, rel, engineRegistered));
+        return (tenant, Act(tenant, UserFor(tenant, 0), ConnectionWizardSupport.MakerCodes, audit, rel, engineRegistered), Act(tenant, UserFor(tenant, 1), ConnectionWizardSupport.CheckerCodes, audit, rel, engineRegistered));
     }
 
     /// <summary>The details input of a valid connection.</summary>
@@ -122,7 +124,7 @@ internal static class RelationalWizardSupport
 
     /// <summary>A save request for a SQL Server connection.</summary>
     public static WizardSaveRequest Save(string? name = null, Guid? connectionId = null, string? scope = "db-read", RelationalDetailsInput? details = null, RelationalDiscoverySelection? selection = null) =>
-        new(connectionId, SqlServerConnectionTypeRegistration.TypeKey, name ?? "sql-" + Guid.NewGuid().ToString("N")[..10], "A lab database", string.Empty,
+        new(connectionId, SqlServerConnectionTypeRegistration.TypeKey, name ?? FixedTestData.UniqueName("sql"), "A lab database", string.Empty,
             scope is null ? null : "Relational", scope, null, null, null, null, null, details ?? Details(), selection);
 
     /// <summary>The proposal manifest an introspection of two tables would write (the Runner writes this text; the engine's builder shape).</summary>
@@ -161,14 +163,14 @@ internal static class RelationalWizardSupport
 }
 
 /// <summary>The relational wizard: card, save, approval.</summary>
-public sealed class RelationalWizardTests
+public sealed class RelationalWizardTests : SettingsTenantTests
 {
     /// <summary>W40: the sql-server card is "coming soon" until the Relational engine is registered, then available with a form that declares no secret field and the engine's own fields.</summary>
     [Fact]
     public async Task SqlServerCard_ComingSoonUntilTheEngineIsRegistered()
     {
-        var (_, without, _) = await RelationalWizardSupport.NewTenantAsync(engineRegistered: false);
-        var (_, with, _) = await RelationalWizardSupport.NewTenantAsync(engineRegistered: true);
+        var (_, without, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant, engineRegistered: false);
+        var (_, with, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant, engineRegistered: true);
 
         var before = (await without.Wizard.ListTypesAsync(default)).Single(c => c.TypeKey == "sql-server");
         var after = (await with.Wizard.ListTypesAsync(default)).Single(c => c.TypeKey == "sql-server");
@@ -187,7 +189,7 @@ public sealed class RelationalWizardTests
     [Fact]
     public async Task Save_CreatesDefinitionRevisionAndDetailsTogether()
     {
-        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync();
+        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
 
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
 
@@ -203,7 +205,7 @@ public sealed class RelationalWizardTests
     [Fact]
     public async Task Details_PolicyChecked_AndTyped()
     {
-        var (tenant, maker, _) = await RelationalWizardSupport.NewTenantAsync();
+        var (tenant, maker, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
         var cases = new (RelationalDetailsInput Input, string Code)[]
         {
             (RelationalWizardSupport.Details(server: "169.254.169.254"), "ADDRESS_NOT_ALLOWED"), // a fixed protection (metadata address); there is no server list
@@ -216,7 +218,7 @@ public sealed class RelationalWizardTests
             (RelationalWizardSupport.Details(encrypt: "Tls13"), "ENCRYPT_MODE_INVALID"),
             (new RelationalDetailsInput(null, null, null, null, null, null, null, null), "SERVER_INVALID"),
         };
-        var name = "refused-" + Guid.NewGuid().ToString("N")[..8];
+        var name = FixedTestData.UniqueName("refused");
 
         foreach (var (input, code) in cases)
         {
@@ -231,7 +233,7 @@ public sealed class RelationalWizardTests
     [Fact]
     public async Task RevisionHash_IncludesTheDetails_AndAChangeSupersedesTheSubmission()
     {
-        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync();
+        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
         var content = new ConnectionRevisionContent("relational:details", "{}", "Relational", "db-read", 1000);
         var a = new RelationalDetailsRecord(RelationalWizardSupport.Server, 1433, "DemoLab", "Mandatory", false, true, "Default", null);
         Assert.NotEqual(ConnectionHashes.Revision(content, a), ConnectionHashes.Revision(content, a with { CostGuardMode = "Off" }));
@@ -240,7 +242,7 @@ public sealed class RelationalWizardTests
 
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var job = await DiscoverAsync(maker, saved.ConnectionId);
-        await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "renamed-" + Guid.NewGuid().ToString("N")[..6], selection: new RelationalDiscoverySelection(job, new[] { "read_orders" })), default);
+        await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("renamed"), selection: new RelationalDiscoverySelection(job, new[] { "read_orders" })), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
 
@@ -257,10 +259,10 @@ public sealed class RelationalWizardTests
     [Fact]
     public async Task CostGuardOff_NeedsSecondPerson()
     {
-        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync();
+        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(details: RelationalWizardSupport.Details(guard: "Off")), default);
         var job = await DiscoverAsync(maker, saved.ConnectionId);
-        await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "off-" + Guid.NewGuid().ToString("N")[..6], details: RelationalWizardSupport.Details(guard: "Off"), selection: new RelationalDiscoverySelection(job, new[] { "read_orders" })), default);
+        await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("off"), details: RelationalWizardSupport.Details(guard: "Off"), selection: new RelationalDiscoverySelection(job, new[] { "read_orders" })), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var author = RelationalWizardSupport.Act(maker.TenantId, maker.UserId, ConnectionWizardSupport.CheckerCodes, new RecordingWizardAudit(), new RecordingRelationalAudit());
         var view = await author.Approvals.GetAsync(submission.SubmissionId, default);
@@ -282,7 +284,7 @@ public sealed class RelationalWizardTests
     [Fact]
     public async Task DiscoverTick_GeneratesTheDefinition_AndThePlaceholderCannotBeApproved()
     {
-        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync();
+        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var placeholder = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var placeholderView = await checker.Approvals.GetAsync(placeholder.SubmissionId, default);
@@ -305,7 +307,7 @@ public sealed class RelationalWizardTests
         var foreign = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: other.ConnectionId, selection: new RelationalDiscoverySelection(requested.JobId, new[] { "read_orders" })), default));
         Assert.Equal("DISCOVERY_SELECTION_INVALID", foreign.Code);
 
-        var resaved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "ticked-" + Guid.NewGuid().ToString("N")[..6], selection: new RelationalDiscoverySelection(requested.JobId, new[] { "read_vendors" })), default);
+        var resaved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("ticked"), selection: new RelationalDiscoverySelection(requested.JobId, new[] { "read_vendors" })), default);
         var manifest = await TextAsync("SELECT ManifestJson FROM connectors.ConnectorDefinitionVersions WHERE DefinitionVersionId = @V;", ("@V", resaved.DefinitionVersionId)) ?? string.Empty;
         using var document = JsonDocument.Parse(manifest);
         Assert.Equal(new[] { "read_vendors" }, document.RootElement.GetProperty("operations").EnumerateArray().Select(o => o.GetProperty("key").GetString()!).ToArray());
@@ -330,13 +332,13 @@ public sealed class RelationalWizardTests
 }
 
 /// <summary>The Test and Discover jobs.</summary>
-public sealed class RelationalJobTests
+public sealed class RelationalJobTests : SettingsTenantTests
 {
     /// <summary>W40: a job row holds IDS ONLY (tenant, connection, revision, requester, kind): no server, database, login, SQL or address is on it, and the Pending row carries no result.</summary>
     [Fact]
     public async Task RowsCarryIdsOnly()
     {
-        var (tenant, maker, _) = await RelationalWizardSupport.NewTenantAsync();
+        var (tenant, maker, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
 
         var test = await maker.Relational.RequestJobAsync(saved.ConnectionId, "test", default);
@@ -354,7 +356,7 @@ public sealed class RelationalJobTests
     [Fact]
     public async Task TestAndDiscover_Audited()
     {
-        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync();
+        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
 
         var test = await maker.Relational.RequestJobAsync(saved.ConnectionId, "test", default);
@@ -380,8 +382,8 @@ public sealed class RelationalJobTests
     [Fact]
     public async Task ForeignIdsAndKinds()
     {
-        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync();
-        var (_, outsider, _) = await RelationalWizardSupport.NewTenantAsync();
+        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
+        var (_, outsider, _) = await RelationalWizardSupport.NewTenantAsync(inTenant: FixedTestData.AcmeCorp);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var other = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var job = await maker.Relational.RequestJobAsync(saved.ConnectionId, "test", default);
@@ -392,7 +394,7 @@ public sealed class RelationalJobTests
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => outsider.Relational.RequestJobAsync(saved.ConnectionId, "test", default));
         var kind = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Relational.RequestJobAsync(other.ConnectionId, "drop", default));
         Assert.Equal("JOB_KIND_INVALID", kind.Code);
-        var viewer = RelationalWizardSupport.Act(maker.TenantId, await CreateUserAsync(), new[] { "agents.view" }, new RecordingWizardAudit(), new RecordingRelationalAudit());
+        var viewer = RelationalWizardSupport.Act(maker.TenantId, UserFor(maker.TenantId, 6), new[] { "agents.view" }, new RecordingWizardAudit(), new RecordingRelationalAudit());
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Relational.RequestJobAsync(other.ConnectionId, "test", default));
         Assert.Equal(job.JobId, (await viewer.Relational.GetJobAsync(saved.ConnectionId, job.JobId, default)).JobId);
     }
@@ -426,7 +428,7 @@ public sealed class RelationalJobTests
     [InlineData("Unavailable", "Unknown")]
     public async Task LoginRefusedJob_CarriesTheHostDecision(string decisionName, string expected)
     {
-        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync();
+        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var job = await maker.Relational.RequestJobAsync(saved.ConnectionId, "test", default);
         await RelationalWizardSupport.ExecuteAsync(
@@ -462,7 +464,7 @@ public sealed class RelationalJobTests
     [Fact]
     public async Task PerUserRateLimit()
     {
-        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync();
+        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
         ConnectorRateLimitedException? limited = null;
         for (var i = 0; i < 12 && limited is null; i++)
         {
@@ -480,7 +482,7 @@ public sealed class RelationalJobTests
         Assert.Equal("TEST_RATE_LIMITED", limited?.Code);
 
         // The limit is PER USER: a second user of the same tenant is not limited by the first user's requests (QA-B09).
-        var second = RelationalWizardSupport.Act(maker.TenantId, await CreateUserAsync(), ConnectionWizardSupport.MakerCodes, new RecordingWizardAudit(), new RecordingRelationalAudit());
+        var second = RelationalWizardSupport.Act(maker.TenantId, UserFor(maker.TenantId, 6), ConnectionWizardSupport.MakerCodes, new RecordingWizardAudit(), new RecordingRelationalAudit());
         var theirs = await second.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var accepted = await second.Relational.RequestJobAsync(theirs.ConnectionId, "test", default);
         Assert.Equal("Pending", accepted.Status);
@@ -493,13 +495,13 @@ public sealed class RelationalJobTests
     [Fact]
     public async Task DetailsSave_WhileJobOpen_Refused()
     {
-        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync();
+        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var job = await maker.Relational.RequestJobAsync(saved.ConnectionId, "test", default);
 
         var viaDetailsRoute = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Relational.PutDraftDetailsAsync(saved.ConnectionId, RelationalWizardSupport.Details(guard: "Custom", limit: 250), default));
         var viaWizard = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, details: RelationalWizardSupport.Details(guard: "Custom", limit: 250)), default));
-        var unchanged = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "same-" + Guid.NewGuid().ToString("N")[..6]), default);
+        var unchanged = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("same")), default);
         var backstop = await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() =>
             RelationalWizardSupport.ExecuteAsync("UPDATE connectors.RelationalConnectionDetails SET ServerName = N'other.example.test' WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
         await RelationalWizardSupport.ExecuteAsync("UPDATE connectors.RelationalConnectionDetails SET Port = Port WHERE RevisionId = @R;", ("@R", saved.RevisionId));
@@ -525,7 +527,7 @@ public sealed class RelationalJobTests
     [InlineData(true)]
     public async Task PairChange_WhileJobOpen_IsRefused_AndAnUnchangedPairStillSaves(bool running)
     {
-        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync();
+        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         await RelationalWizardSupport.ExecuteAsync(
             "IF NOT EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @T AND TargetType = N'Relational' AND ScopeName = N'db-writer') INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy) VALUES (@T, N'Relational', N'db-writer', @U);",
@@ -537,7 +539,7 @@ public sealed class RelationalJobTests
         }
 
         var refused = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, scope: "db-writer"), default));
-        var unchanged = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "same-" + Guid.NewGuid().ToString("N")[..6]), default);
+        var unchanged = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("same")), default);
 
         Assert.Equal("JOB_OPEN", refused.Code);
         Assert.False(unchanged.Created);
@@ -567,16 +569,16 @@ public sealed class RelationalJobTests
     [Fact]
     public async Task WizardSave_OnActiveSqlServerConnection_CreatesTheNextDraftWithDetails()
     {
-        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync();
+        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var job = await DiscoverAsync(maker, saved.ConnectionId);
-        await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "active-" + Guid.NewGuid().ToString("N")[..6], selection: new RelationalDiscoverySelection(job, new[] { "read_orders" })), default);
+        await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("active"), selection: new RelationalDiscoverySelection(job, new[] { "read_orders" })), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
         await checker.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default);
         Assert.Equal("Active", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
 
-        var next = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "edited-" + Guid.NewGuid().ToString("N")[..6], details: RelationalWizardSupport.Details(guard: "Custom", limit: 250)), default);
+        var next = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("edited"), details: RelationalWizardSupport.Details(guard: "Custom", limit: 250)), default);
 
         Assert.False(next.Created);
         Assert.NotEqual(saved.RevisionId, next.RevisionId);
@@ -590,7 +592,7 @@ public sealed class RelationalJobTests
 }
 
 /// <summary>WB-F03: the legacy connection routes refuse Relational definitions and connections.</summary>
-public sealed partial class OwnedDefinitionLegacyRouteTests
+public sealed partial class OwnedDefinitionLegacyRouteTests : SettingsTenantTests
 {
     private const string RelationalManifest = """
         {"manifestVersion":1,"engine":"Relational","provider":"SqlServer","version":"1.0.0","display":{"name":"Lab","description":"d"},"auth":{"type":"databaseLogin"},
@@ -602,15 +604,15 @@ public sealed partial class OwnedDefinitionLegacyRouteTests
     [Fact]
     public async Task RelationalDefinition_LegacyRoutes_Refused()
     {
-        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync();
-        var key = "rel-" + Guid.NewGuid().ToString("N")[..10];
+        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
+        var key = FixedTestData.UniqueName("rel");
         var definition = await maker.Definitions.CreateAsync(new NewDefinition(key, "Relational", "SqlServer", "Lab ERP", "d", "database"), RelationalManifest, default);
         var draft = await checker.Definitions.GetVersionAsync(definition.DefinitionVersionId, default);
         await checker.Definitions.PublishAsync(definition.DefinitionVersionId, draft.RowVersion, default);
         var content = new ConnectionRevisionContent("https://api.example.test/v1", "{}", "HttpApi", "invoke", 1000);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
 
-        var create = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Connections.CreateAsync(definition.DefinitionId, "legacy-" + Guid.NewGuid().ToString("N")[..6], null, content, default));
+        var create = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Connections.CreateAsync(definition.DefinitionId, FixedTestData.UniqueName("legacy"), null, content, default));
         var save = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Connections.SaveDraftRevisionAsync(saved.ConnectionId, content, default));
         var activate = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => checker.Connections.ActivateRevisionAsync(saved.RevisionId, saved.RevisionRowVersion, default));
 
@@ -623,7 +625,7 @@ public sealed partial class OwnedDefinitionLegacyRouteTests
 }
 
 /// <summary>W38: relational authoring through the definition routes.</summary>
-public sealed class RelationalAuthoringTests
+public sealed class RelationalAuthoringTests : SettingsTenantTests
 {
     private const string Manifest = """
         {"manifestVersion":1,"engine":"Relational","provider":"SqlServer","version":"1.0.0","display":{"name":"Lab","description":"d"},"auth":{"type":"databaseLogin"},
@@ -637,8 +639,8 @@ public sealed class RelationalAuthoringTests
     [Fact]
     public async Task SaveAndPublish_RunValidators()
     {
-        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync();
-        var key = "rel-" + Guid.NewGuid().ToString("N")[..10];
+        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
+        var key = FixedTestData.UniqueName("rel");
 
         var created = await maker.Definitions.CreateAsync(new NewDefinition(key, "Relational", "SqlServer", "Lab ERP", "d", "database"), Manifest, default);
         var draft = await checker.Definitions.GetVersionAsync(created.DefinitionVersionId, default);
@@ -653,9 +655,9 @@ public sealed class RelationalAuthoringTests
     [Fact]
     public async Task WriteTemplate_Refused()
     {
-        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync();
-        var (_, noEngine, _) = await RelationalWizardSupport.NewTenantAsync(engineRegistered: false);
-        var key = "rel-" + Guid.NewGuid().ToString("N")[..10];
+        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
+        var (_, noEngine, _) = await RelationalWizardSupport.NewTenantAsync(HeldTenant, engineRegistered: false);
+        var key = FixedTestData.UniqueName("rel");
 
         var write = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Definitions.CreateAsync(new NewDefinition(key, "Relational", "SqlServer", "Lab", "d", "database"), WriteTemplate, default));
         var unregistered = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => noEngine.Definitions.CreateAsync(new NewDefinition(key + "x", "Relational", "SqlServer", "Lab", "d", "database"), Manifest, default));
@@ -669,21 +671,21 @@ public sealed class RelationalAuthoringTests
 }
 
 /// <summary>W39: the connection-details routes' service.</summary>
-public sealed class RelationalConnectionDetailsTests
+public sealed class RelationalConnectionDetailsTests : SettingsTenantTests
 {
     /// <summary>W39: connectors.manage saves the Draft's details (and becomes a contributor), a viewer can read but not write, a foreign tenant gets the same 404 for read and write, and the record has no secret member.</summary>
     [Fact]
     public async Task ManageOnly_DraftOnly_PolicyChecked_NoSecrets_Foreign404()
     {
-        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync();
-        var (_, outsider, _) = await RelationalWizardSupport.NewTenantAsync();
+        var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
+        var (_, outsider, _) = await RelationalWizardSupport.NewTenantAsync(inTenant: FixedTestData.AcmeCorp);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
 
         var changed = await maker.Relational.PutDraftDetailsAsync(saved.ConnectionId, RelationalWizardSupport.Details(guard: "Custom", limit: 250), default);
 
         Assert.Equal(("Custom", 250), (changed.CostGuardMode, changed.CostGuardLimit));
         Assert.Equal(changed, await checker.Relational.GetDetailsAsync(saved.ConnectionId, saved.RevisionId, default));
-        var viewer = RelationalWizardSupport.Act(maker.TenantId, await CreateUserAsync(), new[] { "agents.view" }, new RecordingWizardAudit(), new RecordingRelationalAudit());
+        var viewer = RelationalWizardSupport.Act(maker.TenantId, UserFor(maker.TenantId, 6), new[] { "agents.view" }, new RecordingWizardAudit(), new RecordingRelationalAudit());
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Relational.PutDraftDetailsAsync(saved.ConnectionId, RelationalWizardSupport.Details(), default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => outsider.Relational.GetDetailsAsync(saved.ConnectionId, saved.RevisionId, default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => outsider.Relational.PutDraftDetailsAsync(saved.ConnectionId, RelationalWizardSupport.Details(), default));

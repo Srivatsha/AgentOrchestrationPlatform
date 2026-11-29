@@ -46,9 +46,9 @@ public sealed class ConnectorDefinitionServiceTests
     [Fact]
     public async Task MakerChecker()
     {
-        var tenant = await CreateTenantAsync();
-        var author = ActAsConnector(tenant, await CreateUserAsync(), ConnectorAdminCodes);
-        var second = ActAsConnector(tenant, await CreateUserAsync(), ConnectorAdminCodes);
+        var tenant = await MainTenantAsync();
+        var author = ActAsConnector(tenant, UserFor(tenant, 6), ConnectorAdminCodes);
+        var second = ActAsConnector(tenant, UserFor(tenant, 7), ConnectorAdminCodes);
 
         // (a) the author, holding connectors.publish, is refused with the maker-checker exception
         var created = await CreateDefinitionAsync(author);
@@ -72,7 +72,7 @@ public sealed class ConnectorDefinitionServiceTests
             await second.Definitions.PublishAsync(imported.DefinitionVersionId, imported.RowVersion, default));
 
         // (f) a caller without connectors.publish is refused (403 at the route)
-        var maker = ActAsConnector(tenant, await CreateUserAsync(), MakerCodes);
+        var maker = ActAsConnector(tenant, UserFor(tenant, 8), MakerCodes);
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(async () =>
             await maker.Definitions.PublishAsync(next, await TokenAsync(maker, next), default));
     }
@@ -243,7 +243,7 @@ public sealed class ConnectorDefinitionServiceTests
     public async Task TenantIsolation_SameNotFound()
     {
         var (_, makerA, checkerA) = await NewTenantAsync();
-        var (_, makerB, checkerB) = await NewTenantAsync();
+        var (_, makerB, checkerB) = await NewTenantAsync(FixedTestData.AcmeCorp);
         var (definitionA, versionA) = await PublishedDefinitionAsync(makerA, checkerA);
         var draftA = await CreateDefinitionAsync(makerA);
         var token = await TokenAsync(checkerA, draftA.DefinitionVersionId);
@@ -279,8 +279,8 @@ public sealed class ConnectorDefinitionServiceTests
     {
         var (tenant, maker, checker) = await NewTenantAsync();
         var (definitionId, versionId) = await PublishedDefinitionAsync(maker, checker);
-        var viewer = ActAsConnector(tenant, await CreateUserAsync(), ViewerCodes);
-        var nobody = ActAsConnector(tenant, await CreateUserAsync(), Array.Empty<string>());
+        var viewer = ActAsConnector(tenant, UserFor(tenant, 6), ViewerCodes);
+        var nobody = ActAsConnector(tenant, UserFor(tenant, 7), Array.Empty<string>());
 
         Assert.NotNull(await viewer.Definitions.GetAsync(definitionId, default));
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Definitions.SaveDraftAsync(definitionId, Manifest(), default));
@@ -296,7 +296,7 @@ public sealed class ConnectorDefinitionServiceTests
     public async Task PostmanImport_StoresNoScriptOrSecret_AndTheImporterIsTheAuthor()
     {
         var (tenant, _, checker) = await NewTenantAsync();
-        var maker = ActAsConnector(tenant, await CreateUserAsync(), ConnectorAdminCodes); // holds connectors.publish, so only the maker-checker rule can refuse it
+        var maker = ActAsConnector(tenant, UserFor(tenant, 6), ConnectorAdminCodes); // holds connectors.publish, so only the maker-checker rule can refuse it
         var text = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "collection.postman.json"));
 
         var result = await maker.Definitions.ImportPostmanAsync(text, new ImportTarget(null, NewKey(), null, null, null), default);
@@ -372,7 +372,8 @@ public sealed class ConnectorDefinitionServiceTests
     public async Task DuplicateKey_IsAConflict_PerTenant()
     {
         var (_, makerA, _) = await NewTenantAsync();
-        var (_, makerB, _) = await NewTenantAsync();
+        await using var secondTenant = await HoldSecondTenantAsync();
+        var (_, makerB, _) = await NewTenantAsync(FixedTestData.TestSettings);
         var key = NewKey();
         await makerA.Definitions.CreateAsync(new NewDefinition(key, "HttpApi", "generic", "One", "", "http"), Manifest(), default);
         await Assert.ThrowsAsync<AgentCatalogConflictException>(() => makerA.Definitions.CreateAsync(new NewDefinition(key, "HttpApi", "generic", "Two", "", "http"), Manifest(), default));
