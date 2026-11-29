@@ -7,8 +7,7 @@
 // another project and another tenant with the IDENTICAL FILE_NOT_FOUND (and read by a run holding a grant); a zip trace and a screenshot are refused without reading a byte; a JSON artifact is
 // FILE_NOT_A_TABLE; a real SqlException during the intake grant lookup is FILE_UNAVAILABLE and nothing is read; the audit rows (Granted with the run's project and the declared attributes, Denied
 // FILE_NOT_FOUND with only the artifact id) are written and hold no marker from the file, its headers, its sheet name or the failed path.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -119,6 +118,16 @@ public sealed class ReadTableScopingTests : IClassFixture<ReadTableScopingFixtur
         return new Seeded(world, project, run);
     }
 
+    /// <summary>Seeds the foreign tenant (Acme Corp) with a project and a run, for the "another tenant" checks (nothing is published there).</summary>
+    /// <returns>The seeded foreign tenant.</returns>
+    /// <remarks>Steps: 1. Build the Acme Corp world. 2. Seed a project and a run in it (removed by id through the row set).</remarks>
+    private static async Task<Seeded> SeedForeignAsync()
+    {
+        var world = await CreateForeignWorldAsync();
+        var (project, run) = await SeedRunAsync(world, null);
+        return new Seeded(world, project, run);
+    }
+
     private async Task<Guid> StoreAsync(Seeded s, byte[] bytes, string contentType = ArtifactContentTypes.OctetStream, Guid? intakeMessageId = null, Guid? runId = null, Guid? projectId = null, Guid? tenantId = null)
     {
         var writer = _fx.Provider.GetRequiredService<IArtifactWriter>();
@@ -132,13 +141,14 @@ public sealed class ReadTableScopingTests : IClassFixture<ReadTableScopingFixtur
     {
         var (definition, connection, revision, queue, intake, message) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         await ExecAsync(
-            @"INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, CONCAT(N'mb-', LOWER(LEFT(CONVERT(NVARCHAR(36), @D), 8))), N'Mailbox', N'imap', N'Mailbox', N'mail', @U);
-              INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, CONCAT(N'inbox-', LEFT(CONVERT(NVARCHAR(36), @C), 8)), @U);
+            @"INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, CONCAT(N'tst-mb-', LOWER(LEFT(CONVERT(NVARCHAR(36), @D), 8))), N'Mailbox', N'imap', N'Mailbox', N'mail', @U);
+              INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, CONCAT(N'tst-inbox-', LEFT(CONVERT(NVARCHAR(36), @C), 8)), @U);
               INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'mailbox:details', N'Mailbox', N'mailbox-intake', @U);
-              INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @T, @P, CONCAT(N'q-', LEFT(CONVERT(NVARCHAR(36), @Q), 8)));
-              INSERT INTO intake.Intakes (IntakeId, TenantId, ProjectId, ConnectionId, Name, Status, Folder, ProcessedAction, TargetKind, TargetQueueId, CreatedBy) VALUES (@I, @T, @P, @C, CONCAT(N'intake-', LEFT(CONVERT(NVARCHAR(36), @I), 8)), N'Stopped', N'INBOX', N'Keyword', N'Queue', @Q, @U);
+              INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @T, @P, CONCAT(N'tst-q-', LEFT(CONVERT(NVARCHAR(36), @Q), 8)));
+              INSERT INTO intake.Intakes (IntakeId, TenantId, ProjectId, ConnectionId, Name, Status, Folder, ProcessedAction, TargetKind, TargetQueueId, CreatedBy) VALUES (@I, @T, @P, @C, CONCAT(N'tst-intake-', LEFT(CONVERT(NVARCHAR(36), @I), 8)), N'Stopped', N'INBOX', N'Keyword', N'Queue', @Q, @U);
               INSERT INTO intake.Messages (MessageId, TenantId, ProjectId, IntakeId, UidValidity, Uid, State, ContentSha256, SenderDomain, SizeBytes, PayloadJson, StoredAt) VALUES (@M, @T, @P, @I, 1, 1, N'Stored', REPLICATE('a', 64), N'supplier.example', 10, N'{}', SYSUTCDATETIME());",
             ("@D", definition), ("@C", connection), ("@R", revision), ("@Q", queue), ("@I", intake), ("@M", message), ("@T", s.TenantId), ("@P", s.ProjectId), ("@U", s.World.Author.UserId));
+        s.World.Held.AddIntake(intake, queue);
         return message;
     }
 
@@ -241,7 +251,7 @@ public sealed class ReadTableScopingTests : IClassFixture<ReadTableScopingFixtur
         var attachment = await StoreAsync(owner, TableTestFiles.InvoiceCsv(1), ArtifactContentTypes.Csv, message);
         var (otherProject, otherProjectRun) = await SeedRunAsync(owner.World, null);
         var sameProjectOtherRunId = (await SeedRunAsync(owner.World, owner.ProjectId)).RunId;
-        var otherTenant = await SeedAsync();
+        var otherTenant = await SeedForeignAsync();
         var (executor, reader) = Build();
         var otherRun = owner with { RunId = sameProjectOtherRunId };
         var otherProjectSeeded = new Seeded(owner.World, otherProject, otherProjectRun);

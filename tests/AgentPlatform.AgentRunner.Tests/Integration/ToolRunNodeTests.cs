@@ -9,8 +9,7 @@
 //     across projects) with category Validation and nothing sent;
 //   * the same refusals at promotion through the real Workflow Registry (panel check and enforced path agree);
 //   * the real orchestration and the real node execution policy over DTF: bound arguments reach the tool, and a refusal is not retried.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -82,7 +81,7 @@ public sealed class ToolRunNodeTests
         Assert.Equal(JsonValueKind.Null, output.GetProperty("artifactRef").ValueKind);
         Assert.False(output.GetProperty("truncated").GetBoolean());
         Assert.Equal("/v1/items?q=a%20b", Assert.Single(rig.Server.Requests).PathAndQuery);
-        Assert.Equal("invoke", Assert.Single(rig.Sessions.Opens).ScopeName);
+        Assert.Equal(rig.World.Scope("invoke"), Assert.Single(rig.Sessions.Opens).ScopeName);
         Assert.Equal(1, rig.Sessions.CloseCount);
         Assert.DoesNotContain("static-value", output.GetRawText(), StringComparison.Ordinal);
     }
@@ -272,7 +271,7 @@ public sealed class ToolRunNodeTests
     public async Task MissingForeignAndMismatchedPins_AreRefused()
     {
         await using var rig = await CreateAsync((c, _) => Json(c, Items(1)));
-        var other = await CreateWorldAsync();
+        var other = await CreateForeignWorldAsync();
 
         AssertRefused(await ExecutorOf(rig).ExecuteAsync(Ctx(rig, toolVersionId: Guid.NewGuid()), default), "TOOL_VERSION_NOT_FOUND");
         AssertRefused(await ExecutorOf(rig).ExecuteAsync(Ctx(rig, toolId: Guid.NewGuid()), default), "TOOL_VERSION_NOT_FOUND");
@@ -387,7 +386,7 @@ public sealed class ToolRunNodeTests
 
         Assert.Empty((await registry.GetCheckAsync(workflowId, versionId)).Issues);
         await registry.PromoteAsync(versionId, rig.World.Approver.UserId);
-        Assert.Equal(new[] { "HttpApi/invoke" }, await registry.DeclaredScopesAsync(versionId));
+        Assert.Equal(new[] { "HttpApi/" + rig.World.Scope("invoke") }, await registry.DeclaredScopesAsync(versionId));
     }
 
     /// <summary>TOOL_VERSION_NOT_PUBLISHED, TOOL_ARCHIVED, CONNECTION_CHANGED, CONNECTION_NOT_ACTIVE and CONNECTION_ARCHIVED each block promotion, in the panel and the enforced path alike.</summary>
@@ -493,7 +492,7 @@ public sealed class ToolRunNodeTests
     {
         await using var rig = await CreateAsync((c, _) => Json(c, Items(4)));
         // build-project-connections D4: this workflow is seeded outside any project, so it is served only by the NULL-project link (the rig seeds the link of its own project).
-        await SeedLinkAsync(rig.World, rig.ConnectionId, null, "HttpApi", "invoke");
+        await SeedLinkAsync(rig.World, rig.ConnectionId, null, "HttpApi", rig.World.Scope("invoke"));
         var recording = new RecordingExecutor(ExecutorOf(rig));
         var node = N("run1", "tool.run", ("ToolId", rig.ToolId.ToString()), ("ToolVersionId", rig.ToolVersionId.ToString()), ("Arguments", "q = {{input.q}}"));
         var (runId, versionId) = await SeedToolRunWorkflowAsync(rig.World.TenantId, node);
@@ -532,10 +531,10 @@ public sealed class ToolRunNodeTests
 
     private static async Task<(Guid ToolId, Guid VersionId)> ProjectToolAsync(DefinitionRig rig, Guid projectId)
     {
-        var toolId = await rig.World.Author.Tools.CreateToolAsync(new CreateToolRequest(projectId, "proj_" + Guid.NewGuid().ToString("N")[..8], "A project tool."), default);
+        var toolId = await rig.World.Author.Tools.CreateToolAsync(new CreateToolRequest(projectId, FixedTestData.UniqueName("proj"), "A project tool."), default);
         var versionId = await rig.World.Author.Tools.SaveDraftVersionAsync(
             toolId,
-            new ToolDraft("HttpApi", "{}", "{}", ToolSideEffect.ReadOnly, "HttpApi", "invoke", "definition", new DefinitionPin(rig.DefinitionVersionId, rig.ConnectionId, "list", null)),
+            new ToolDraft("HttpApi", "{}", "{}", ToolSideEffect.ReadOnly, "HttpApi", rig.World.Scope("invoke"), "definition", new DefinitionPin(rig.DefinitionVersionId, rig.ConnectionId, "list", null)),
             default);
         var rowVersion = (await rig.World.Approver.ToolReader.GetVersionsAsync(rig.World.TenantId, new[] { versionId }, default)).Single().RowVersion;
         await rig.World.Approver.Tools.PublishToolVersionAsync(versionId, rowVersion);

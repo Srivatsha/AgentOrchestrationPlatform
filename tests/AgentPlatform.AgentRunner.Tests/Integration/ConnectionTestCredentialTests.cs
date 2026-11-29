@@ -8,8 +8,7 @@
 // Proven: the leased key reaches the upstream and the test completes OK; a wrong vault value completes HTTP_STATUS 401; the lease is revoked afterwards in every
 // case; a lease that cannot be issued, a placement the HTTP engine refuses (database-login) and a failed required audit write all end with the same generic
 // CONNECT_FAILED and NOTHING sent; and the key is present in no table row, audit row or Runner log.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using System.Net;
 using System.Security.Cryptography;
@@ -119,8 +118,8 @@ public sealed class ConnectionTestCredentialTests
     [Fact]
     public async Task LeasedKey_AuthenticatesTheProbe_AndTheLeaseIsRevoked()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker, HeaderAuth);
 
         var testId = await RunTestAsync(rig);
@@ -131,7 +130,7 @@ public sealed class ConnectionTestCredentialTests
         var lease = Assert.Single(await LeasesAsync(testId)).Split('|');
         Assert.Equal("null", lease[1]);
         Assert.Equal(world.TenantId.ToString(), lease[2].ToLowerInvariant());
-        Assert.Equal(("HttpApi", "invoke", "agent-runner"), (lease[3], lease[4], lease[5]));
+        Assert.Equal(("HttpApi", world.Scope("invoke"), "agent-runner"), (lease[3], lease[4], lease[5]));
         Assert.NotEqual("null", lease[6]);
 
         var audit = string.Join("\n", await AuditAsync(testId));
@@ -150,9 +149,9 @@ public sealed class ConnectionTestCredentialTests
     [Fact]
     public async Task WrongVaultValue_IsHttpStatus401_AndTheLeaseIsRevoked()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
         const string wrong = "wrong-key-0b8a5d33f1c2";
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = wrong }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = wrong }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker, HeaderAuth);
 
         var testId = await RunTestAsync(rig);
@@ -167,9 +166,9 @@ public sealed class ConnectionTestCredentialTests
     [Fact]
     public async Task DraftRevision_IsProbedWithoutACredential()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
         await using var other = LoopbackServer.Start(RequiresKey(Key));
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker, HeaderAuth);
         // A second revision of the same connection, still a Draft (an Active revision cannot go back to Draft), with the same credential scope but ANOTHER base URL (the other server).
         var draftId = Guid.NewGuid();
@@ -189,9 +188,9 @@ public sealed class ConnectionTestCredentialTests
     [Fact]
     public async Task LeaseThatCannotBeIssued_IsAGenericFailure_AndNothingIsSent()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        var otherTenant = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(otherTenant.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        var otherTenant = await AgentInvokeTestSupport.CreateForeignWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(otherTenant.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker, HeaderAuth);
 
         var testId = await RunTestAsync(rig);
@@ -207,8 +206,8 @@ public sealed class ConnectionTestCredentialTests
     [Fact]
     public async Task DatabaseLoginPlacement_IsAGenericFailure_WithNoLeaseAndNoSocket()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { username = "u", password = "p-4f7d" }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { username = "u", password = "p-4f7d" }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker, new { type = "databaseLogin", placement = new { @in = "database-login" } });
 
         var testId = await RunTestAsync(rig);
@@ -223,8 +222,8 @@ public sealed class ConnectionTestCredentialTests
     [Fact]
     public async Task FailedDeliveryAudit_SendsNothing_AndStillRevokes()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         var failing = new FailingDeliveryAudit();
         await using var rig = await RigAsync(world, RequiresKey(Key), broker, HeaderAuth, failing);
 

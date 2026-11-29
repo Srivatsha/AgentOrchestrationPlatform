@@ -16,8 +16,7 @@
 // The test is [LAB]: it FAILS when AGENTPLATFORM_REQUIRE_LIVE=1 and the lab cannot be built, and is skipped with a clear reason otherwise.
 // QA-D07 (build-destination-simplification): a second test, with NO lab database, proves the negative: a submitted Draft on a scope an Active connection binds to another server gets no login
 // (no lease, LOGIN_REFUSED, audited ScopeBoundElsewhere).
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using AgentPlatform.Tests.Shared;
 using System.Diagnostics;
@@ -278,15 +277,16 @@ public sealed class RelationalWizardEndToEndTests
             await AdminAsync(LabDatabase, "CREATE VIEW erp.WhoAmI AS SELECT SUSER_NAME() AS LoginName;");
             await AdminAsync(LabDatabase, $"GRANT SELECT ON erp.WhoAmI TO [{LabReader}];");
 
-            var world = await AgentInvokeTestSupport.CreateWorldAsync();
+            await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync(); // the relational job limits are per tenant per minute
+            await AgentInvokeTestSupport.RegisterTenantScopeAsync(world, "Relational", world.Scope("db-read"));
             var maker = CallerFor(world.TenantId, world.Author.UserId, "agents.view", "connectors.manage");
             var checker = CallerFor(world.TenantId, world.Approver.UserId, "agents.view", "connectors.manage", "connectors.publish");
-            broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "Relational", "db-read", JsonSerializer.Serialize(new { username = LabReader, password }));
+            broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "Relational", world.Scope("db-read"), JsonSerializer.Serialize(new { username = LabReader, password }));
 
             // The Runner exactly as the Worker host composes it: Development, the Broker source (no integrated opt-in), the real relational engine, the platform audit.
             var (runProject, runId) = await DefinitionRig.SeedRunAsync(world, projectId: null);
             await DefinitionRig.ExecAsync(
-                "INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'Relational', N'db-read' FROM execution.RunHistory WHERE RunId = @R;", ("@R", runId));
+                "INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'Relational', @S FROM execution.RunHistory WHERE RunId = @R;", ("@R", runId), ("@S", world.Scope("db-read")));
             var logs = new CollectingLoggerProvider();
             var configuration = new ConfigurationBuilder()
                 .AddConfiguration(AgentInvokeTestSupport.BuildConfiguration(broker.BaseAddress, allowedHost: "localhost"))
@@ -311,7 +311,7 @@ public sealed class RelationalWizardEndToEndTests
             //    after submission, only for its own server and port. No list entry, no setting, no script (the owner's definition of done).
             var details = new RelationalDetailsInput("localhost\\SRI", 1433, LabDatabase, "Optional", true, true, null, null);
             var saved = await maker.Wizard.SaveDraftAsync(
-                new WizardSaveRequest(null, "sql-server", "wiz-lab-" + Guid.NewGuid().ToString("N")[..8], "Lab ERP", string.Empty, "Relational", "db-read", null, null, null, null, null, details, null), default);
+                new WizardSaveRequest(null, "sql-server", FixedTestData.UniqueName("wiz-lab"), "Lab ERP", string.Empty, "Relational", world.Scope("db-read"), null, null, null, null, null, details, null), default);
             await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
 
             // 2. TEST: a run-less probe lease of the job, the read-only login, no write warning, the lease revoked when the job ends.
@@ -341,7 +341,7 @@ public sealed class RelationalWizardEndToEndTests
 
             // 4. TICK: the owned definition is generated from the choice; ONE approval by a second person publishes it and activates the connection.
             var final = await maker.Wizard.SaveDraftAsync(
-                new WizardSaveRequest(saved.ConnectionId, "sql-server", "wiz-lab-" + Guid.NewGuid().ToString("N")[..8], "Lab ERP", string.Empty, "Relational", "db-read", null, null, null, null, null, details,
+                new WizardSaveRequest(saved.ConnectionId, "sql-server", FixedTestData.UniqueName("wiz-lab"), "Lab ERP", string.Empty, "Relational", world.Scope("db-read"), null, null, null, null, null, details,
                     new RelationalDiscoverySelection(discoverJob.JobId, new[] { vendors, whoAmI })), default);
             var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
             var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
@@ -350,13 +350,13 @@ public sealed class RelationalWizardEndToEndTests
 
             // 4b. LINKS (build-project-connections): a run leases only through an APPROVED project link, and approving the connection creates none. As an admin would after the approval, link the run's
             // project and the workflows outside a project (the DTF run below) to the connection with its own pair, through the legal Pending-then-Approved path.
-            await DefinitionRig.SeedLinkAsync(world, final.ConnectionId, runProject, "Relational", "db-read");
-            await DefinitionRig.SeedLinkAsync(world, final.ConnectionId, null, "Relational", "db-read");
+            await DefinitionRig.SeedLinkAsync(world, final.ConnectionId, runProject, "Relational", world.Scope("db-read"));
+            await DefinitionRig.SeedLinkAsync(world, final.ConnectionId, null, "Relational", world.Scope("db-read"));
 
             // 5. RUN: a tool call reads rows through the connection; the run lease is per call and revoked at step end.
             var runtime = provider.GetRequiredService<IRelationalToolRuntime>();
             var outcome = await runtime.RunAsync(
-                new RelationalToolCall(world.TenantId, runId, "node-1", Guid.NewGuid(), null, final.DefinitionVersionId!.Value, final.ConnectionId, vendors, "Relational", "db-read", null, "{\"limit\":3}"), default);
+                new RelationalToolCall(world.TenantId, runId, "node-1", Guid.NewGuid(), null, final.DefinitionVersionId!.Value, final.ConnectionId, vendors, "Relational", world.Scope("db-read"), null, "{\"limit\":3}"), default);
 
             Assert.True(outcome.IsOk, outcome.ErrorCode);
             using (var document = JsonDocument.Parse(outcome.ResultJson!))
@@ -386,7 +386,7 @@ public sealed class RelationalWizardEndToEndTests
                 await SqlTestSupport.SeedRunHistoryAsync(seed, dtfRunId, world.TenantId, dtfVersionId);
             }
 
-            await DefinitionRig.ExecAsync("INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) VALUES (@V, N'Relational', N'db-read');", ("@V", dtfVersionId));
+            await DefinitionRig.ExecAsync("INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) VALUES (@V, N'Relational', @S);", ("@V", dtfVersionId), ("@S", world.Scope("db-read")));
             var toolRun = provider.GetServices<INodeExecutor>().OfType<ToolRunNodeExecutor>().Single();
             await using var dtf = await InProcessDtfHost.StartAsync(new INodeExecutor[] { toolRun });
             var dtfOutcome = await dtf.RunAsync(dtfRunId, dtfVersionId, "{}", TimeSpan.FromSeconds(120));
@@ -448,9 +448,10 @@ public sealed class RelationalWizardEndToEndTests
     [Fact]
     public async Task DraftOnBoundScope_AtASecondServer_TestJobRefused_NoLogin_Audited()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync(); // the relational job limits are per tenant per minute
+            await AgentInvokeTestSupport.RegisterTenantScopeAsync(world, "Relational", world.Scope("db-read"));
         var maker = CallerFor(world.TenantId, world.Author.UserId, "agents.view", "connectors.manage");
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "Relational", "db-read", JsonSerializer.Serialize(new { username = "never_used_login", password = "Never!" + Guid.NewGuid().ToString("N") }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "Relational", world.Scope("db-read"), JsonSerializer.Serialize(new { username = "never_used_login", password = "Never!" + Guid.NewGuid().ToString("N") }));
 
         // The scope's approved destination: an Active relational connection at sql-a (seeded through the real constraints; activated by the second person).
         var definitionId = Guid.NewGuid();
@@ -458,13 +459,13 @@ public sealed class RelationalWizardEndToEndTests
         var boundRevision = Guid.NewGuid();
         await DefinitionRig.ExecAsync(
             "INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, N'Relational', N'SqlServer', N'Bound', N'database', @U);",
-            ("@D", definitionId), ("@T", world.TenantId), ("@K", "b" + definitionId.ToString("N")[..12]), ("@U", world.Author.UserId));
+            ("@D", definitionId), ("@T", world.TenantId), ("@K", FixedTestData.UniqueName("b")), ("@U", world.Author.UserId));
         await DefinitionRig.ExecAsync(
             "INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
-            ("@C", boundConnection), ("@T", world.TenantId), ("@D", definitionId), ("@N", "bound-" + boundConnection.ToString("N")[..8]), ("@U", world.Author.UserId));
+            ("@C", boundConnection), ("@T", world.TenantId), ("@D", definitionId), ("@N", FixedTestData.UniqueName("bound")), ("@U", world.Author.UserId));
         await DefinitionRig.ExecAsync(
-            "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'relational:details', N'Relational', N'db-read', 1000, @U);",
-            ("@R", boundRevision), ("@C", boundConnection), ("@T", world.TenantId), ("@U", world.Author.UserId));
+            "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'relational:details', N'Relational', @S, 1000, @U);",
+            ("@R", boundRevision), ("@C", boundConnection), ("@T", world.TenantId), ("@U", world.Author.UserId), ("@S", world.Scope("db-read")));
         await DefinitionRig.ExecAsync(
             "INSERT INTO connectors.RelationalConnectionDetails (TenantId, ConnectionId, RevisionId, ServerName, Port, DatabaseName, EncryptMode) VALUES (@T, @C, @R, N'sql-a.corp.example.test', 1433, N'Erp', N'Mandatory');",
             ("@T", world.TenantId), ("@C", boundConnection), ("@R", boundRevision));
@@ -491,7 +492,7 @@ public sealed class RelationalWizardEndToEndTests
         // The maker's new connection on the bound scope, pointed at a second server, submitted for approval (so only the binding rule can refuse it).
         var details = new RelationalDetailsInput("localhost\\SRI", 1433, "Erp", "Optional", true, true, null, null);
         var saved = await maker.Wizard.SaveDraftAsync(
-            new WizardSaveRequest(null, "sql-server", "wiz-bound-" + Guid.NewGuid().ToString("N")[..8], "Second server", string.Empty, "Relational", "db-read", null, null, null, null, null, details, null), default);
+            new WizardSaveRequest(null, "sql-server", FixedTestData.UniqueName("wiz-bound"), "Second server", string.Empty, "Relational", world.Scope("db-read"), null, null, null, null, null, details, null), default);
         await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
 
         var testJob = await maker.Relational.RequestJobAsync(saved.ConnectionId, "test", default);

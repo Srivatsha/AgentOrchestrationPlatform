@@ -40,7 +40,7 @@ public sealed class ConnectionTestAndPurgeTests
         var connectionId = Guid.NewGuid();
         var revisionId = Guid.NewGuid();
         await ExecAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
-            ("@C", connectionId), ("@T", rig.World.TenantId), ("@D", rig.DefinitionId), ("@N", "ct-" + connectionId.ToString("N")), ("@U", rig.Maker));
+            ("@C", connectionId), ("@T", rig.World.TenantId), ("@D", rig.DefinitionId), ("@N", FixedTestData.UniqueName("ct")), ("@U", rig.Maker));
         if (activate)
         {
             await InsertActiveRevisionAsync(rig.World, connectionId, revisionId, 1, baseUrl, null, null, 1000, null);
@@ -68,7 +68,7 @@ public sealed class ConnectionTestAndPurgeTests
     [Fact]
     public async Task Worker_ClaimsAPendingRow_ProbesAndWritesOnlyTheCode()
     {
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "BANNER-MARKER"));
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "BANNER-MARKER"), lockIsolation: true);
         var (connectionId, revisionId) = await AddConnectionAsync(rig, $"{rig.Server.Origin}/v1");
         var testId = await RequestAsync(rig, connectionId, revisionId);
 
@@ -107,7 +107,7 @@ public sealed class ConnectionTestAndPurgeTests
             }
 
             return LoopbackServer.WriteAsync(c, 404, "application/json", "{}");
-        });
+        }, lockIsolation: true);
         var notFound = await AddConnectionAsync(rig, $"{rig.Server.Origin}/missing", activate: false);
         var redirect = await AddConnectionAsync(rig, $"{rig.Server.Origin}/redirect");
         var notFoundTest = await RequestAsync(rig, notFound.ConnectionId, notFound.RevisionId);
@@ -136,7 +136,7 @@ public sealed class ConnectionTestAndPurgeTests
             c.Response.StatusCode = status;
             c.Response.RedirectLocation = second.Origin + "/";
             return Task.CompletedTask;
-        });
+        }, lockIsolation: true);
         var redirect = await AddConnectionAsync(rig, $"{rig.Server.Origin}/redirect");
         var test = await RequestAsync(rig, redirect.ConnectionId, redirect.RevisionId);
 
@@ -152,7 +152,7 @@ public sealed class ConnectionTestAndPurgeTests
     [Fact]
     public async Task Worker_RefusesUnresolvableNamesAndMetadataAddresses_AndTimesOut()
     {
-        await using var rig = await CreateAsync((c, _) => Task.Delay(3000));
+        await using var rig = await CreateAsync((c, _) => Task.Delay(3000), lockIsolation: true);
         var unresolvable = await AddConnectionAsync(rig, $"http://no-such-host.invalid:{rig.Server.Port}/v1");
         var metadataLiteral = await AddConnectionAsync(rig, $"http://169.254.169.254:{rig.Server.Port}/v1");
         var slow = await AddConnectionAsync(rig, $"{rig.Server.Origin}/v1");
@@ -178,7 +178,7 @@ public sealed class ConnectionTestAndPurgeTests
     [Fact]
     public async Task ConcurrentWorkers_ClaimEachRowOnce()
     {
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"));
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"), lockIsolation: true);
         var tests = new List<Guid>();
         for (var i = 0; i < 6; i++)
         {
@@ -219,7 +219,7 @@ public sealed class ConnectionTestAndPurgeTests
     [Fact]
     public async Task StaleClaims_Expire()
     {
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"));
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"), lockIsolation: true);
         var worker = rig.Provider.GetRequiredService<ConnectionTestWorker>();
         var stale = await AddConnectionAsync(rig, $"{rig.Server.Origin}/stale");
         var fresh = await AddConnectionAsync(rig, $"{rig.Server.Origin}/fresh");
@@ -240,7 +240,7 @@ public sealed class ConnectionTestAndPurgeTests
     [Fact]
     public async Task HostedService_CompletesARowCreatedThroughTheApiStore()
     {
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"));
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"), lockIsolation: true);
         var (connectionId, revisionId) = await AddConnectionAsync(rig, $"{rig.Server.Origin}/hosted");
         var testId = await RequestAsync(rig, connectionId, revisionId);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["BackgroundServices:Enabled"] = "true", ["ConnectionTests:PollSeconds"] = "1" }).Build();
@@ -266,7 +266,7 @@ public sealed class ConnectionTestAndPurgeTests
     [Fact]
     public async Task PurgeHostedService_DeletesExpiredArtifacts_UnderASingleLease()
     {
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"));
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"), lockIsolation: true);
         var writer = rig.Provider.GetRequiredService<IArtifactWriter>();
         var document = System.Text.Encoding.UTF8.GetBytes("{\"columns\":[],\"records\":[{\"v\":1}],\"truncated\":false}");
         var expired = (await writer.WriteAsync(new ArtifactWriteRequest(rig.World.TenantId, rig.ProjectId, rig.RunId, Guid.NewGuid(), null, 1, document), default)).ArtifactId!.Value;

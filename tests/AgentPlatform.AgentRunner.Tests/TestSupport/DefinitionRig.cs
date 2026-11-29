@@ -197,6 +197,7 @@ internal sealed class DefinitionRig : IAsyncDisposable
     /// <param name="upstreamOrigin">An origin to call instead of the rig's loopback server (a real running lab); null uses the loopback server.</param>
     /// <param name="existingWorld">A tenant world created earlier (so a Broker can be started with that tenant's secret first); null creates one.</param>
     /// <param name="lockSettings">True takes the Test Settings lock and builds the rig in that tenant (for a test that stores provider keys or changes tenant settings); disposing the rig removes the keys and releases the lock.</param>
+    /// <param name="lockIsolation">True takes the Test Isolation lock and builds the rig in that tenant (for a test that claims the tenant's next pending connection test or counts tenant rows); disposing the rig releases the lock.</param>
     /// <param name="link">True (the default) seeds the approved project link a carried-over connection has: the rig's project to its connection, with the connection's own pair and everything allowed
     /// (build-project-connections D4: without a link the Runner's gate refuses PROJECT_NOT_LINKED); false seeds none.</param>
     /// <returns>The rig.</returns>
@@ -204,13 +205,14 @@ internal sealed class DefinitionRig : IAsyncDisposable
         Func<HttpListenerContext, SeenRequest, Task> handler, int connectionCap = 1000, int? toolCap = null, string? scope = "invoke", string operationKey = "list",
         string engine = "HttpApi", Dictionary<string, string?>? configure = null, Action<IServiceCollection>? replace = null, string? fixedParametersJson = null,
         object? auth = null, bool useRealSessions = false, string basePath = "/v1", string listPath = "/items", string? upstreamOrigin = null, World? existingWorld = null, bool link = true,
-        bool lockSettings = false)
+        bool lockSettings = false, bool lockIsolation = false)
     {
         SqlTestSupport.RowSet? held = null;
-        if (lockSettings)
+        if (lockSettings || lockIsolation)
         {
-            // A test that stores tenant provider keys (or any tenant-wide setting) owns Test Settings for its whole length; the rig releases it, and removes the keys, when disposed.
-            held = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestSettings);
+            // A test that stores tenant provider keys (or any tenant-wide setting) owns Test Settings, and a test that claims "the next pending connection test of the tenant" or counts tenant rows
+            // owns Test Isolation, for its whole length; the rig releases the lock, and removes the keys, when disposed.
+            held = await SqlTestSupport.RowSet.LockAsync(lockSettings ? FixedTestData.TestSettings : FixedTestData.TestIsolation);
             existingWorld = await CreateLockedWorldAsync(held);
         }
 
@@ -254,7 +256,16 @@ internal sealed class DefinitionRig : IAsyncDisposable
         SqlTestSupport.RowSet? held)
     {
         var world = existingWorld ?? await CreateWorldAsync();
-        scope = scope == "invoke" ? world.Scope("invoke") : scope; // the default scope is made unique to the world (Test Main is shared); a test that starts a Broker for it uses world.Scope("invoke") too
+        if (scope == "invoke")
+        {
+            // The default scope is made unique to the world (Test Main is shared, and the Broker and the login lookups bind a scope to its destinations); a test that starts a Broker for it uses
+            // world.Scope("invoke") too. The scope is put on the platform's allowed list (an HttpApi scope cannot be tenant-registered), so promotion and the connection checks accept it;
+            // the row set removes it again.
+            scope = world.Scope("invoke");
+            await ExecAsync("IF NOT EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = N'HttpApi' AND ScopeName = @S) INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'HttpApi', @S);",
+                ("@S", scope));
+            world.Held.AddAllowedScope("HttpApi", scope);
+        }
         await EnsureDefinitionOperationAsync();
         var server = LoopbackServer.Start(handler);
         var (projectId, runId) = await SeedRunAsync(world, projectId: null);

@@ -12,8 +12,7 @@
 // and the refusal is audited with its code (NotSubmitted, ScopeBoundElsewhere);
 // an Active revision uses the credential for every kind of test; EVERY redirect, same host included, is REDIRECT_NOT_FOLLOWED and the other server saw nothing; the request path is
 // cleared when the row completes; and the key, the Location value, the vault path and the token are in no row, audit record or log line.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using System.Net;
 using System.Security.Cryptography;
@@ -112,10 +111,10 @@ public sealed class DraftCredentialedTestTests
     [Fact]
     public async Task SubmittedDraft_OwnDestination_SendsCredential()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", FreshScope, JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope(FreshScope), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
-        var draft = await NewDraftAsync(rig, scopeName: FreshScope);
+        var draft = await NewDraftAsync(rig, scopeName: world.Scope(FreshScope));
         await SubmitAsync(rig, draft);
 
         var testId = await RunTestAsync(rig, draft, new ConnectionTestSpec("TestRequest", "GET", "/vendors?page=1"));
@@ -140,9 +139,9 @@ public sealed class DraftCredentialedTestTests
     [Fact]
     public async Task ChangedDestinationDraft_ScopeBoundElsewhere_NoCredential()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
         await using var other = LoopbackServer.Start(RequiresKey(Key));
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
         var draft = await NewDraftAsync(rig, other.Origin + "/api/v1");
         await SubmitAsync(rig, draft);
@@ -163,9 +162,9 @@ public sealed class DraftCredentialedTestTests
     [Fact]
     public async Task UnsubmittedDraft_NoCredential()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
         await using var other = LoopbackServer.Start(RequiresKey(Key));
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
         var draft = await NewDraftAsync(rig, other.Origin + "/api/v1");
 
@@ -189,8 +188,8 @@ public sealed class DraftCredentialedTestTests
     [InlineData(true)]
     public async Task DraftAtAnApprovedDestination_GetsTheCredential_AuditedApprovedDestination(bool submit)
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
         var draft = await NewDraftAsync(rig);
         if (submit)
@@ -215,8 +214,8 @@ public sealed class DraftCredentialedTestTests
     [Fact]
     public async Task ActiveRevision_UsesTheCredential_AndSaysBound()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
 
         var testId = await RunTestAsync(rig, rig.RevisionId, ConnectionTestSpec.Reachability);
@@ -238,8 +237,8 @@ public sealed class DraftCredentialedTestTests
     [InlineData(308)]
     public async Task SameHostRedirect_NotFollowed(int status)
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, async (context, seen) =>
         {
             context.Response.StatusCode = status;
@@ -267,9 +266,9 @@ public sealed class DraftCredentialedTestTests
     [InlineData(308)]
     public async Task OtherHostRedirect_NotFollowed_SecondServerSawNothing(int status)
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
         await using var second = LoopbackServer.Json("{\"leaked\":true}");
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, async (context, seen) =>
         {
             context.Response.StatusCode = status;
@@ -296,8 +295,8 @@ public sealed class DraftCredentialedTestTests
     [InlineData("SampleRequest")]
     public async Task ActiveRevision_TestOrSampleRequest_UsesTheCredential(string kind)
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
 
         var testId = await RunTestAsync(rig, rig.RevisionId, new ConnectionTestSpec(kind, "GET", "/vendors"));
@@ -315,8 +314,8 @@ public sealed class DraftCredentialedTestTests
     [Fact]
     public async Task PathWithTheCredentialParameter_SendsNothing()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker, QueryAuth);
         var draft = await NewDraftAsync(rig);
         await SubmitAsync(rig, draft);
@@ -338,8 +337,8 @@ public sealed class DraftCredentialedTestTests
     [Fact]
     public async Task InvalidRowContent_SendsNothing()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
         var draft = await NewDraftAsync(rig);
         await SubmitAsync(rig, draft);
@@ -367,10 +366,10 @@ public sealed class DraftCredentialedTestTests
     [Fact]
     public async Task NothingSecretInRowLogsOrAudit()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", FreshScope, JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope(FreshScope), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
-        var draft = await NewDraftAsync(rig, scopeName: FreshScope);
+        var draft = await NewDraftAsync(rig, scopeName: world.Scope(FreshScope));
         await SubmitAsync(rig, draft);
 
         var allowed = await RunTestAsync(rig, draft, new ConnectionTestSpec("TestRequest", "GET", "/vendors"));
@@ -382,7 +381,7 @@ public sealed class DraftCredentialedTestTests
         {
             var everything = await EverythingAsync(rig, testId);
             Assert.DoesNotContain(Key, everything, StringComparison.Ordinal);
-            Assert.DoesNotContain(SecretServingBrokerProcess.SecretName(world.TenantId, "HttpApi", FreshScope), everything, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(SecretServingBrokerProcess.SecretName(world.TenantId, "HttpApi", world.Scope(FreshScope)), everything, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("credentials/" + world.TenantId.ToString("D"), everything, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("Bearer ", everything, StringComparison.Ordinal);
         }
@@ -392,10 +391,10 @@ public sealed class DraftCredentialedTestTests
     [Fact]
     public async Task EveryAttempt_IsAudited()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", FreshScope, JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope(FreshScope), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
-        var draft = await NewDraftAsync(rig, scopeName: FreshScope);
+        var draft = await NewDraftAsync(rig, scopeName: world.Scope(FreshScope));
         await SubmitAsync(rig, draft);
 
         var allowed = await RunTestAsync(rig, draft, new ConnectionTestSpec("TestRequest", "GET", "/vendors"));

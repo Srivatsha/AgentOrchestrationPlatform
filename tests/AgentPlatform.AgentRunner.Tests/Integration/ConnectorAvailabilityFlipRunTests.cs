@@ -9,8 +9,7 @@
 // scripted model that calls the tool, and assert the recorded call is refused with the catalog's code (OPERATION_NOT_AVAILABLE
 // while the connector still has another Available operation, CONNECTOR_NOT_AVAILABLE once it has none), the node ends Succeeded
 // (the model is told the call was refused and answers), and the recording connector, registry and session saw nothing.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -35,7 +34,7 @@ public sealed class ConnectorAvailabilityFlipRunTests
     private static async Task<NodeResult> RunAsync(AgentInvokeNodeExecutor executor, World world, Guid agentId, Guid agentVersionId)
     {
         var runId = await SeedRunAsync(world.TenantId);
-        var task = "Go.\nFAKE_TOOL_CALL: " + JsonSerializer.Serialize(new { name = ToolName, arguments = new { } });
+        var task = "Go.\nFAKE_TOOL_CALL: " + JsonSerializer.Serialize(new { name = world.ToolName(ToolName), arguments = new { } });
         return await executor.ExecuteAsync(Context(runId, world.TenantId, agentId, agentVersionId, task), CancellationToken.None);
     }
 

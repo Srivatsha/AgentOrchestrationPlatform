@@ -13,8 +13,7 @@
 // The recording session provider and connector registry are observers that prove "nothing executed"; the catalog read, the
 // refusal rule and the Registry gate under test are the real ones. The end-to-end broker path for HttpApi is covered by
 // ToolkitActionNodeExecutorRealIntegrationTests and ToolkitInvokerAdapterRealIntegrationTests.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

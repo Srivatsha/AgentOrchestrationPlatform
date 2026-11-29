@@ -9,8 +9,7 @@
 // The operation-level code, OPERATION_NOT_AVAILABLE, is proved the same way (promotion check, enforced promotion and the run
 // stage over SQL) on a ThrowawayConnector that has an Available operation next to its Planned "later" one.
 // The database does not check Status, so these tests reach a Published Planned row with plain SQL, the way no caller could.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -75,7 +74,7 @@ public sealed class PlannedOperationRealDatabaseTests
         Assert.Equal("Planned", definition.OperationStatus);
         var binding = Binding(definition, out var registry, out var sessions);
 
-        var result = await binding.InvokeAsync(new ToolInvocationRequest(Guid.NewGuid(), "c1", "planned_click", "{}"), CancellationToken.None);
+        var result = await binding.InvokeAsync(new ToolInvocationRequest(Guid.NewGuid(), "c1", world.ToolName("planned_click"), "{}"), CancellationToken.None);
 
         Assert.False(result.Succeeded);
         Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
@@ -97,7 +96,7 @@ public sealed class PlannedOperationRealDatabaseTests
         Assert.Equal("Available", definition.OperationStatus);
         var binding = Binding(definition, out var registry, out var sessions);
 
-        var result = await binding.InvokeAsync(new ToolInvocationRequest(Guid.NewGuid(), "c1", "legacy_zen", "{}"), CancellationToken.None);
+        var result = await binding.InvokeAsync(new ToolInvocationRequest(Guid.NewGuid(), "c1", world.ToolName("legacy_zen"), "{}"), CancellationToken.None);
 
         Assert.True(result.Succeeded);
         Assert.Single(registry.Connector.Invocations);
@@ -121,7 +120,7 @@ public sealed class PlannedOperationRealDatabaseTests
         var check = await registry.GetCheckAsync(workflowId, versionId);
         var thrown = await Assert.ThrowsAsync<WorkflowVersionNotPromotableException>(() => registry.PromoteAsync(versionId, world.Approver.UserId));
 
-        Assert.Contains(check.Issues, i => i.Code == "CONNECTOR_NOT_AVAILABLE" && i.NodeId == "agent1" && i.Message.Contains("planned_pin"));
+        Assert.Contains(check.Issues, i => i.Code == "CONNECTOR_NOT_AVAILABLE" && i.NodeId == "agent1" && i.Message.Contains(world.ToolName("planned_pin")));
         Assert.Contains(thrown.Issues, i => i.Code == "CONNECTOR_NOT_AVAILABLE");
         Assert.Empty(await registry.DeclaredScopesAsync(versionId));
     }
@@ -156,7 +155,7 @@ public sealed class PlannedOperationRealDatabaseTests
         var check = await registry.GetCheckAsync(workflowId, versionId);
         var thrown = await Assert.ThrowsAsync<WorkflowVersionNotPromotableException>(() => registry.PromoteAsync(versionId, world.Approver.UserId));
 
-        Assert.Contains(check.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE" && i.NodeId == "agent1" && i.Message.Contains("mixed_later_pin"));
+        Assert.Contains(check.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE" && i.NodeId == "agent1" && i.Message.Contains(world.ToolName("mixed_later_pin")));
         Assert.DoesNotContain(check.Issues, i => i.Code == "CONNECTOR_NOT_AVAILABLE");
         Assert.Contains(thrown.Issues, i => i.Code == "OPERATION_NOT_AVAILABLE");
         Assert.Empty(await registry.DeclaredScopesAsync(versionId));
@@ -174,7 +173,7 @@ public sealed class PlannedOperationRealDatabaseTests
         Assert.True(definition.ConnectorHasAvailableOperation);
         var binding = Binding(definition, out var registry, out var sessions);
 
-        var result = await binding.InvokeAsync(new ToolInvocationRequest(Guid.NewGuid(), "c1", "mixed_later_run", "{}"), CancellationToken.None);
+        var result = await binding.InvokeAsync(new ToolInvocationRequest(Guid.NewGuid(), "c1", world.ToolName("mixed_later_run"), "{}"), CancellationToken.None);
 
         Assert.False(result.Succeeded);
         Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);

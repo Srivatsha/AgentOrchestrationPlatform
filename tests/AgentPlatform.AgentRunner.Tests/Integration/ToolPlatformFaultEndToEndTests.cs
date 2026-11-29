@@ -8,8 +8,7 @@
 //     call never ran), the step output holds the failed open_browser call with its code, and no needs_review result exists anywhere (the scripted needs_review response is never reached);
 //   * Refuse(Busy): the error goes back to the model, which is called again and submits its result, so the step finishes normally.
 // Needs the SQL Server test database (AGENTPLATFORM_TEST_DATABASE=AgentPlatformOwnerTest).
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -68,6 +67,9 @@ public sealed class ToolPlatformFaultEndToEndTests
         /// <param name="script">The responses, in call order.</param>
         public ScriptedModel(IReadOnlyList<LlmResponse> script) => _script = script;
 
+        /// <summary>The logical tool names the script uses, mapped to the unique names the world gave the tools.</summary>
+        public Dictionary<string, string> Names { get; } = new();
+
         /// <summary>How many times the model was called.</summary>
         public int CallCount { get; private set; }
 
@@ -76,7 +78,19 @@ public sealed class ToolPlatformFaultEndToEndTests
         {
             var index = Math.Min(CallCount, _script.Count - 1);
             CallCount++;
-            return Task.FromResult(_script[index]);
+            var response = _script[index];
+            if (response.RawToolCallPayload is { } payload)
+            {
+                // The test tools carry names unique to the world (tools are unique per tenant and the shared tenants keep them), so the scripted calls are renamed to them.
+                foreach (var (logical, unique) in Names)
+                {
+                    payload = payload.Replace("\"name\":\"" + logical + "\"", "\"name\":\"" + unique + "\"", StringComparison.Ordinal);
+                }
+
+                response = response with { RawToolCallPayload = payload };
+            }
+
+            return Task.FromResult(response);
         }
     }
 
@@ -99,7 +113,7 @@ public sealed class ToolPlatformFaultEndToEndTests
         /// <summary>Lays the browser pin over a tool named open_browser or click_page.</summary>
         private static ToolVersionDefinition Pin(ToolVersionDefinition tool)
         {
-            var operation = tool.ToolName == "open_browser" ? "open_browser" : "click";
+            var operation = tool.ToolName.StartsWith("tst-open-browser-", StringComparison.Ordinal) ? "open_browser" : "click";
             return tool with
             {
                 ConnectorType = "BrowserAutomation",
@@ -164,6 +178,8 @@ public sealed class ToolPlatformFaultEndToEndTests
             });
         var executor = provider.GetServices<INodeExecutor>().OfType<AgentInvokeNodeExecutor>().Single();
         const string schema = "{\"type\":\"object\",\"properties\":{}}";
+        model.Names["open_browser"] = world.ToolName("open_browser");
+        model.Names["click_page"] = world.ToolName("click_page");
         var (_, openVersion) = await CreateToolAsync(world, "open_browser", "{\"url\":\"https://example.test/api\"}", schema, scope: null);
         var (_, clickVersion) = await CreateToolAsync(world, "click_page", "{\"url\":\"https://example.test/api\"}", schema, scope: null);
         var (agentId, versionId) = await CreateAgentAsync(world, "You drive a browser.", null, 6, 8000, new[] { openVersion, clickVersion }, outputSchemaJson: ResultEnvelopeSchema.TextResultSchemaJson);
@@ -198,7 +214,7 @@ public sealed class ToolPlatformFaultEndToEndTests
         Assert.Equal(1, model.CallCount);
         Assert.Equal(new[] { "open_browser" }, runtime.Calls.ToArray());
         var call = JsonDocument.Parse(result.OutputPayloadJson!).RootElement.GetProperty("toolCalls").EnumerateArray().Single();
-        Assert.Equal("open_browser", call.GetProperty("toolName").GetString());
+        Assert.Equal(world.ToolName("open_browser"), call.GetProperty("toolName").GetString());
         Assert.Equal("failed", call.GetProperty("outcome").GetString());
         Assert.Contains("BROWSER_LOW_MEMORY", result.OutputPayloadJson, StringComparison.Ordinal);
         Assert.DoesNotContain("needs_review", result.OutputPayloadJson, StringComparison.Ordinal);

@@ -8,8 +8,7 @@
 // Available throughout, and an unflipped HttpApi tool is run while the throwaway connector is flipped to prove it is unaffected.
 // A throwaway connector has no runtime mapping, so once it is Available again the binding's NEXT check (unsupported_connector)
 // answers; the assertions say exactly that rather than pretending the tool executes.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -62,17 +61,17 @@ public sealed class ConnectorAvailabilityFlipRealDatabaseTests
         var world = await CreateWorldAsync();
         var (_, versionId) = await CreateConnectorToolAsync(world, connector.Type, "fetch", "flip_tool");
 
-        await AssertRefusedAsync(world, versionId, "flip_tool", "unsupported_connector"); // Available: only the mapping check answers
+        await AssertRefusedAsync(world, versionId, world.ToolName("flip_tool"), "unsupported_connector"); // Available: only the mapping check answers
 
         await connector.SetStatusAsync("fetch", "Planned");
-        await AssertRefusedAsync(world, versionId, "flip_tool", "OPERATION_NOT_AVAILABLE"); // fetch2 is still Available
+        await AssertRefusedAsync(world, versionId, world.ToolName("flip_tool"), "OPERATION_NOT_AVAILABLE"); // fetch2 is still Available
 
         await connector.SetStatusAsync("fetch2", "Planned");
-        await AssertRefusedAsync(world, versionId, "flip_tool", "CONNECTOR_NOT_AVAILABLE"); // no Available operation left
+        await AssertRefusedAsync(world, versionId, world.ToolName("flip_tool"), "CONNECTOR_NOT_AVAILABLE"); // no Available operation left
 
         await connector.SetStatusAsync("fetch", "Available");
         await connector.SetStatusAsync("fetch2", "Available");
-        await AssertRefusedAsync(world, versionId, "flip_tool", "unsupported_connector"); // restored: availability no longer refuses
+        await AssertRefusedAsync(world, versionId, world.ToolName("flip_tool"), "unsupported_connector"); // restored: availability no longer refuses
         var restored = (await world.Author.ToolReader.GetVersionsAsync(world.TenantId, new[] { versionId }, default)).Single();
         Assert.Null(restored.AvailabilityRefusalCode);
     }
@@ -88,9 +87,9 @@ public sealed class ConnectorAvailabilityFlipRealDatabaseTests
         await connector.SetStatusAsync("fetch", "Planned");
         await connector.SetStatusAsync("fetch2", "Planned");
 
-        await AssertRefusedAsync(world, flippedVersion, "flipped_tool", "CONNECTOR_NOT_AVAILABLE");
+        await AssertRefusedAsync(world, flippedVersion, world.ToolName("flipped_tool"), "CONNECTOR_NOT_AVAILABLE");
         var registry = new RecordingConnectorRegistry();
-        var result = await RunAsync(world, httpVersion, "stable_zen", registry);
+        var result = await RunAsync(world, httpVersion, world.ToolName("stable_zen"), registry);
 
         Assert.True(result.Succeeded);
         Assert.Single(registry.Connector.Invocations);

@@ -124,48 +124,6 @@ public static class SqlTestSupport
     }
 
     /// <summary>
-    /// LEGACY (queue step 16, left): inserts a throwaway <c>tenancy.Tenants</c> row. Only <c>AgentInvokeTestSupport.CreateWorldAsync</c> still calls it, for the "world" tests
-    /// that need a whole private tenant (see the LEFT note in that file).
-    /// </summary>
-    /// <param name="connection">An open connection.</param>
-    /// <param name="name">The tenant name.</param>
-    /// <returns>The new tenant id.</returns>
-    public static async Task<Guid> SeedLegacyTenantAsync(SqlConnection connection, string name)
-    {
-        var tenantId = Guid.NewGuid();
-        await using var command = connection.CreateCommand();
-        command.CommandText = "INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion, CreatedAt) VALUES (@TenantId, @Name, 'us-dev', SYSUTCDATETIME());";
-        command.Parameters.AddWithValue("@TenantId", tenantId);
-        command.Parameters.AddWithValue("@Name", name);
-        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-        return tenantId;
-    }
-
-    /// <summary>LEGACY (queue step 16, left): inserts a throwaway <c>tenancy.Users</c> row plus its <c>tenancy.TenantUsers</c> membership; used only for the "world" tests.</summary>
-    /// <param name="connection">An open connection.</param>
-    /// <param name="tenantId">The throwaway tenant.</param>
-    /// <param name="displayName">The display name.</param>
-    /// <returns>The new user id.</returns>
-    public static async Task<Guid> SeedLegacyUserAsync(SqlConnection connection, Guid tenantId, string displayName)
-    {
-        var userId = Guid.NewGuid();
-        var suffix = userId.ToString("N")[..8];
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = @"
-            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
-            VALUES (@UserId, @Email, @Subject, @DisplayName, SYSUTCDATETIME());
-            INSERT INTO tenancy.TenantUsers (TenantId, UserId, JoinedAt) VALUES (@TenantId, @UserId, SYSUTCDATETIME());";
-        command.Parameters.AddWithValue("@UserId", userId);
-        command.Parameters.AddWithValue("@Email", $"agentrunner-it-{suffix}@example.com");
-        command.Parameters.AddWithValue("@Subject", $"agentrunner-it-subject-{suffix}");
-        command.Parameters.AddWithValue("@DisplayName", displayName);
-        command.Parameters.AddWithValue("@TenantId", tenantId);
-        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-        return userId;
-    }
-
-    /// <summary>
     /// Inserts a real <c>registry.WorkflowDefinitions</c> row plus its one <c>registry.WorkflowVersions</c>
     /// row, whose <c>GraphDocument</c> is the given, already-serialized graph JSON (see
     /// <see cref="BuildGraphDocumentJson"/>).
@@ -237,20 +195,6 @@ public static class SqlTestSupport
         }
     }
 
-    /// <summary>LEGACY (queue step 16, left): inserts a quota row for a throwaway tenant; used only for the "world" tests.</summary>
-    /// <param name="connection">An open connection.</param>
-    /// <param name="tenantId">The throwaway tenant.</param>
-    /// <returns>A task that completes when the row exists.</returns>
-    public static async Task SeedLegacyTenantQuotaAsync(SqlConnection connection, Guid tenantId)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = @"
-            INSERT INTO tenancy.TenantQuotas (TenantId, MaxActiveRuns, MaxTokensPerDay, MaxCredentialLeasesPerHour)
-            VALUES (@TenantId, 50, 5000000, 500);";
-        command.Parameters.AddWithValue("@TenantId", tenantId);
-        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-    }
-
     /// <summary>
     /// Inserts a real <c>registry.CredentialScopeDeclarations</c> row - the real Credential
     /// Broker's <c>EfCredentialScopeAuthorizationReader.IsScopeAuthorizedAsync</c> check this
@@ -306,6 +250,9 @@ public static class SqlTestSupport
         private readonly List<Guid> _workflows = new();
         private readonly List<Guid> _projects = new();
         private readonly List<(Guid TenantId, string Name)> _assets = new();
+        private readonly List<(string TargetType, string ScopeName)> _scopes = new();
+        private readonly List<(Guid TenantId, string TargetType, string ScopeName)> _tenantScopes = new();
+        private readonly List<(Guid IntakeId, Guid QueueId)> _intakes = new();
         private readonly FixedTestData.LockScope? _lock;
         private bool _disposed;
 
@@ -366,6 +313,40 @@ public static class SqlTestSupport
                 {
                     _assets.Add((tenantId, name));
                 }
+            }
+        }
+
+        /// <summary>Remembers an intake (with its stored messages and artifact grants) and the work queue it feeds, to remove (the cleanup script does not touch intakes).</summary>
+        /// <param name="intakeId">The intake id.</param>
+        /// <param name="queueId">The target work queue id.</param>
+        public void AddIntake(Guid intakeId, Guid queueId)
+        {
+            lock (_gate)
+            {
+                _intakes.Add((intakeId, queueId));
+            }
+        }
+
+        /// <summary>Remembers a credential scope a test registered for one tenant (security.TenantCredentialScopes, what adding a login does), to remove.</summary>
+        /// <param name="tenantId">The tenant.</param>
+        /// <param name="targetType">Mailbox, Relational or Browser.</param>
+        /// <param name="scopeName">The scope name the test registered.</param>
+        public void AddTenantScope(Guid tenantId, string targetType, string scopeName)
+        {
+            lock (_gate)
+            {
+                _tenantScopes.Add((tenantId, targetType, scopeName));
+            }
+        }
+
+        /// <summary>Remembers a credential scope a test put on the platform's allowed list (registry.AllowedCredentialScopes), to remove.</summary>
+        /// <param name="targetType">The credential target type, for example HttpApi.</param>
+        /// <param name="scopeName">The scope name the test added.</param>
+        public void AddAllowedScope(string targetType, string scopeName)
+        {
+            lock (_gate)
+            {
+                _scopes.Add((targetType, scopeName));
             }
         }
 
@@ -449,7 +430,7 @@ public static class SqlTestSupport
         /// 1. Collect the run ids: the remembered runs plus every run of a remembered workflow's versions, into a temp table.
         /// 2. Delete the run children, then the runs; any run that stays is marked Cancelled.
         /// 3. Delete the workflows' promotions, history, scope declarations, versions and definitions.
-        /// 4. Delete the remembered assets by tenant and name, then the projects (with their memberships).
+        /// 4. Delete the remembered assets by tenant and name, then the intakes (messages, grants) with their queues, the registered credential scopes, then the projects (with their memberships).
         /// </remarks>
         private async Task PurgeAsync()
         {
@@ -457,15 +438,21 @@ public static class SqlTestSupport
             List<Guid> workflows;
             List<Guid> projects;
             List<(Guid TenantId, string Name)> assets;
+            List<(string TargetType, string ScopeName)> scopes;
+            List<(Guid TenantId, string TargetType, string ScopeName)> tenantScopes;
+            List<(Guid IntakeId, Guid QueueId)> intakes;
             lock (_gate)
             {
                 runs = _runs.Distinct().ToList();
                 workflows = _workflows.Distinct().ToList();
                 projects = _projects.Distinct().ToList();
                 assets = _assets.Distinct().ToList();
+                scopes = _scopes.Distinct().ToList();
+                tenantScopes = _tenantScopes.Distinct().ToList();
+                intakes = _intakes.Distinct().ToList();
             }
 
-            if (runs.Count + workflows.Count + projects.Count + assets.Count == 0)
+            if (runs.Count + workflows.Count + projects.Count + assets.Count + scopes.Count + tenantScopes.Count + intakes.Count == 0)
             {
                 return;
             }
@@ -522,6 +509,49 @@ public static class SqlTestSupport
                 catch (SqlException ex)
                 {
                     System.Diagnostics.Trace.TraceWarning($"Test asset purge refused (SQL error {ex.Number}): {ex.Message}");
+                }
+            }
+
+            foreach (var (intakeId, queueId) in intakes)
+            {
+                var id = $"'{intakeId:D}'";
+                await TryRunAsync(connection, $"DELETE FROM intake.MessageArtifactGrants WHERE MessageId IN (SELECT MessageId FROM intake.Messages WHERE IntakeId = {id});").ConfigureAwait(false);
+                await TryRunAsync(connection, $"DELETE FROM artifacts.Artifacts WHERE IntakeMessageId IN (SELECT MessageId FROM intake.Messages WHERE IntakeId = {id});").ConfigureAwait(false);
+                await TryRunAsync(connection, $"DELETE FROM intake.Messages WHERE IntakeId = {id};").ConfigureAwait(false);
+                await TryRunAsync(connection, $"DELETE FROM intake.Intakes WHERE IntakeId = {id};").ConfigureAwait(false);
+                await TryRunAsync(connection, $"DELETE FROM queues.WorkQueues WHERE QueueId = '{queueId:D}';").ConfigureAwait(false);
+            }
+
+            foreach (var (tenantId, targetType, scopeName) in tenantScopes)
+            {
+                try
+                {
+                    await using var command = connection.CreateCommand();
+                    command.CommandText = "DELETE FROM security.TenantCredentialScopes WHERE TenantId = @T AND TargetType = @Ty AND ScopeName = @S;";
+                    command.Parameters.AddWithValue("@T", tenantId);
+                    command.Parameters.AddWithValue("@Ty", targetType);
+                    command.Parameters.AddWithValue("@S", scopeName);
+                    await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+                }
+                catch (SqlException ex)
+                {
+                    System.Diagnostics.Trace.TraceWarning($"Test tenant-scope purge refused (SQL error {ex.Number}): {ex.Message}");
+                }
+            }
+
+            foreach (var (targetType, scopeName) in scopes)
+            {
+                try
+                {
+                    await using var command = connection.CreateCommand();
+                    command.CommandText = "DELETE FROM registry.AllowedCredentialScopes WHERE TargetType = @Ty AND ScopeName = @S;";
+                    command.Parameters.AddWithValue("@Ty", targetType);
+                    command.Parameters.AddWithValue("@S", scopeName);
+                    await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+                }
+                catch (SqlException ex)
+                {
+                    System.Diagnostics.Trace.TraceWarning($"Test allowed-scope purge refused (SQL error {ex.Number}): {ex.Message}");
                 }
             }
 

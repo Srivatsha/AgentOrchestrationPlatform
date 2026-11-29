@@ -13,8 +13,7 @@
 // folder; one message becomes one Stored message with its PDF artifact, the server message carries $SwyftProcessed, the dispatcher delivers one queue item with reference
 // email:<MessageId>; every lease is revoked; the GreenMail password appears in no audit row, lease row, log line, queue item or DTF payload.
 // The test is [IMAP]: it is Skipped WITH THE REASON when Docker cannot run GreenMail.
-// LEFT (queue step 16): this class builds a whole private tenant through AgentInvokeTestSupport.CreateWorldAsync (a throwaway tenant, author and approver; see the
-// LEFT note in TestSupport/AgentInvokeTestSupport.cs for the reasons), so it cannot move onto the fixed test tenants yet.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using System.Text;
 using System.Text.Json;
@@ -166,12 +165,16 @@ public sealed class MailboxWizardEndToEndTests
             raw.Command("CREATE \"" + folder + "\"");
         }
 
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        // The intake pass, the audit read and the intake stop below act on the whole tenant, so this test owns Test Isolation (its lock) for its length.
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        var mailboxScope = world.Scope(Scope); // unique to the world: the Broker binds a scope to the destinations its connections approve
+        await AgentInvokeTestSupport.RegisterTenantScopeAsync(world, "Mailbox", mailboxScope);
         var projectId = Guid.NewGuid();
         var queueId = Guid.NewGuid();
+        world.Held.AddProject(projectId);
         await DefinitionRig.ExecAsync(
             "INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U); INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @T, @P, @QN);",
-            ("@P", projectId), ("@T", world.TenantId), ("@N", "mbx-e2e-" + projectId.ToString("N")[..8]), ("@U", world.Author.UserId), ("@Q", queueId), ("@QN", "invoices-" + queueId.ToString("N")[..8]));
+            ("@P", projectId), ("@T", world.TenantId), ("@N", FixedTestData.UniqueName("mbx-e2e")), ("@U", world.Author.UserId), ("@Q", queueId), ("@QN", FixedTestData.UniqueName("invoices")));
 
         // No host list to arrange (owner decision 2026-11-20): the mailbox login goes only to the connection's own server once it is submitted (Draft) or approved (Active).
         SecretServingBrokerProcess? broker = null;
@@ -179,7 +182,7 @@ public sealed class MailboxWizardEndToEndTests
         var artifactRoot = Path.Combine(AppContext.BaseDirectory, "mbx-e2e-artifacts-" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
-            broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "Mailbox", Scope, JsonSerializer.Serialize(new { username = GreenMailServer.User, password = GreenMailServer.MarkerPassword }));
+            broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "Mailbox", mailboxScope, JsonSerializer.Serialize(new { username = GreenMailServer.User, password = GreenMailServer.MarkerPassword }));
             var logs = new CollectingLoggerProvider();
             var configuration = new ConfigurationBuilder()
                 .AddConfiguration(AgentInvokeTestSupport.BuildConfiguration(broker.BaseAddress, allowedHost: "127.0.0.1"))
@@ -225,7 +228,7 @@ public sealed class MailboxWizardEndToEndTests
             // 1. Create the connection in the wizard: definition, Draft version, Draft revision and details in one transaction.
             var name = "AP inbox " + Guid.NewGuid().ToString("N")[..8];
             var saved = await maker.Wizard.SaveDraftAsync(
-                new WizardSaveRequest(null, "mailbox", name, "Supplier invoices", string.Empty, "Mailbox", Scope, null, null, null, null, null,
+                new WizardSaveRequest(null, "mailbox", name, "Supplier invoices", string.Empty, "Mailbox", mailboxScope, null, null, null, null, null,
                     Mailbox: new MailboxDetailsInput("imap", "127.0.0.1", GreenMailServer.ImapsPort, "implicitTls", null)), default);
             var intakeApi = new IntakeService(new SqlIntakeApiStore(() => TestDatabase.ConnectionString()), new IntakeCaller(world.TenantId, world.Author.UserId), provider.GetRequiredService<IIntakeAudit>());
             Assert.Equal("127.0.0.1", (await intakeApi.GetDetailsAsync(saved.ConnectionId, saved.RevisionId, default)).Server);
@@ -265,7 +268,7 @@ public sealed class MailboxWizardEndToEndTests
             Assert.Equal("Active", Slurp("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)).Trim().TrimEnd('|'));
 
             // 3b. build-project-connections D4: the intake's project is linked to the (now approved) mailbox connection, with the connection's own login (what an approved link holds).
-            await DefinitionRig.SeedLinkAsync(world, saved.ConnectionId, projectId, "Mailbox", Scope);
+            await DefinitionRig.SeedLinkAsync(world, saved.ConnectionId, projectId, "Mailbox", mailboxScope);
 
             // 4. An intake on the connection (queue target), started; one invoice arrives in the watched folder.
             var intake = await intakeApi.CreateAsync(
@@ -334,6 +337,26 @@ public sealed class MailboxWizardEndToEndTests
         finally
         {
             await DefinitionRig.ExecAsync("UPDATE intake.Intakes SET Status = N'Stopped' WHERE TenantId = @T;", ("@T", world.TenantId));
+            // Test Isolation holds nothing else, so everything the intake left in it goes (the cleanup script does not touch intakes); a guard that refuses leaves the row for the reset.
+            foreach (var statement in new[]
+            {
+                "DELETE FROM intake.MessageArtifactGrants WHERE TenantId = @T;",
+                "DELETE FROM artifacts.Artifacts WHERE TenantId = @T AND IntakeMessageId IS NOT NULL;",
+                "DELETE FROM intake.Messages WHERE TenantId = @T;",
+                "DELETE FROM intake.Intakes WHERE TenantId = @T;",
+                "DELETE FROM queues.WorkQueues WHERE TenantId = @T;",
+            })
+            {
+                try
+                {
+                    await DefinitionRig.ExecAsync(statement, ("@T", world.TenantId));
+                }
+                catch (Microsoft.Data.SqlClient.SqlException)
+                {
+                    // Left for the next reset.
+                }
+            }
+
             // Leave the shared catalog as a Runner WITHOUT EmailIntake:Enabled writes it (Mailbox registered but every provider Planned), so other suites see the default card state.
             await DefinitionRig.ExecAsync("UPDATE connectors.ConnectorOperations SET Status = N'Planned' WHERE ConnectorType = N'Mailbox';");
             provider?.Dispose();

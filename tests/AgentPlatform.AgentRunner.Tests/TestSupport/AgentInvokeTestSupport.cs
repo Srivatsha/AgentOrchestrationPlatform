@@ -52,8 +52,22 @@ public static class AgentInvokeTestSupport
     /// <param name="TenantId">The tenant.</param>
     /// <param name="Author">The maker's actor.</param>
     /// <param name="Approver">The checker's actor (a different user).</param>
-    public sealed record World(Guid TenantId, Actor Author, Actor Approver)
+    public sealed record World(Guid TenantId, Actor Author, Actor Approver) : IAsyncDisposable
     {
+        /// <summary>True for a world made by <see cref="CreateIsolatedWorldAsync"/>, which owns the Test Isolation lock and releases it when disposed.</summary>
+        public bool OwnsRows { get; init; }
+
+        /// <summary>Releases the lock of a world that owns one (removing the rows it registered first); does nothing for a world in a shared tenant.</summary>
+        /// <returns>A task that completes when the lock is released.</returns>
+        /// <remarks>Steps: 1. Return at once unless this world owns its row set. 2. Dispose the row set (purges its rows, resets the tenant, releases the lock).</remarks>
+        public async ValueTask DisposeAsync()
+        {
+            if (OwnsRows && Rows is not null)
+            {
+                await Rows.DisposeAsync();
+            }
+        }
+
         /// <summary>A short unique suffix of this world (8 lowercase hex characters), so credential scope names do not collide inside the shared Test Main tenant.</summary>
         public string Suffix { get; init; } = Guid.NewGuid().ToString("N")[..8];
 
@@ -184,6 +198,45 @@ public static class AgentInvokeTestSupport
             ? (FixedTestData.Users.SettingsAuthor, FixedTestData.Users.SettingsApprover)
             : (FixedTestData.Users.IsolationAuthor, FixedTestData.Users.IsolationAdmin);
         return new World(tenant, ActAs(tenant, author, AuthorCodes), ActAs(tenant, approver, ApproverCodes)) { Rows = held };
+    }
+
+    /// <summary>
+    /// Takes the Test Isolation lock and returns its world, which releases the lock when disposed (<c>await using var world = await CreateIsolatedWorldAsync();</c>). For tests that claim the
+    /// next pending connection test of the tenant, count tenant rows, or need credential scopes no other connection of the tenant approves.
+    /// </summary>
+    /// <returns>The world of Test Isolation, owning the lock.</returns>
+    /// <remarks>Steps: 1. Take the lock. 2. Build the locked world and mark it as the owner of the lock. 3. On failure release the lock.</remarks>
+    public static async Task<World> CreateIsolatedWorldAsync()
+    {
+        var held = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestIsolation);
+        try
+        {
+            return (await CreateLockedWorldAsync(held)) with { OwnsRows = true };
+        }
+        catch
+        {
+            await held.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>Registers a Mailbox, Relational or Browser credential scope for the world's tenant (what adding a login does), so the connection wizard and promotion accept it; the world's row set removes it.</summary>
+    /// <param name="world">The world.</param>
+    /// <param name="targetType">Mailbox, Relational or Browser (an HttpApi scope goes on the platform list instead).</param>
+    /// <param name="scopeName">The scope name (letters, digits and dashes, at most 40 characters).</param>
+    /// <returns>A task that completes when the scope is registered.</returns>
+    /// <remarks>Steps: 1. Insert the row unless it exists. 2. Remember it in the world's row set.</remarks>
+    public static async Task RegisterTenantScopeAsync(World world, string targetType, string scopeName)
+    {
+        await using var connection = await SqlTestSupport.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "IF NOT EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @T AND TargetType = @Ty AND ScopeName = @S) INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy) VALUES (@T, @Ty, @S, @U);";
+        command.Parameters.AddWithValue("@T", world.TenantId);
+        command.Parameters.AddWithValue("@Ty", targetType);
+        command.Parameters.AddWithValue("@S", scopeName);
+        command.Parameters.AddWithValue("@U", world.Author.UserId);
+        await command.ExecuteNonQueryAsync();
+        world.Held.AddTenantScope(world.TenantId, targetType, scopeName);
     }
 
     /// <summary>Removes the tenant-wide and project provider keys of a locked tenant (a key a test set must not outlive it).</summary>

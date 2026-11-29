@@ -161,13 +161,14 @@ COMMIT;
 -- 1. Remove the projects (and their memberships) of the tenant that a test left behind, in their own transaction with TRY/CATCH: a project a guard trigger or a child
 --    row refuses stays (and the sweep or dev-cleanup-test-data.ps1 deals with it later), so one stuck project cannot wedge every serialized test.
 -- 2. Restore the quota row and the tenant name, remove the tenant's LLM tenant settings row, its tenant agent settings row (agents.TenantAgentSettings), its
---    provider keys and its LLM routes (no row means the defaults).
+--    provider keys, its LLM routes and its connection test requests (no row means the defaults).
 -- 3. Restore the fixed users of this tenant (display name) and make their memberships and persona grants exactly the fixed set; remove any other persona grant
 --    or membership in the tenant.
 DELETE FROM llm.ProjectProviderKeys WHERE TenantId = @TenantId;
 DELETE FROM llm.TenantProviderKeys WHERE TenantId = @TenantId;
 DELETE e FROM llm.RouteChainEntries e JOIN llm.Routes r ON r.RouteId = e.RouteId WHERE r.TenantId = @TenantId;
 DELETE FROM llm.Routes WHERE TenantId = @TenantId;
+DELETE FROM connectors.ConnectionTests WHERE TenantId = @TenantId; -- the per-tenant limit is 10 test requests a minute, which back-to-back tests of a serialized tenant would otherwise reach
 SET XACT_ABORT OFF;
 BEGIN TRY
     BEGIN TRAN;
