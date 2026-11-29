@@ -90,6 +90,8 @@ A mailbox connection can also **send** email, not only read it. On the connectio
 
 Sending works with an IMAP mailbox. There is no daily limit and no Microsoft 365 option. Turning sending on is a new revision, approved by a second person. The approver sees **Can send email as X through host:port**, that the sign-in comes from each linked project's own login, never from the workflow, and the warning that approving lets any workflow in a linked project send from this address. A project can send only when its link has **Send email** ticked (see [Project connections](/help/project-connections#sending-email)). See [Send an email from a workflow](/help/send-an-email).
 
+Once the connection is approved with sending on, the sending block shows **Send a test email to me**. It sends one message from the **Send as** address to **your own address only** (the one on your account; you cannot type another recipient) and shows the result in plain words, for example *A test email was sent to your own address. Check your inbox.* If no runner answers, it says *No answer from the runner. Try again.* Before approval the block says to send a test email after the connection is approved. Save any change to the details first.
+
 ## Test connection
 
 **Test connection** (the **Test** tab) checks that the platform can reach the service, or sends one read-only GET to a path you give. It sends a short test job and the page waits for the result. The test does not change anything. One result is shown in plain words:

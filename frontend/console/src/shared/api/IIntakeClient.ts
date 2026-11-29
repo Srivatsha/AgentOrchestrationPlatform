@@ -129,6 +129,8 @@ export interface MailboxJob {
   moveSupported: boolean | null;
   /** Discover only: folder names (at most 200). */
   folders: string[] | null;
+  /** A SendTest job only (build-send-email-step): the plain sentence to show once finished. Never map `resultCode` yourself. */
+  message?: string | null;
 }
 
 /** The email intake server calls. */
@@ -151,8 +153,8 @@ export interface IIntakeClient {
   getMailboxDetails(connectionId: string, revisionId: string): Promise<MailboxDetails>;
   /** Saves the Draft revision's mailbox details. */
   putMailboxDetails(connectionId: string, details: MailboxDetails): Promise<MailboxDetails>;
-  /** Requests a Test or Discover job (202). 409 while one is open, 429 `TEST_RATE_LIMITED`. */
-  requestMailboxJob(connectionId: string, kind: 'test' | 'discover'): Promise<MailboxJob>;
+  /** Requests a Test, Discover or sendTest job (202; sendTest mails the signed-in user's own address). 409 while one is open (sendTest: CONNECTION_NOT_APPROVED, SEND_NOT_ENABLED, USER_EMAIL_MISSING with a `message`), 429 `TEST_RATE_LIMITED`. */
+  requestMailboxJob(connectionId: string, kind: 'test' | 'discover' | 'sendTest'): Promise<MailboxJob>;
   /** Reads a job. */
   getMailboxJob(connectionId: string, jobId: string): Promise<MailboxJob>;
 }

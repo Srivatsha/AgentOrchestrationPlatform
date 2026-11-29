@@ -113,10 +113,10 @@ export class HttpIntakeClient implements IIntakeClient {
   /**
    * Requests a mailbox Test or Discover job.
    * @param connectionId The connection.
-   * @param kind test or discover.
+   * @param kind test, discover or sendTest (a test email to the signed-in user's own address; no recipient is sent).
    * @returns The Pending job (202).
    */
-  requestMailboxJob(connectionId: string, kind: 'test' | 'discover'): Promise<MailboxJob> {
+  requestMailboxJob(connectionId: string, kind: 'test' | 'discover' | 'sendTest'): Promise<MailboxJob> {
     return apiFetch<MailboxJob>(`/api/v1/connections/${seg(connectionId)}/mailbox-jobs`, { method: 'POST', body: { kind } });
   }
 

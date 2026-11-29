@@ -6,7 +6,7 @@ The **Send email** step sends one email from a workflow: for example to tell the
 
 Sending needs three things, each approved by someone other than the person who asked:
 
-1. **The connection can send.** Open a mailbox connection and tick **This connection can send email** (see [Connections](/help/connections#mailbox-connections-sending-email)). You give **Send as** (the From address of every message), the **SMTP server**, and **Port and security**: **587 with STARTTLS** or **465 with TLS**. Port **25 with no security** is allowed only in a Development environment. The change is a new revision, approved by a second person.
+1. **The connection can send.** Open a mailbox connection and tick **This connection can send email** (see [Connections](/help/connections#mailbox-connections-sending-email)). You give **Send as** (the From address of every message), the **SMTP server**, and **Port and security**: **587 with STARTTLS** or **465 with TLS**. Port **25 with no security** is allowed only in a Development environment. The change is a new revision, approved by a second person. After approval, **Send a test email to me** in the same block checks the setup by mailing your own address (only yours; you cannot choose a recipient).
 2. **The project is linked with Send email.** On the link, under **This project may**, tick **Send email** next to **Read email** (see [Project connections](/help/project-connections#sending-email)). Changing it is approved like any other link change. Removing it needs no approval.
 3. **The project's login is in the vault.** The sign-in comes from each linked project's own login, never from the workflow. The platform issues it for this one send, and only for the SMTP server the connection was approved for.
 

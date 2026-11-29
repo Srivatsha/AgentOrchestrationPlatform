@@ -10,6 +10,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { PERMISSIONS } from '@/features/auth/permissions';
+import { ApiError } from '@/shared/api/errors';
 import { CONNECTION, CONNECTION_DETAIL, CONN_ID, fakeConnectionsClient, renderFramework, revision } from '@/shared/test/connectorFrameworkFixtures';
 import { fakeWizardClient, submissionView } from '@/shared/test/connectionWizardFixtures';
 import { MAILBOX_CARD, MAILBOX_DETAILS, fakeIntakeClient } from '@/shared/test/intakeFixtures';
@@ -28,8 +29,8 @@ const MAIL_CONNECTION = { ...CONNECTION, typeKey: 'mailbox', definitionOwned: tr
 const SEND = { smtpServer: 'smtp.example.com', smtpPort: 587, smtpSecurity: 'startTls', sendAs: 'ap-team@example.com' };
 
 /** Mounts a mailbox connection's detail with the given stored details and a Draft (default) or Active revision. */
-function mount(details = MAILBOX_DETAILS, opts: { draft?: boolean } = {}) {
-  const revisions = opts.draft === false ? [revision({ credentialTargetType: 'Mailbox' })] : CONNECTION_DETAIL.revisions;
+function mount(details = MAILBOX_DETAILS, opts: { draft?: boolean; draftOnly?: boolean } = {}) {
+  const revisions = opts.draftOnly ? [CONNECTION_DETAIL.revisions[0]] : opts.draft === false ? [revision({ credentialTargetType: 'Mailbox' })] : CONNECTION_DETAIL.revisions;
   const connections = fakeConnectionsClient({ getConnection: vi.fn().mockResolvedValue({ connection: MAIL_CONNECTION, revisions }) });
   const intake = fakeIntakeClient();
   intake.getMailboxDetails.mockResolvedValue(details);
@@ -55,8 +56,59 @@ describe('This connection can send email (Details tab)', () => {
     expect(choices).toEqual(['587, STARTTLS (upgraded to TLS before sign-in)', '465, TLS (encrypted from the first byte)', '25, no security (Development only)']);
     expect(within(section).queryByText(/Microsoft 365 for sending|Send with Microsoft/i)).toBeNull();
     expect(within(section).queryByLabelText(/daily/i)).toBeNull();
-    expect(within(section).queryByRole('button', { name: /test email/i })).toBeNull();
+    // The fixture connection is approved (it has an Active revision); the form is unsaved after ticking, so the button waits for Save details.
+    expect(within(section).getByRole('button', { name: 'Send a test email to me' })).toBeDisabled();
+    expect(within(section).getByText(/Save the details first/)).toBeInTheDocument();
     expect(within(section).getByText(/never from the workflow/)).toBeInTheDocument();
+  });
+
+  describe('Send a test email to me', () => {
+    const TEST_JOB = { jobId: 'st-1', kind: 'SendTest', status: 'Pending', resultCode: null, keywordsSupported: null, moveSupported: null, folders: null };
+    const OK_MESSAGE = 'A test email was sent to your own address. Check your inbox.';
+
+    /** Mounts an approved (Active) connection with sending on and returns the section and the fake client. */
+    async function mountApproved() {
+      const { intake } = mount({ ...MAILBOX_DETAILS, send: SEND }, { draft: false });
+      const section = await screen.findByTestId('mailbox-details');
+      return { intake, section };
+    }
+
+    it('shows only a hint, and no button, before the connection is approved', async () => {
+      mount({ ...MAILBOX_DETAILS, send: SEND }, { draftOnly: true });
+      const section = await screen.findByTestId('mailbox-details');
+      expect(within(section).getByText('Send a test email after the connection is approved.')).toBeInTheDocument();
+      expect(within(section).queryByRole('button', { name: /test email/i })).toBeNull();
+    });
+
+    it('posts sendTest with no recipient, shows a pending state, then the finished message', async () => {
+      const { intake, section } = await mountApproved();
+      intake.requestMailboxJob.mockResolvedValue(TEST_JOB);
+      intake.getMailboxJob.mockResolvedValue({ ...TEST_JOB, status: 'Completed', resultCode: 'OK', message: OK_MESSAGE });
+      fireEvent.click(within(section).getByRole('button', { name: 'Send a test email to me' }));
+      expect(await within(section).findByRole('button', { name: /Sending a test email/ })).toBeDisabled();
+      expect(intake.requestMailboxJob).toHaveBeenCalledWith(CONN_ID, 'sendTest');
+      expect(await within(section).findByText(OK_MESSAGE)).toBeInTheDocument();
+      expect(within(section).getByRole('button', { name: 'Send a test email to me' })).toBeEnabled();
+    });
+
+    it('shows the server sentence of a 409 refusal', async () => {
+      const { intake, section } = await mountApproved();
+      const sentence = 'Your account has no email address, so there is nowhere to send the test.';
+      const refusal = new ApiError('Conflict', 409, 'already-resolved', 'USER_EMAIL_MISSING');
+      refusal.problemMessage = sentence;
+      intake.requestMailboxJob.mockRejectedValue(refusal);
+      fireEvent.click(within(section).getByRole('button', { name: 'Send a test email to me' }));
+      expect(await within(section).findByText(sentence)).toBeInTheDocument();
+      expect(intake.getMailboxJob).not.toHaveBeenCalled();
+    });
+
+    it('says there was no answer from the runner when the job expires', async () => {
+      const { intake, section } = await mountApproved();
+      intake.requestMailboxJob.mockResolvedValue(TEST_JOB);
+      intake.getMailboxJob.mockResolvedValue({ ...TEST_JOB, status: 'Expired' });
+      fireEvent.click(within(section).getByRole('button', { name: 'Send a test email to me' }));
+      expect(await within(section).findByText('No answer from the runner. Try again.')).toBeInTheDocument();
+    });
   });
 
   it('saves the send member with the port and its security, and keeps it out of the body when off', async () => {

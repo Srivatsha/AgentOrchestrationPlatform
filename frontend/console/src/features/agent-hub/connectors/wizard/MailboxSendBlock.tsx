@@ -5,10 +5,14 @@
  * From address of every message), the SMTP server, and Port and security as one choice: 587 with STARTTLS, 465 with TLS, or 25
  * with no security (Development only: the server refuses it anywhere else). Nothing here holds a login: the sign-in comes from
  * each linked project's own login, never from a workflow, and sending is approved by a second person like the rest of the
- * connection. There is no daily limit and no Microsoft 365 option. Values live in the wizard's `DetailsValues` under
+ * connection. There is no daily limit and no Microsoft 365 option. On a saved, approved connection the block also has "Send a test
+ * email to me" (a sendTest mailbox job; it only ever mails the signed-in user's own address). Values live in the wizard's `DetailsValues` under
  * `sendEnabled`, `sendAs`, `smtpServer`, `smtpPort` and `smtpSecurity`; `smtpChoiceFor` and the helpers below map them.
  */
 import { useId } from 'react';
+import { Alert, Button } from '@/shared/ui';
+import { isMailboxJobOpen } from './mailboxMessages';
+import { useMailboxJob } from './useMailboxJob';
 import type { DetailsValues } from './wizardModel';
 
 /** The three Port and security choices: the value is the port, the words say what each means. */
@@ -30,15 +34,47 @@ export interface DetailsExtraProps {
   onValues(values: DetailsValues): void;
   /** Draws the controls read-only (a frozen revision or a missing permission). */
   disabled?: boolean;
+  /** Set only on a saved connection's Details tab: where the "Send a test email to me" button works. Absent in the wizard (nothing is saved yet). */
+  testEmail?: { connectionId: string; approved: boolean; saved: boolean; pollMs?: number };
+}
+
+/**
+ * The "Send a test email to me" control: a button, a pending line and the server's own sentence.
+ * @param props The connection, the poll interval, and whether the Sending settings on screen are the saved ones.
+ * @returns The button with its status line.
+ * @remarks Steps: the click posts a sendTest job (no recipient; the server mails the signed-in user's own address) and polls it; while Pending or Running the button is disabled and says so; a finished job shows its `message` as is (success or failure, never mapped from the code); Expired says no answer from the runner; a 409 refusal shows the server's sentence.
+ */
+function SendTestEmail({ connectionId, pollMs, saved }: { connectionId: string; pollMs?: number; saved: boolean }) {
+  const { job, failure, running, start } = useMailboxJob(pollMs);
+  const finished = job !== null && !isMailboxJobOpen(job);
+  const ok = finished && job.status === 'Completed' && job.resultCode === 'OK';
+  const text = finished ? (job.status === 'Expired' ? 'No answer from the runner. Try again.' : (job.message ?? 'The test email finished without a message. Try again.')) : null;
+  return (
+    <div className="flex flex-col gap-2" data-testid="send-test-email">
+      <div>
+        <Button variant="secondary" disabled={running || !saved} onClick={() => void start(connectionId, 'sendTest')}>
+          {running ? 'Sending a test email...' : 'Send a test email to me'}
+        </Button>
+      </div>
+      <p className="text-xs text-ink-muted">Sends one message to your own address only, from the Send as address.{!saved && ' Save the details first.'}</p>
+      {running && (
+        <p role="status" className="text-xs text-ink-muted">
+          Waiting for a runner to send it...
+        </p>
+      )}
+      {text && <Alert tone={ok ? 'success' : 'danger'}>{text}</Alert>}
+      {failure && <Alert tone="danger">{failure.message}</Alert>}
+    </div>
+  );
 }
 
 /**
  * The "This connection can send email" block.
- * @param props The values, the problems to show, the change callback and whether the controls are read-only.
- * @returns A fieldset with the checkbox and, when it is ticked, Send as, SMTP server and Port and security.
- * @remarks Steps: the checkbox stores "true" or "" in `sendEnabled`; the port choice sets the port and its security together; every field shows its own problem under it.
+ * @param props The values, the problems to show, the change callback, whether the controls are read-only, and (saved connections only) the test-email settings.
+ * @returns A fieldset with the checkbox and, when it is ticked, Send as, SMTP server, Port and security and, on a saved approved connection, the test-email button.
+ * @remarks Steps: the checkbox stores "true" or "" in `sendEnabled`; the port choice sets the port and its security together; every field shows its own problem under it; on a saved connection the button shows once approved, otherwise a hint says to approve first.
  */
-export function MailboxSendBlock({ values, problems, onValues, disabled = false }: DetailsExtraProps) {
+export function MailboxSendBlock({ values, problems, onValues, disabled = false, testEmail }: DetailsExtraProps) {
   const id = useId();
   const enabled = values.sendEnabled === 'true';
   const port = values.smtpPort || '587';
@@ -110,6 +146,8 @@ export function MailboxSendBlock({ values, problems, onValues, disabled = false 
             </div>
           </div>
           <p className="text-xs text-ink-muted">The sign-in comes from each linked project&apos;s own login, never from the workflow. A project may send only when its link has Send email ticked.</p>
+          {testEmail &&
+            (testEmail.approved ? <SendTestEmail connectionId={testEmail.connectionId} pollMs={testEmail.pollMs} saved={testEmail.saved} /> : <p className="text-xs text-ink-muted">Send a test email after the connection is approved.</p>)}
         </>
       )}
     </fieldset>

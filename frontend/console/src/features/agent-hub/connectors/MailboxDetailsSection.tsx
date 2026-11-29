@@ -4,7 +4,8 @@
  * of the working revision, drawn from the SAME type schema as the wizard (so a new field needs no change here) and read through
  * the mailbox details API. A Draft revision can be edited and saved; a revision that is submitted, Active or older is FROZEN with
  * its approval and is shown read-only with the reason. The login is not part of the details: it is picked by name in the wizard
- * and its user name and password stay in the vault. There is no plaintext security choice anywhere.
+ * and its user name and password stay in the vault. There is no plaintext security choice anywhere. The sending block gets the
+ * connection id, whether an Active (approved) revision exists and whether the form is saved, for its "Send a test email to me" button.
  */
 import { useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -25,7 +26,7 @@ import { validateDetails, type DetailsValues } from './wizard/wizardModel';
  * @returns Loading or error notices, or the schema-driven form with Save details when it can be edited.
  * @remarks Steps: load the revision's details and the mailbox type card (for the schema) together; draw the server, port and security fields; a Draft with `connectors.manage` is editable, any other revision is read-only with the reason; Save checks the form then PUTs it, and a 409 or 400 is worded.
  */
-export function MailboxDetailsSection({ connectionId, revision, canManage }: { connectionId: string; revision: ConnectionRevisionRecord | undefined; canManage: boolean }) {
+export function MailboxDetailsSection({ connectionId, revision, canManage, approved = false, pollMs }: { connectionId: string; revision: ConnectionRevisionRecord | undefined; canManage: boolean; approved?: boolean; pollMs?: number }) {
   const { intakeClient, connectionWizardClient } = useClients();
   const load = useHubLoad(async () => {
     if (!revision) return null;
@@ -36,7 +37,7 @@ export function MailboxDetailsSection({ connectionId, revision, canManage }: { c
   if (load.state.status !== 'ready') return <HubLoadNotice loading={load.state.status === 'loading'} error={load.state.status === 'error' ? load.state.error : null} noun="the mailbox details" onRetry={load.reload} />;
   const data = load.state.data;
   if (!data || !data.card) return <ReadOnlyNote>The details of this connection are not available.</ReadOnlyNote>;
-  return <Form key={`${revision.revisionId}:${revision.rowVersion}`} connectionId={connectionId} revision={revision} canManage={canManage} details={data.details} card={data.card} />;
+  return <Form key={`${revision.revisionId}:${revision.rowVersion}`} connectionId={connectionId} revision={revision} canManage={canManage} approved={approved} pollMs={pollMs} details={data.details} card={data.card} />;
 }
 
 /**
@@ -44,7 +45,7 @@ export function MailboxDetailsSection({ connectionId, revision, canManage }: { c
  * @param props The ids, the revision, the permission, the loaded details and the card.
  * @returns The fields, the frozen or permission note and the save button for a Draft.
  */
-function Form({ connectionId, revision, canManage, details, card }: { connectionId: string; revision: ConnectionRevisionRecord; canManage: boolean; details: MailboxDetails; card: ConnectionTypeCard }) {
+function Form({ connectionId, revision, canManage, approved, pollMs, details, card }: { connectionId: string; revision: ConnectionRevisionRecord; canManage: boolean; approved: boolean; pollMs?: number; details: MailboxDetails; card: ConnectionTypeCard }) {
   const { intakeClient } = useClients();
   const [values, setValues] = useState<DetailsValues>(mailboxAdapter.fromDetails(details));
   const [saved, setSaved] = useState<string>(JSON.stringify(mailboxAdapter.fromDetails(details)));
@@ -88,7 +89,7 @@ function Form({ connectionId, revision, canManage, details, card }: { connection
           <Field key={f.name} field={f} value={values[f.name] ?? ''} problem={showProblems ? problems[f.name] : undefined} scopes={null} disabled={!editable} onChange={(v) => setValues({ ...values, [f.name]: v })} />
         ))}
       </div>
-      {mailboxAdapter.extraSection && <mailboxAdapter.extraSection values={values} problems={showProblems ? problems : {}} onValues={setValues} disabled={!editable} />}
+      {mailboxAdapter.extraSection && <mailboxAdapter.extraSection values={values} problems={showProblems ? problems : {}} onValues={setValues} disabled={!editable} testEmail={{ connectionId, approved, saved: !dirty, pollMs }} />}
       <p className="text-xs text-ink-muted">Microsoft 365 is not available yet. The mailbox login (user name and password) stays in the vault and is picked by name in the wizard.</p>
       {notice && <Alert tone="success">{notice}</Alert>}
       {failure && <FailureAlert failure={failure} />}
