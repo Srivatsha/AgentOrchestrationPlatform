@@ -78,6 +78,45 @@ public sealed class MailboxTargetPolicy
         return FixedDestinationProtections.CheckHostName(host, _isDevelopment) is null ? null : MailboxErrorCodes.ServerNotAllowed;
     }
 
+    /// <summary>Checks an SMTP send destination against the fixed rules (build-send-email-step).</summary>
+    /// <param name="server">The SMTP server name or IP literal.</param>
+    /// <param name="port">The port.</param>
+    /// <param name="security">startTls, implicitTls or none.</param>
+    /// <returns>Null when acceptable, else SERVER_NOT_ALLOWED.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Security must be startTls or implicitTls on any port 1 to 65535; "none" is accepted only in Development and only on port 25.
+    /// 2. The server must not be one of the platform's own endpoints (by name and port, or an address literal by address and port).
+    /// 3. The server name or literal must pass the fixed name-level protections (no metadata or link-local, loopback only in Development). There is no list.
+    /// </remarks>
+    public string? CheckSendServer(string? server, int port, string? security)
+    {
+        if (string.IsNullOrWhiteSpace(server) || port is < 1 or > 65535)
+        {
+            return MailboxErrorCodes.ServerNotAllowed;
+        }
+
+        var securityOk = security switch
+        {
+            Domain.MailboxSecurityModes.ImplicitTls or Domain.MailboxSecurityModes.StartTls => true,
+            Domain.MailboxSecurityModes.None => _isDevelopment && port == 25,
+            _ => false,
+        };
+        if (!securityOk)
+        {
+            return MailboxErrorCodes.ServerNotAllowed;
+        }
+
+        var host = server.Trim().TrimEnd('.');
+        if (_platformEndpoints.IsPlatformEndpoint(host, port)
+            || (IPAddress.TryParse(host.Trim('[', ']'), out var literal) && _platformEndpoints.IsPlatformAddress(literal, port)))
+        {
+            return MailboxErrorCodes.ServerNotAllowed;
+        }
+
+        return FixedDestinationProtections.CheckHostName(host, _isDevelopment) is null ? null : MailboxErrorCodes.ServerNotAllowed;
+    }
+
     /// <summary>True when a resolved address may be connected to (fixed protections only; prefer <see cref="IsAddressAllowed(IPAddress, int)"/> at connect time).</summary>
     /// <param name="address">The address.</param>
     /// <returns>True unless the fixed protections refuse it (metadata, link-local, unspecified, multicast, broadcast, or loopback outside Development).</returns>
