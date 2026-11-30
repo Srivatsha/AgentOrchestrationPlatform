@@ -7,6 +7,7 @@
 // by writing one more nodeTypes/*.ts file and one more line in buildNodeTypeRegistry - nothing
 // else in this codebase special-cases a node type by name/switch statement.
 
+import { calculateNodeType } from './calculateNodeType';
 import { agentInvokeNodeType } from './agentInvokeNodeType';
 import { approvalHumanNodeType } from './approvalHumanNodeType';
 import { dataTransformNodeType } from './dataTransformNodeType';
@@ -66,6 +67,7 @@ export function buildNodeTypeRegistry(catalogConnectorTypes: readonly string[], 
     subWorkflowNodeType,
     transformSetNodeType,
     dataTransformNodeType,
+    calculateNodeType,
     terminalNodeType,
   ];
 

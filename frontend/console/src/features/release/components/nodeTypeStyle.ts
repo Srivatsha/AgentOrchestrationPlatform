@@ -28,6 +28,7 @@ const NODE_TYPE_TOKEN: Readonly<Record<string, TokenKind>> = {
   'parallel.join': 'boolean',
   'transform.set': 'string',
   'data.transform': 'string',
+  'transform.calculate': 'string',
   terminal: 'punct',
 };
 

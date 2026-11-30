@@ -181,7 +181,7 @@ public static class BindingResolver
     /// Evaluates one reference to a JSON element. The returned element is backed by a document that
     /// is intentionally not disposed (its lifetime is a few statements and it is cloned).
     /// </summary>
-    internal static bool TryEvaluate(BindingReference reference, BindingScope scope, out JsonElement value, out string error)
+    internal static bool TryEvaluate(BindingReference reference, BindingScope scope, out JsonElement value, out string error, int maxValueBytes = MaxResolvedValueBytes)
     {
         value = default;
         error = string.Empty;
@@ -330,9 +330,9 @@ public static class BindingResolver
         }
 
         var raw = current.GetRawText();
-        if (Encoding.UTF8.GetByteCount(raw) > MaxResolvedValueBytes)
+        if (Encoding.UTF8.GetByteCount(raw) > maxValueBytes)
         {
-            error = $"{label}: the value is larger than {MaxResolvedValueBytes} bytes and cannot be inserted into a property.";
+            error = $"{label}: the value is larger than {maxValueBytes} bytes and cannot be inserted into a property.";
             return false;
         }
 

@@ -19,6 +19,8 @@
     <ProjectReference Include="..\..\AgentContracts\AgentPlatform.AgentContracts.Domain\AgentPlatform.AgentContracts.Domain.csproj" />
     <!-- Hardening: the shared secret-content scan (Domain only) for a data.transform output schema, as the toolkit already does. -->
     <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj" />
+    <!-- build-calculate-step: the pure expression engine (Domain only), so promotion parses every Calculate line with the same parser the Runner uses. -->
+    <ProjectReference Include="..\..\Expressions\AgentPlatform.Expressions.Domain\AgentPlatform.Expressions.Domain.csproj" />
   </ItemGroup>
 
   <ItemGroup>

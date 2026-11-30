@@ -18,6 +18,7 @@ The open workflow is held in the page address, so refreshing keeps you on it.
 Every step type has a small icon, in the palette, in the add-next menu and on the step itself, always next to its name: an agent, a tool, an approval, a decision, a transform, a start or end, and so on. A step type without an icon of its own shows a plain square. The icons are decoration only; the name carries the meaning. The same line icons mark status chips (completed, waiting, failed), the Dashboard figures and the main actions.
 
 - **Add steps** from the palette, and select a step to edit its properties on the right. Steps include HTTP calls, [running a tool directly](/help/run-a-tool-as-a-step), [reading a CSV or Excel table into rows](/help/read-a-table), decisions, transforms, waits, forks and joins, for-each loops, calling another workflow, and a human approval.
+- **Calculate** step (under **Flow control**): [works out named values](#calculate-work-out-values) from earlier steps, such as a price variance or a short quantity, with exact decimals and no model. A **Decision** can then compare two values with **Another value from the run**.
 - **Send email** step: [sends one email](/help/send-an-email), plain text or HTML, with an optional file from the run attached. **Send from** lists only the mailbox connections your project is linked to with the **Send email** permission, picked by name. **To**, **Subject** and **Message** take bindings; **Attach file**, **Cc** and **Bcc**, **Reply to**, **Format** and **If sending fails** are under **More options** (closed until you open it). To, Cc and Bcc together may hold at most 100 addresses. A send is never retried, so nobody gets the same email twice.
 - **Toolkit Action** step: calls one operation of one connector. In the properties, choose the **Connector**, then its **Operation**, and the fields below come from that operation. Today the only operation the platform can run is HttpApi **HTTP request**, which shows **URL**, **HTTP Method**, **Request body** and **Credential scope**. **Planned** connectors and operations (for example Browser Automation) are listed but greyed out with the note "Planned: described only, cannot run yet": you cannot choose them, and a step that names one is reported as a problem (CONNECTOR_NOT_AVAILABLE or OPERATION_NOT_AVAILABLE) and refused again at promotion and at run time. When an operation becomes Available, its fields are generated from its input schema (text, number, true or false, and choice fields), and anything the form cannot show is displayed read-only as the schema. Opening an existing step changes nothing: an older HTTP step with no connector or operation stored still shows HttpApi and **HTTP request**, and it is only rewritten if you change something. If the connector catalog cannot be read, the step still opens with its stored values and shows the error with a **Retry** button; the choice of connector and operation is available again once the catalog loads. If you are not allowed to read the catalog you see a permission note instead.
 - **Agent** step: runs a reusable agent from the agent catalog. In the properties on the right, pick the **Agent**, then one of its versions. Only a **Published** version can be pinned: Draft versions are listed but cannot be chosen, and there is no "latest" option. The step always runs the exact version you pinned, so publishing a newer version later does not change it; to move to the new version, pin it here and save. When the agent has a newer Published version than the one pinned, the step shows a notice with a **Switch** button; the pin never moves by itself. Agents and tools are created and published in the [Agent Hub](/help/agent-hub). The agent can only call the tools on that version's allow-list, and its model and limits also come from the version. Under the pin, Studio shows the version's **tool-call limits** read-only: **Tool calls per response** (how many tools the model may ask for in one answer) and **Tool calls per run step** (how many in total for this step). They are set on the agent version and frozen when it is published. A tenant-wide maximum can lower them, and the lower value applies; tenant administrators see that maximum here, everyone else sees a note that it exists. A version from before limits existed shows that it does not report them, and the platform defaults apply. Tools run with real models through the project's provider key. A tool that has been archived is refused when pinned, at promotion and at run time. What a tool returns is only ever treated as data for the model to read, never as instructions. Listing agents needs the permission to view agents; without it the lists show a message and the ids already pinned are kept. Studio reports a missing agent or version, a pin that is not Published, and a pin it cannot find in the catalog as problems, and the promotion check repeats this on the server. In **Run simulation** an Agent step returns a canned answer with no tool calls, labelled as simulated.
@@ -58,6 +59,61 @@ A **For Each** step is drawn as a gold framed area around the steps it repeats. 
 - **Fields of the row.** Inside the frame, **Insert binding** offers {{item}}, {{index}} and {{count}}, and, when the Read table lists its columns (Columns to keep, or Column types), one entry per column such as {{item.Amount}}. When the columns are not known you get {{item}} only.
 - **Continue if this step fails.** Steps that do work and can fail (HTTP request, agent turn, Agent, Tool, Read table, webhook notification, call a workflow) have a checkbox, off by default. Tick it and, if the step fails, the failure is still recorded on the step but the run carries on along its Always line (an On error line, if there is one, is used first). With no line to follow, the run ends Completed. Leave it off and a failure with no On error line stops the run Failed at that step. A decision answering No is not a failure, and an end step set to end as Failed is a business outcome: the run stays Completed and shows a Business exception badge (a rejected approval still ends it as Cancelled).
 - **Warnings** (they never stop you promoting): the frame has no steps; a step inside the loop also leads somewhere outside it; Max items is lower than what the Read table can return, which would make the loop fail on a long file.
+
+## Calculate: work out values
+
+A **Calculate** step (under **Flow control**) works out named values from earlier steps, with no model and no code. Use it for tolerance maths: a price variance against the purchase order, a received quantity against the billed one, a total across the lines of a receipt. Then branch on the result with a **Decision** that compares two values.
+
+**How to write it.** The step has one setting, **Values to calculate**: one line per value, written `name = expression`. A later line can use an earlier name. Each line becomes an output that later steps read as `{{nodes.<step>.output.<name>}}`, and **Insert binding** on those steps lists the names. Use **Insert value from a step** to put a value from an earlier step into a line; it is written as `{{nodes.po.output.unitPrice}}`. A value from a step is a value, never an expression: if it holds the text `1 + 2`, it stays that text.
+
+**Check as you type.** Under the box, **Live check** lists each value with its type (number, text, yes or no, date), or the line and column of what is wrong, what is wrong, and a suggestion such as "Did you mean 'total'?". The wrong word is underlined in the box and the line number is marked. **Try it with sample values** lets you type a sample for each value the lines read (a number such as 12.50, true or false, text, or a list of rows written as `[{"Price": 2.5, "Qty": 4}]`) and shows the results, or the error, right in the Console. Nothing is sent anywhere. **What you can use** lists everything the language offers.
+
+**Numbers are exact.** Numbers are exact decimals, so `0.1 + 0.2` is exactly `0.3` and money never drifts. A number can have up to 28 digits and 28 decimals. Division rounds to 10 decimals, half away from zero, and `round(x, 2)` rounds half away from zero (2.5 becomes 3, -2.5 becomes -3). Text is never turned into a number by itself, and a number is never turned into text: `join(a, b)` joins values as text, and `+` never joins text. Dates are ISO 8601 in UTC, written `date("2026-01-31")`.
+
+**Examples.**
+
+- **Price variance.** The invoice price against the purchase order price, and whether it is within half a unit:
+
+  ```
+  variance = round({{nodes.invoice.output.unitPrice}} - {{nodes.po.output.unitPrice}}, 2)
+  withinTolerance = abs(variance) <= 0.5
+  ```
+
+- **Received sum.** The quantity received across all the lines of a goods receipt, and the value of what arrived:
+
+  ```
+  received = sum({{nodes.receipt.output.lines}}, "Quantity")
+  receivedValue = {{nodes.receipt.output.lines}}.Sum(r => r.Quantity * r.UnitPrice)
+  ```
+
+- **Short quantity.** What was billed but not received, and whether anything is short:
+
+  ```
+  shortQty = {{nodes.invoice.output.quantity}} - received
+  isShort = shortQty > 0
+  ```
+
+- **Days to resolve.** Whole days from the day the exception was raised to the day it was resolved:
+
+  ```
+  daysToResolve = days({{nodes.exception.output.raisedOn}}, {{nodes.exception.output.resolvedOn}})
+  late = daysToResolve > 5
+  ```
+
+**Other ways to write the same thing.** The plain forms above are the main ones, and the language also accepts the styles that people and AI assistants tend to write. They all mean the same and run on the same safe engine; nothing here runs code.
+
+- **Plain:** `and`, `or`, `not`, `sum(list, "Field")`, `count(list)`, `avg(list, "Field")`, `abs`, `round`, `min`, `max`.
+- **C# style:** `&&`, `||`, `!`, `condition ? a : b`, `Math.Abs`, `Math.Round`, `Math.Min`, `Math.Max`, `string.Join(", ", a, b)`, and text methods `.ToUpper()`, `.ToLower()`, `.Trim()`, `.ToString("0.00")`.
+- **Excel style:** `IF`, `ROUND`, `ABS`, `MIN`, `MAX`, `SUM`, in any letter case.
+- **LINQ style:** `rows.Sum(r => r.Price)`, `rows.Count()`, `rows.Average(r => r.Price)`, `rows.Any(r => r.Qty > 10)`, `rows.All(r => r.Qty > 0)`, and `rows[0].Field` for one row. The part after `=>` is one simple expression over the row's fields and constants.
+
+**Limits.** At most 50 lines, 2,000 characters per line, 64 different values from the run per step, brackets and calls nested 32 deep, and 10,000 rows in a list.
+
+**When a line fails.** A line that cannot be calculated (a value that has no value, text in a sum, a division by zero, an unknown name) fails the step with a plain message that names the line and the reason, such as `Calculate 'calc': Line 2: cannot divide by zero.` It never shows the values. **A failing line stops the step**: if the step has an **On error** line the run follows it, otherwise the run ends Failed. Studio and the promotion check refuse a line that could never work (a typing mistake, an unknown name or function, the wrong number of arguments), with the line number, but cannot know a value in advance.
+
+**On the run page.** The step's details show **Calculated values**: a table of each name and its value, in the order of the lines. Numbers are shown exactly as the step wrote them, a yes or no as **yes** or **no**, and a date as ISO text. The expressions are not repeated there; they are in the step's **Input**.
+
+**A Decision that compares two values.** Under **Compare with**, a Decision offers **A fixed value** (the Expected value box, as before) or **Another value from the run**: exactly one value from an earlier step, picked with **Insert value from a step**, for example `{{nodes.calc.output.tolerance}}`. A value from the run replaces the fixed value: if both are set, only the value from the run is used. Numbers are compared as numbers (12.50 equals 12.5, even when one arrives as text), text ignores upper and lower case, and dates are compared by day and time. Two values that cannot be compared fail the step with a plain reason. A Decision on a calculated value reads well on the canvas, for example `variance ≤ tolerance?`. Existing decisions are not changed.
 
 ## Validate
 

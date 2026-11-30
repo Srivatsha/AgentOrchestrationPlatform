@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- build-calculate-step: the service the Runner's Calculate step (and later the Harness) calls. References Domain only. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.Expressions.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.Expressions.Domain\AgentPlatform.Expressions.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Interfaces-only logging abstractions (ILogger<T>); NLog is the provider the hosts register. -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+</Project>
