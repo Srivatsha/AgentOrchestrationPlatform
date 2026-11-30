@@ -67,7 +67,7 @@ public static class ReasonCodes
     /// <summary>A text value longer than <see cref="ExpressionLimits.MaxTextLength"/>.</summary>
     public const string TextTooLong = "TextTooLong";
 
-    /// <summary>More list rows visited than <see cref="ExpressionLimits.MaxRowVisits"/> in one evaluation.</summary>
+    /// <summary>More list rows visited than <see cref="ExpressionLimits.MaxRowVisits"/>, or more work units than <see cref="ExpressionLimits.MaxWorkUnits"/>, in one evaluation.</summary>
     public const string TooMuchWork = "TooMuchWork";
 
     /// <summary>A method that is not one of the closed set of methods (Sum, Count, Average, Any, All, ToUpper, ToLower, Trim, ToString).</summary>
@@ -81,6 +81,15 @@ public static class ReasonCodes
 
     /// <summary>A list index past the last row.</summary>
     public const string IndexOutOfRange = "IndexOutOfRange";
+
+    /// <summary>The evaluation ran past its wall-clock deadline and was stopped (raised by the host through the cancellation token, never by the pure engine's own rules).</summary>
+    public const string TimedOut = "TimedOut";
+
+    /// <summary>A bound text value that is not well-formed Unicode (it holds a lone UTF-16 surrogate, which JSON allows as an escape but no text can hold).</summary>
+    public const string InvalidText = "InvalidText";
+
+    /// <summary>An unexpected internal failure, caught so nothing is thrown; its message never carries the exception's text.</summary>
+    public const string InternalError = "InternalError";
 
     /// <summary>Plain-language fallback wording for a code, a standalone sentence fragment (no line number, no values). Most failures carry a more specific wording.</summary>
     /// <param name="code">The reason code.</param>
@@ -111,7 +120,10 @@ public static class ReasonCodes
         TooDeep => "the expression is nested too deeply",
         ListTooLarge => "the list has more rows than the limit allows",
         TextTooLong => "the text is longer than the limit allows",
-        TooMuchWork => "more list rows would be read than the limit allows",
+        TooMuchWork => "more list rows would be read, or more work would be done, than the limit allows",
+        TimedOut => "the calculation took too long and was stopped",
+        InvalidText => "the text is not valid Unicode (it holds a lone surrogate)",
+        InternalError => "the calculation failed unexpectedly",
         _ => "the calculation failed"
     };
 }
@@ -142,6 +154,21 @@ public static class ExpressionLimits
 
     /// <summary>Most list rows visited by aggregates in one evaluation.</summary>
     public const int MaxRowVisits = 1_000_000;
+
+    /// <summary>
+    /// Most work units in one evaluation (security review S1). One unit is charged for each expression node evaluated, one for each list row read, one for each +, - or *
+    /// step, <see cref="DivisionWorkUnits"/> for each division, and ceil(characters / <see cref="WorkTextChars"/>) for each text operation (see GRAMMAR.md section 9).
+    /// </summary>
+    public const int MaxWorkUnits = 5_000_000;
+
+    /// <summary>Work units charged for one division step.</summary>
+    public const int DivisionWorkUnits = 8;
+
+    /// <summary>Characters per work unit for text operations (ToUpper, ToLower, Trim, ToString, join, string.Join, text comparison, date text).</summary>
+    public const int WorkTextChars = 64;
+
+    /// <summary>Longest number text accepted by the number parser (literal or JSON), in characters.</summary>
+    public const int MaxNumberTextLength = 400;
 
     /// <summary>Most significant digits of a number, and most digits after the point.</summary>
     public const int MaxNumberDigits = 28;

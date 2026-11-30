@@ -234,14 +234,16 @@ public static class ExpressionEngine
     /// <summary>Evaluates a parsed program.</summary>
     /// <param name="program">The program from <see cref="Parse(string?)"/>.</param>
     /// <param name="bindings">The resolved bindings by reference text.</param>
+    /// <param name="cancellationToken">A host deadline or cancellation, checked every 1,024 work units; when it fires the evaluation fails with TimedOut at the running line (a cancellation the host wants to propagate is the host's to re-check).</param>
     /// <returns>The named values in line order, or the failure of the first line that fails.</returns>
     /// <remarks>
     /// Steps: evaluate the lines in order, each with the values of the earlier lines in scope; a line whose result is a list is refused (TypeMismatch);
-    /// a failing line stops the evaluation with its line number, column and reason code. The result is deterministic for the same inputs.
+    /// a failing line stops the evaluation with its line number, column and reason code (including TooMuchWork when the work budget of the whole evaluation is spent,
+    /// and TimedOut when the token fires). The result is deterministic for the same inputs apart from the host's token.
     /// </remarks>
-    public static EvaluationResult Evaluate(ExpressionProgram program, IReadOnlyDictionary<string, BindingValue> bindings)
+    public static EvaluationResult Evaluate(ExpressionProgram program, IReadOnlyDictionary<string, BindingValue> bindings, CancellationToken cancellationToken = default)
     {
-        var evaluator = new Evaluator(bindings);
+        var evaluator = new Evaluator(bindings, cancellationToken);
         var values = new List<NamedValue>();
         var scope = new Dictionary<string, ExprValue>(StringComparer.Ordinal);
         foreach (var line in program.Lines)
@@ -267,6 +269,10 @@ public static class ExpressionEngine
             catch (ExprException ex)
             {
                 return new EvaluationResult(Array.Empty<NamedValue>(), Fail(line.LineNumber, line.Name, ex, line.ExpressionOffset));
+            }
+            catch (OperationCanceledException)
+            {
+                return new EvaluationResult(Array.Empty<NamedValue>(), Fail(line.LineNumber, line.Name, new ExprException(ReasonCodes.TimedOut, body: "the calculation took too long and was stopped"), line.ExpressionOffset));
             }
         }
 
@@ -382,12 +388,48 @@ public static class ExpressionEngine
 internal sealed class Evaluator
 {
     private readonly IReadOnlyDictionary<string, BindingValue> _bindings;
+    private readonly CancellationToken _cancellation;
     private long _rowVisits;
+    private long _work;
+    private long _nextCancellationCheck = CancellationCheckEvery;
     private IReadOnlyDictionary<string, ExprValue>? _row;
+
+    private const long CancellationCheckEvery = 1024;
 
     /// <summary>Creates an evaluator.</summary>
     /// <param name="bindings">The resolved bindings by reference text.</param>
-    public Evaluator(IReadOnlyDictionary<string, BindingValue> bindings) => _bindings = bindings;
+    /// <param name="cancellation">The host's deadline or cancellation, checked every 1,024 work units.</param>
+    public Evaluator(IReadOnlyDictionary<string, BindingValue> bindings, CancellationToken cancellation = default)
+    {
+        _bindings = bindings;
+        _cancellation = cancellation;
+    }
+
+    /// <summary>The work units for a text operation over <paramref name="characters"/> characters: ceil(characters / 64).</summary>
+    /// <param name="characters">The number of characters processed.</param>
+    /// <returns>The units (0 for no characters).</returns>
+    public static long TextUnits(int characters) => (characters + (ExpressionLimits.WorkTextChars - 1)) / ExpressionLimits.WorkTextChars;
+
+    /// <summary>Charges work units against the evaluation's budget and honours the host's cancellation.</summary>
+    /// <param name="units">The units to add (0 or more).</param>
+    /// <param name="position">The 0-based position the failure points at, or -1 to let the node being evaluated supply its own.</param>
+    /// <exception cref="ExprException">TooMuchWork when the evaluation's total passes 5,000,000 units.</exception>
+    /// <exception cref="OperationCanceledException">When the host's token has fired (checked each time 1,024 more units have been charged).</exception>
+    /// <remarks>Steps: add the units; past the budget raise TooMuchWork; when 1,024 units have passed since the last check, throw if the token is cancelled.</remarks>
+    private void Charge(long units, int position = -1)
+    {
+        _work += units;
+        if (_work > ExpressionLimits.MaxWorkUnits)
+        {
+            throw new ExprException(ReasonCodes.TooMuchWork, body: "the calculation would do more than 5000000 units of work", position: position);
+        }
+
+        if (_work >= _nextCancellationCheck)
+        {
+            _nextCancellationCheck = _work + CancellationCheckEvery;
+            _cancellation.ThrowIfCancellationRequested();
+        }
+    }
 
     /// <summary>Builds the failure for a list used where a single value is needed, with the list-specific suggestion when the list came straight from a binding.</summary>
     /// <param name="node">The node that produced the list.</param>
@@ -412,11 +454,12 @@ internal sealed class Evaluator
     /// <param name="scope">The values of the earlier lines by name.</param>
     /// <returns>The value.</returns>
     /// <exception cref="ExprException">A runtime reason code.</exception>
-    /// <remarks>Steps: evaluate the node; a failure that has no position yet (the innermost node that failed is reached first) takes this node's position and is rethrown.</remarks>
+    /// <remarks>Steps: charge one work unit for the node (inside the try, so a budget failure points at this node); evaluate it; a failure that has no position yet (the innermost node that failed is reached first) takes this node's position and is rethrown.</remarks>
     public ExprValue Eval(Node node, IReadOnlyDictionary<string, ExprValue> scope)
     {
         try
         {
+            Charge(1);
             return EvalCore(node, scope);
         }
         catch (ExprException ex) when (ex.Position < 0)
@@ -479,6 +522,7 @@ internal sealed class Evaluator
             {
                 var left = Scalar(compare.Left, Eval(compare.Left, scope));
                 var right = Scalar(compare.Right, Eval(compare.Right, scope));
+                Charge(left.Type == ExprType.Text && right.Type == ExprType.Text ? TextUnits(left.TextValue!.Length + right.TextValue!.Length) : 0);
                 var result = ValueComparer.Compare(left, right, compare.Operator);
                 if (result.Ok)
                 {
@@ -517,6 +561,7 @@ internal sealed class Evaluator
             var right = Eval(operandNode, scope);
             var a = Number(accumulatorNode, accumulator);
             var b = Number(operandNode, right);
+            Charge(op == '/' ? ExpressionLimits.DivisionWorkUnits : 1, operatorPos);
             decimal result;
             var ok = op switch
             {
@@ -561,6 +606,7 @@ internal sealed class Evaluator
                 foreach (var row in rows)
                 {
                     CountRow();
+                    Charge(1);
                     if (!row.TryGetValue(field, out var cell))
                     {
                         throw new ExprException(ReasonCodes.MissingValue, body: $"a row has no value for field '{field}'");
@@ -585,6 +631,7 @@ internal sealed class Evaluator
                     CheckLength(builder);
                 }
 
+                Charge(TextUnits(builder.Length));
                 return ExprValue.FromText(builder.ToString());
             }
 
@@ -604,6 +651,7 @@ internal sealed class Evaluator
                     CheckLength(builder);
                 }
 
+                Charge(TextUnits(builder.Length));
                 return ExprValue.FromText(builder.ToString());
             }
 
@@ -611,6 +659,7 @@ internal sealed class Evaluator
             {
                 var first = Eval(call.Arguments[0], scope);
                 var second = Eval(call.Arguments[1], scope);
+                Charge(DateTextUnits(first) + DateTextUnits(second));
                 var days = IsoDates.DaysBetween(AsDate(call.Arguments[0], first), AsDate(call.Arguments[1], second));
                 return DecimalMath.TryMake(new BigInteger(days), 0, out var daysNumber)
                     ? ExprValue.FromNumber(daysNumber)
@@ -618,7 +667,11 @@ internal sealed class Evaluator
             }
 
             case "date":
-                return ExprValue.FromDate(AsDate(call.Arguments[0], Eval(call.Arguments[0], scope)));
+            {
+                var argument = Eval(call.Arguments[0], scope);
+                Charge(DateTextUnits(argument));
+                return ExprValue.FromDate(AsDate(call.Arguments[0], argument));
+            }
         }
 
         var args = call.Arguments.Select(a => (Node: a, Value: Eval(a, scope))).ToList();
@@ -671,17 +724,19 @@ internal sealed class Evaluator
             case "All":
                 return EvalLambdaMethod(method, ListRows(method.Receiver, receiver), scope);
             case "ToUpper":
-                return ExprValue.FromText(TextFormats.ToUpperAscii(Text(method.Receiver, receiver)));
+                return ExprValue.FromText(TextFormats.ToUpperAscii(ChargedText(method.Receiver, receiver)));
             case "ToLower":
-                return ExprValue.FromText(TextFormats.ToLowerAscii(Text(method.Receiver, receiver)));
+                return ExprValue.FromText(TextFormats.ToLowerAscii(ChargedText(method.Receiver, receiver)));
             case "Trim":
-                return ExprValue.FromText(TextFormats.TrimAscii(Text(method.Receiver, receiver)));
+                return ExprValue.FromText(TextFormats.TrimAscii(ChargedText(method.Receiver, receiver)));
             case "ToString":
             {
                 var value = Scalar(method.Receiver, receiver);
                 if (method.Arguments.Count == 0)
                 {
-                    return ExprValue.FromText(value.ToCanonicalString());
+                    var canonical = value.ToCanonicalString();
+                    Charge(TextUnits(canonical.Length));
+                    return ExprValue.FromText(canonical);
                 }
 
                 var formatNode = (TextNode)method.Arguments[0];
@@ -693,11 +748,13 @@ internal sealed class Evaluator
 
                 if (isDate)
                 {
+                    Charge(1);
                     return value.Type == ExprType.Date
                         ? ExprValue.FromText(TextFormats.FormatDate(value.DateValue))
                         : throw new ExprException(ReasonCodes.InvalidFormat, body: "the format yyyy-MM-dd is for dates but the value is a number", position: formatNode.Pos);
                 }
 
+                Charge(1);
                 return value.Type == ExprType.Number
                     ? ExprValue.FromText(TextFormats.FormatNumber(value.NumberValue, numeric!))
                     : throw new ExprException(ReasonCodes.InvalidFormat, body: "a numeric format needs a number but the value is a date", position: formatNode.Pos);
@@ -724,6 +781,7 @@ internal sealed class Evaluator
             foreach (var row in rows)
             {
                 CountRow();
+                Charge(1);
                 _row = row;
                 var value = Eval(body, scope);
                 switch (method.Method)
@@ -793,7 +851,24 @@ internal sealed class Evaluator
             ? cell
             : throw new ExprException(ReasonCodes.MissingValue, body: $"a row has no value for field '{field}'");
 
-    /// <summary>Counts one list row read against the work limit.</summary>
+    /// <summary>Requires text and charges the text operation that is about to read it.</summary>
+    /// <param name="node">The node that produced the value.</param>
+    /// <param name="value">The value.</param>
+    /// <returns>The text.</returns>
+    /// <remarks>Steps: require text (TypeMismatch otherwise); charge ceil(length / 64) work units.</remarks>
+    private string ChargedText(Node node, ExprValue value)
+    {
+        var text = Text(node, value);
+        Charge(TextUnits(text.Length));
+        return text;
+    }
+
+    /// <summary>The work units for reading a date argument: the text units of its text, or 0 when it is already a date.</summary>
+    /// <param name="value">The argument value.</param>
+    /// <returns>The units.</returns>
+    private static long DateTextUnits(ExprValue value) => value.Type == ExprType.Text ? TextUnits(value.TextValue!.Length) : 0;
+
+    /// <summary>Counts one list row read against the row limit (the separate work budget is charged by the caller).</summary>
     /// <remarks>Steps: add one; past 1,000,000 in one evaluation the failure is TooMuchWork.</remarks>
     private void CountRow()
     {

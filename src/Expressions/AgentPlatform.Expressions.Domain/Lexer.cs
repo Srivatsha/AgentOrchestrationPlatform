@@ -233,7 +233,7 @@ internal static class Lexer
     /// <param name="text">The expression.</param>
     /// <param name="i">The position of the opening quote; moved past the closing quote.</param>
     /// <returns>The unescaped text.</returns>
-    /// <remarks>Steps: read characters until the closing quote; only the escapes \" and \\ are allowed (else Syntax); control characters are InvalidCharacter; running out of input is Syntax.</remarks>
+    /// <remarks>Steps: read characters until the closing quote; only the escapes \" and \\ are allowed (else Syntax); control characters and a lone UTF-16 surrogate (a high surrogate not followed by a low one, or a low one not preceded by a high one) are InvalidCharacter, so a text value is always well-formed Unicode in both ports; a valid pair is kept; running out of input is Syntax.</remarks>
     private static string ReadText(string text, ref int i)
     {
         var opening = i;
@@ -253,9 +253,15 @@ internal static class Lexer
                 return builder.ToString();
             }
 
-            if (c < ' ' || c == '\u007f')
+            if (c < ' ' || c == '\u007f' || (char.IsSurrogate(c) && !(char.IsHighSurrogate(c) && i < text.Length && char.IsLowSurrogate(text[i]))))
             {
                 throw new ExprException(ReasonCodes.InvalidCharacter, body: $"character '{CharText(c)}' is not allowed inside text", position: at);
+            }
+
+            if (char.IsHighSurrogate(c))
+            {
+                builder.Append(c).Append(text[i++]);
+                continue;
             }
 
             if (c == '\\')

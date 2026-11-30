@@ -14,9 +14,9 @@ public static class JsonValues
 {
     /// <summary>Turns the raw JSON of one resolved binding into a binding value.</summary>
     /// <param name="json">The binding's JSON (a number, string, boolean or array of row objects).</param>
-    /// <returns>The value, or a failed binding carrying a reason code (MissingValue, TypeMismatch, NumberOutOfRange, ListTooLarge, TextTooLong).</returns>
+    /// <returns>The value, or a failed binding carrying a reason code (MissingValue, TypeMismatch, NumberOutOfRange, ListTooLarge, TextTooLong, InvalidText).</returns>
     /// <remarks>
-    /// Steps: parse the JSON (invalid JSON is TypeMismatch); switch on its kind; a number goes through <see cref="DecimalMath.TryParse"/>; an array is limited to
+    /// Steps: parse the JSON (invalid JSON is TypeMismatch; a string or property name holding a lone UTF-16 surrogate, which System.Text.Json refuses to decode, is InvalidText); switch on its kind; a number goes through <see cref="DecimalMath.TryParse"/>; an array is limited to
     /// 10,000 rows, each row an object whose scalar fields become row values.
     /// </remarks>
     public static BindingValue FromJson(string json)
@@ -67,6 +67,10 @@ public static class JsonValues
         {
             return BindingValue.Failed(ReasonCodes.TypeMismatch);
         }
+        catch (InvalidOperationException)
+        {
+            return BindingValue.Failed(ReasonCodes.InvalidText);
+        }
     }
 
     /// <summary>Writes the named values of a Calculate step as one JSON object, in line order.</summary>
@@ -105,7 +109,7 @@ public static class JsonValues
     /// <summary>Converts one JSON scalar to a binding value.</summary>
     /// <param name="element">The element.</param>
     /// <returns>The value, or a failed binding with a reason code.</returns>
-    /// <remarks>Steps: numbers parse exactly; strings become text (limited in length); true/false become booleans; null is a missing value; objects and arrays are not scalars (TypeMismatch).</remarks>
+    /// <remarks>Steps: numbers parse exactly (the raw text is limited to 400 characters by the parser); strings become text (limited in length; a lone surrogate is InvalidText); true/false become booleans; null is a missing value; objects and arrays are not scalars (TypeMismatch).</remarks>
     private static BindingValue Scalar(JsonElement element)
     {
         switch (element.ValueKind)
@@ -116,7 +120,16 @@ public static class JsonValues
                     : BindingValue.Failed(ReasonCodes.NumberOutOfRange);
             case JsonValueKind.String:
             {
-                var text = element.GetString() ?? string.Empty;
+                string text;
+                try
+                {
+                    text = element.GetString() ?? string.Empty;
+                }
+                catch (InvalidOperationException)
+                {
+                    return BindingValue.Failed(ReasonCodes.InvalidText);
+                }
+
                 return text.Length > ExpressionLimits.MaxTextLength
                     ? BindingValue.Failed(ReasonCodes.TextTooLong)
                     : BindingValue.Of(ExprValue.FromText(text));

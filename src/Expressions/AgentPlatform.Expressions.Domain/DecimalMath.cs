@@ -14,6 +14,29 @@ namespace AgentPlatform.Expressions.Domain;
 public static class DecimalMath
 {
     private static readonly BigInteger Limit = BigInteger.Pow(10, ExpressionLimits.MaxNumberDigits);
+    private static readonly UInt128 SmallLimit = Pow10Of(ExpressionLimits.MaxNumberDigits);
+    private static readonly UInt128 MultiplyLimit = (UInt128)1 << 63;
+    private static readonly UInt128[] Pow10U = Enumerable.Range(0, 30).Select(Pow10Of).ToArray();
+    private static readonly BigInteger[] Pow10Big = Enumerable.Range(0, 80).Select(n => BigInteger.Pow(10, n)).ToArray();
+
+    /// <summary>10 to the power <paramref name="n"/> as a 128-bit unsigned integer (n at most 38).</summary>
+    /// <param name="n">The exponent.</param>
+    /// <returns>The power.</returns>
+    private static UInt128 Pow10Of(int n)
+    {
+        UInt128 result = 1;
+        for (var k = 0; k < n; k++)
+        {
+            result *= 10;
+        }
+
+        return result;
+    }
+
+    /// <summary>10 to the power <paramref name="n"/> as a big integer, from a table for small exponents.</summary>
+    /// <param name="n">The exponent (0 or more).</param>
+    /// <returns>The power.</returns>
+    private static BigInteger PowTen(int n) => n < Pow10Big.Length ? Pow10Big[n] : BigInteger.Pow(10, n);
 
     /// <summary>Splits a decimal into its sign-carrying mantissa and scale, with trailing fractional zeros removed.</summary>
     /// <param name="value">The decimal.</param>
@@ -21,11 +44,9 @@ public static class DecimalMath
     /// <remarks>Steps: read the 96-bit mantissa and scale from decimal.GetBits; apply the sign; strip trailing zeros while the scale is above 0.</remarks>
     public static (BigInteger Mantissa, int Scale) Split(decimal value)
     {
-        var bits = decimal.GetBits(value);
-        var magnitude = ((BigInteger)(uint)bits[2] << 64) | ((BigInteger)(uint)bits[1] << 32) | (uint)bits[0];
-        var scale = (bits[3] >> 16) & 0xFF;
-        var negative = (bits[3] & int.MinValue) != 0;
-        return Strip(negative ? -magnitude : magnitude, scale);
+        var magnitude = SplitSmall(value, out var negative, out var scale);
+        var big = ((BigInteger)(ulong)(magnitude >> 64) << 64) | (ulong)magnitude;
+        return (negative ? -big : big, scale);
     }
 
     /// <summary>Builds a decimal from a mantissa and scale when the result is within the engine's number range.</summary>
@@ -58,12 +79,22 @@ public static class DecimalMath
     /// <param name="value">The decimal on success.</param>
     /// <returns>False when the text is not a number in range.</returns>
     /// <remarks>
-    /// Steps: split the optional sign, integer digits, fraction digits and exponent by hand (no culture-dependent parsing); build the mantissa and scale;
-    /// apply a positive exponent by multiplying and a negative one by raising the scale; refuse results outside the range.
+    /// Steps (security review S2: linear in the text length, no big-integer work before the size checks):
+    /// 1. Refuse text longer than <see cref="ExpressionLimits.MaxNumberTextLength"/> (400) characters.
+    /// 2. Scan the sign, integer digits, fraction digits and exponent (at most 5 exponent digits) by hand (no culture-dependent parsing).
+    /// 3. Refuse a positive exponent above 60, and a fraction length plus negative exponent above 400.
+    /// 4. In the digit string: drop leading zeros (a number that is all zeros is 0); the scale is the fraction length minus the exponent; while the scale is above 0 drop
+    ///    trailing zeros and lower the scale; a negative scale is applied by appending zeros.
+    /// 5. Refuse more than 28 significant digits or a scale above 28 (before any BigInteger exists), then build the decimal from at most 28 digits.
     /// </remarks>
     public static bool TryParse(string text, bool allowSignAndExponent, out decimal value)
     {
         value = 0m;
+        if (text.Length > ExpressionLimits.MaxNumberTextLength)
+        {
+            return false;
+        }
+
         var i = 0;
         var negative = false;
         if (allowSignAndExponent && i < text.Length && text[i] == '-')
@@ -72,36 +103,34 @@ public static class DecimalMath
             i++;
         }
 
-        var digits = new System.Text.StringBuilder();
-        var scale = 0;
-        var intDigits = 0;
+        var intStart = i;
         while (i < text.Length && char.IsAsciiDigit(text[i]))
         {
-            digits.Append(text[i++]);
-            intDigits++;
+            i++;
         }
 
-        if (intDigits == 0)
+        var intEnd = i;
+        if (intEnd == intStart)
         {
             return false;
         }
 
+        var fractionStart = i;
+        var fractionEnd = i;
         if (i < text.Length && text[i] == '.')
         {
             i++;
-            var fractionDigits = 0;
+            fractionStart = i;
             while (i < text.Length && char.IsAsciiDigit(text[i]))
             {
-                digits.Append(text[i++]);
-                fractionDigits++;
+                i++;
             }
 
-            if (fractionDigits == 0)
+            fractionEnd = i;
+            if (fractionEnd == fractionStart)
             {
                 return false;
             }
-
-            scale = fractionDigits;
         }
 
         var exponent = 0;
@@ -138,40 +167,183 @@ public static class DecimalMath
             return false;
         }
 
-        var mantissa = BigInteger.Parse(digits.ToString(), CultureInfo.InvariantCulture);
-        if (negative)
+        var fractionLength = fractionEnd - fractionStart;
+        if (exponent > 60 || (exponent < 0 && fractionLength - exponent > 400))
         {
-            mantissa = -mantissa;
+            return false;
         }
 
-        if (exponent > 0)
+        // The digits are the integer digits followed by the fraction digits; skip leading zeros without copying.
+        var digitsLength = (intEnd - intStart) + fractionLength;
+        var lead = 0;
+        while (lead < digitsLength && DigitAt(text, intStart, intEnd, fractionStart, lead) == '0')
         {
-            if (exponent > 60)
-            {
-                return false;
-            }
-
-            var shifted = scale - exponent;
-            if (shifted >= 0)
-            {
-                scale = shifted;
-            }
-            else
-            {
-                mantissa *= BigInteger.Pow(10, -shifted);
-                scale = 0;
-            }
-        }
-        else if (exponent < 0)
-        {
-            scale += -exponent;
-            if (scale > 400)
-            {
-                return false;
-            }
+            lead++;
         }
 
-        return TryMake(mantissa, scale, out value);
+        if (lead == digitsLength)
+        {
+            value = 0m;
+            return true;
+        }
+
+        var scale = fractionLength - exponent;
+        var end = digitsLength;
+        while (scale > 0 && end > lead && DigitAt(text, intStart, intEnd, fractionStart, end - 1) == '0')
+        {
+            end--;
+            scale--;
+        }
+
+        var significant = end - lead;
+        var extraZeros = scale < 0 ? -scale : 0;
+        if (scale < 0)
+        {
+            scale = 0;
+        }
+
+        if (significant + extraZeros > ExpressionLimits.MaxNumberDigits || scale > ExpressionLimits.MaxNumberDigits)
+        {
+            return false;
+        }
+
+        UInt128 magnitude = 0;
+        for (var k = lead; k < end; k++)
+        {
+            magnitude = (magnitude * 10) + (uint)(DigitAt(text, intStart, intEnd, fractionStart, k) - '0');
+        }
+
+        for (var k = 0; k < extraZeros; k++)
+        {
+            magnitude *= 10;
+        }
+
+        return TryMakeSmall(magnitude, negative, scale, out value);
+    }
+
+    /// <summary>Reads digit number <paramref name="index"/> of the integer digits followed by the fraction digits.</summary>
+    /// <param name="text">The number text.</param>
+    /// <param name="intStart">Index of the first integer digit.</param>
+    /// <param name="intEnd">Index after the last integer digit.</param>
+    /// <param name="fractionStart">Index of the first fraction digit.</param>
+    /// <param name="index">The 0-based digit position across both parts.</param>
+    /// <returns>The digit character.</returns>
+    private static char DigitAt(string text, int intStart, int intEnd, int fractionStart, int index)
+    {
+        var integerLength = intEnd - intStart;
+        return index < integerLength ? text[intStart + index] : text[fractionStart + (index - integerLength)];
+    }
+
+    /// <summary>Builds a decimal from a small unsigned magnitude, a sign and a scale (the magnitude must already be below 10^29, so it cannot overflow 128 bits).</summary>
+    /// <param name="magnitude">The unsigned mantissa.</param>
+    /// <param name="negative">True for a negative number.</param>
+    /// <param name="scale">The digits after the point (0 to 56).</param>
+    /// <param name="value">The decimal on success.</param>
+    /// <returns>False when, after removing trailing fractional zeros, the magnitude is 10^28 or more or the scale is above 28.</returns>
+    /// <remarks>Steps: strip trailing zeros while the scale is above 0; refuse a magnitude of 10^28 or more or a scale above 28; pack into the decimal's words.</remarks>
+    private static bool TryMakeSmall(UInt128 magnitude, bool negative, int scale, out decimal value)
+    {
+        if (magnitude == 0)
+        {
+            value = 0m;
+            return true;
+        }
+
+        while (scale > 0 && magnitude % 10 == 0)
+        {
+            magnitude /= 10;
+            scale--;
+        }
+
+        if (magnitude >= SmallLimit || scale > ExpressionLimits.MaxNumberDigits)
+        {
+            value = 0m;
+            return false;
+        }
+
+        value = new decimal((int)(uint)magnitude, (int)(uint)(magnitude >> 32), (int)(uint)(magnitude >> 64), negative, (byte)scale);
+        return true;
+    }
+
+    /// <summary>Splits a decimal into its unsigned 96-bit magnitude (as 128 bits), its sign and its scale with trailing fractional zeros removed (the fast path's Split).</summary>
+    /// <param name="value">The decimal.</param>
+    /// <param name="negative">True when negative.</param>
+    /// <param name="scale">The scale after stripping.</param>
+    /// <returns>The magnitude.</returns>
+    private static UInt128 SplitSmall(decimal value, out bool negative, out int scale)
+    {
+        Span<int> bits = stackalloc int[4];
+        decimal.GetBits(value, bits);
+        var magnitude = ((UInt128)(uint)bits[2] << 64) | ((UInt128)(uint)bits[1] << 32) | (uint)bits[0];
+        scale = (bits[3] >> 16) & 0xFF;
+        negative = (bits[3] & int.MinValue) != 0;
+        if (magnitude == 0)
+        {
+            scale = 0;
+            return 0;
+        }
+
+        while (scale > 0 && magnitude % 10 == 0)
+        {
+            magnitude /= 10;
+            scale--;
+        }
+
+        return magnitude;
+    }
+
+    /// <summary>The fast, exact add, subtract or multiply on 128-bit integers, when the operands are small enough that nothing can overflow 128 bits.</summary>
+    /// <param name="a">The left operand.</param>
+    /// <param name="b">The right operand.</param>
+    /// <param name="operation">'+', '-' or '*'.</param>
+    /// <param name="result">The result when the answer is known.</param>
+    /// <returns>1 when the result is in <paramref name="result"/>, 0 when the exact result does not fit the number range (Overflow), -1 when the operands are too large for this path (use the big-integer path).</returns>
+    /// <remarks>
+    /// Steps: split both into magnitude, sign and scale; multiply needs both magnitudes below 2^63 (the product then fits 126 bits); add and subtract need a scale difference of at
+    /// most 9 (the aligned magnitudes stay below 10^37); compute with sign applied; make the result, which strips zeros and checks the range exactly as the big-integer path does.
+    /// </remarks>
+    private static int TryFast(decimal a, decimal b, char operation, out decimal result)
+    {
+        result = 0m;
+        var ma = SplitSmall(a, out var na, out var sa);
+        var mb = SplitSmall(b, out var nb, out var sb);
+        Int128 left;
+        Int128 right;
+        int scale;
+        if (operation == '*')
+        {
+            if (ma >= MultiplyLimit || mb >= MultiplyLimit)
+            {
+                return -1;
+            }
+
+            var product = (UInt128)ma * mb;
+            scale = sa + sb;
+            return TryMakeSmall(product, na != nb, scale, out result) ? 1 : 0;
+        }
+
+        var diff = Math.Abs(sa - sb);
+        if (diff > 9)
+        {
+            return -1;
+        }
+
+        scale = Math.Max(sa, sb);
+        left = (Int128)(ma * Pow10U[scale - sa]);
+        right = (Int128)(mb * Pow10U[scale - sb]);
+        if (na)
+        {
+            left = -left;
+        }
+
+        if (nb)
+        {
+            right = -right;
+        }
+
+        var sum = operation == '+' ? left + right : left - right;
+        var negative = sum < 0;
+        return TryMakeSmall(negative ? (UInt128)(-sum) : (UInt128)sum, negative, scale, out result) ? 1 : 0;
     }
 
     /// <summary>Adds two numbers exactly.</summary>
@@ -180,14 +352,22 @@ public static class DecimalMath
     /// <param name="result">The sum on success.</param>
     /// <returns>False on Overflow.</returns>
     /// <remarks>Steps: split both; align to the larger scale; add the mantissas; make the result.</remarks>
-    public static bool TryAdd(decimal a, decimal b, out decimal result) => Combine(a, b, subtract: false, out result);
+    public static bool TryAdd(decimal a, decimal b, out decimal result)
+    {
+        var fast = TryFast(a, b, '+', out result);
+        return fast >= 0 ? fast == 1 : Combine(a, b, subtract: false, out result);
+    }
 
     /// <summary>Subtracts <paramref name="b"/> from <paramref name="a"/> exactly.</summary>
     /// <param name="a">The left operand.</param>
     /// <param name="b">The right operand.</param>
     /// <param name="result">The difference on success.</param>
     /// <returns>False on Overflow.</returns>
-    public static bool TrySubtract(decimal a, decimal b, out decimal result) => Combine(a, b, subtract: true, out result);
+    public static bool TrySubtract(decimal a, decimal b, out decimal result)
+    {
+        var fast = TryFast(a, b, '-', out result);
+        return fast >= 0 ? fast == 1 : Combine(a, b, subtract: true, out result);
+    }
 
     /// <summary>Multiplies two numbers exactly.</summary>
     /// <param name="a">The left operand.</param>
@@ -197,6 +377,12 @@ public static class DecimalMath
     /// <remarks>Steps: split both; multiply the mantissas and add the scales; make the result.</remarks>
     public static bool TryMultiply(decimal a, decimal b, out decimal result)
     {
+        var fast = TryFast(a, b, '*', out result);
+        if (fast >= 0)
+        {
+            return fast == 1;
+        }
+
         var (ma, sa) = Split(a);
         var (mb, sb) = Split(b);
         return TryMake(ma * mb, sa + sb, out result);
@@ -215,8 +401,8 @@ public static class DecimalMath
     {
         var (ma, sa) = Split(a);
         var (mb, sb) = Split(b);
-        var numerator = BigInteger.Abs(ma) * BigInteger.Pow(10, sb) * BigInteger.Pow(10, ExpressionLimits.DivisionScale);
-        var denominator = BigInteger.Abs(mb) * BigInteger.Pow(10, sa);
+        var numerator = BigInteger.Abs(ma) * PowTen(sb + ExpressionLimits.DivisionScale);
+        var denominator = BigInteger.Abs(mb) * PowTen(sa);
         var quotient = BigInteger.DivRem(numerator, denominator, out var remainder);
         if (remainder * 2 >= denominator)
         {
@@ -244,7 +430,7 @@ public static class DecimalMath
             return value;
         }
 
-        var divisor = BigInteger.Pow(10, s - digits);
+        var divisor = PowTen(s - digits);
         var quotient = BigInteger.DivRem(BigInteger.Abs(m), divisor, out var remainder);
         if (remainder * 2 >= divisor)
         {
@@ -290,8 +476,8 @@ public static class DecimalMath
         var (ma, sa) = Split(a);
         var (mb, sb) = Split(b);
         var scale = Math.Max(sa, sb);
-        var left = ma * BigInteger.Pow(10, scale - sa);
-        var right = mb * BigInteger.Pow(10, scale - sb);
+        var left = ma * PowTen(scale - sa);
+        var right = mb * PowTen(scale - sb);
         return TryMake(subtract ? left - right : left + right, scale, out result);
     }
 
