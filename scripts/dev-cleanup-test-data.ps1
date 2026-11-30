@@ -251,7 +251,8 @@ try {
           WHERE TenantId NOT LIKE '11111111-1111-1111-1111-%' AND TenantId NOT LIKE '33333333-3333-3333-3333-%' AND CreatedAt < DATEADD(MINUTE, -$MinAgeMinutes, SYSUTCDATETIME());
         CREATE TABLE #DoomedUsers (UserId uniqueidentifier NOT NULL PRIMARY KEY);
         INSERT #DoomedUsers SELECT DISTINCT tu.UserId FROM tenancy.TenantUsers tu JOIN #DoomedTenants d ON d.TenantId = tu.TenantId
-          WHERE NOT EXISTS (SELECT 1 FROM tenancy.TenantUsers k WHERE k.UserId = tu.UserId AND k.TenantId NOT IN (SELECT TenantId FROM #DoomedTenants));
+          WHERE tu.UserId NOT LIKE '22222222-2222-2222-2222-%' AND tu.UserId NOT LIKE '44444444-4444-4444-4444-%'
+            AND NOT EXISTS (SELECT 1 FROM tenancy.TenantUsers k WHERE k.UserId = tu.UserId AND k.TenantId NOT IN (SELECT TenantId FROM #DoomedTenants));
         CREATE TABLE #OrphanUsers (UserId uniqueidentifier NOT NULL PRIMARY KEY);
         INSERT #OrphanUsers SELECT u.UserId FROM tenancy.Users u
           WHERE u.UserId NOT LIKE '22222222-2222-2222-2222-%' AND u.UserId NOT LIKE '44444444-4444-4444-4444-%' AND u.CreatedAt < DATEADD(MINUTE, -$MinAgeMinutes, SYSUTCDATETIME())
