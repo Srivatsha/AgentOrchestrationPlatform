@@ -138,6 +138,27 @@ public sealed class HeldTenants : IAsyncDisposable
         }
     }
 
+    private readonly Dictionary<string, Guid> _secondUsers = new();
+
+    /// <summary>
+    /// Returns a second user holding <paramref name="personaName"/> in the held Test Settings tenant (a different person from the one <see cref="Tenant"/> lists for that persona): the fixed
+    /// Maker+Checker user, granted the persona on the first call. The same user comes back on every later call for that persona, so a helper that needs "a second Admin" can ask each time.
+    /// </summary>
+    /// <param name="personaName">The persona to hold.</param>
+    /// <returns>The user id.</returns>
+    /// <remarks>Steps: 1. Return the cached user for the persona when there is one. 2. Otherwise take the next spare user, grant the persona, and cache it.</remarks>
+    public async Task<Guid> SecondAsync(string personaName)
+    {
+        if (_secondUsers.TryGetValue(personaName, out var known))
+        {
+            return known;
+        }
+
+        var userId = await SpareUserAsync(personaName);
+        _secondUsers[personaName] = userId;
+        return userId;
+    }
+
     /// <summary>Gives the next spare fixed Test Settings user a persona (or none), for a test that needs a second Admin or a second member of the held tenant.</summary>
     /// <param name="personaName">The persona to grant, or null for a plain member.</param>
     /// <returns>The user id.</returns>

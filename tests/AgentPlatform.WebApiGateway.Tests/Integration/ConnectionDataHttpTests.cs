@@ -7,8 +7,9 @@
 //     tenant, of any type, holds the SQL text or a sample value (SE-B09);
 //   * the query test request: 202 { jobId } with Cache-Control: no-store, the same header on the GET, 409 CONNECTION_NOT_ACTIVE with no job, 400 QUERY_INVALID with a Denied row, another user with
 //     connectors.manage gets 404 and a Viewer 403 (SE-B16), and an audit store that is down answers 503 and inserts no job (SE-B09).
-// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
-// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
+// Queue step 16: every test holds the fixed Test Settings tenant through HeldTenants (InitializeAsync and DisposeAsync): the audit proofs read the tenant's whole trail ("no row carries a
+// value"), so they read from the time of the hold, and the query test limits are counted from the tenant's rows. The second Admin is the fixed Maker+Checker user granted the Admin persona.
+// Connection names carry the "tst-" prefix.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -44,6 +45,7 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
 
     private readonly PrincipalKindHttpTests.PlatformFactory _fixture;
     private readonly WebApplicationFactory<Program> _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _tenant = null!;
 
     /// <summary>A fixed set of registered engines: HttpApi and Relational with the SqlServer provider.</summary>
@@ -70,11 +72,16 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
         }));
     }
 
-    /// <summary>Seeds the tenant with one user per persona.</summary>
-    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateLegacyAsync();
+    /// <summary>Holds the fixed Test Settings tenant with one user per persona (the audit trail of the tenant and its query test limits are read whole).</summary>
+    public async Task InitializeAsync()
+    {
+        _held = await HeldTenants.AcquireAsync();
+        _tenant = _held.Tenant;
+    }
 
-    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenant (the jobs are cleared and the tenant is reset).</summary>
+    /// <returns>A task that completes when the lock is released.</returns>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     /// <summary>Test helper: client for.</summary>
     private async Task<HttpClient> ClientForAsync(Guid userId, WebApplicationFactory<Program>? factory = null)
@@ -129,7 +136,7 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
     /// <summary>Creates a SQL Server connection through the wizard (a Draft only).</summary>
     private static async Task<(Guid ConnectionId, string Name)> CreateAsync(HttpClient maker)
     {
-        var name = "d-" + Guid.NewGuid().ToString("N")[..10];
+        var name = FixedTestData.UniqueName("d");
         var created = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "sql-server", name, description = "d", credentialScopeName = "db-read", relational = Relational });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         return ((await JsonAsync(created)).GetProperty("connectionId").GetGuid(), name);
@@ -170,7 +177,7 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
 
     /// <summary>Test helper: admins.</summary>
     private async Task<(HttpClient Maker, HttpClient Checker)> AdminsAsync(WebApplicationFactory<Program>? factory = null) =>
-        (await ClientForAsync(_tenant.Users["Admin"], factory), await ClientForAsync(await TestSupport.CreateLegacyUserWithPersonaAsync(_tenant.TenantId, "Admin"), factory));
+        (await ClientForAsync(_tenant.Users["Admin"], factory), await ClientForAsync(await _held.SecondAsync("Admin"), factory));
 
     /// <summary>Test helper: query body.</summary>
     private static object QueryBody(string sql = VendorQuery, string? key = null) => new
@@ -181,13 +188,14 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
     };
 
     /// <summary>Test helper: audit.</summary>
-    private static async Task<List<(string EventType, string Outcome, string? Reason, string Attributes)>> AuditAsync(Guid tenantId, string like)
+    private async Task<List<(string EventType, string Outcome, string? Reason, string Attributes)>> AuditAsync(Guid tenantId, string like)
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT EventType, Outcome, ReasonCode, Attributes FROM audit.AuditEvents WHERE TenantId = @T AND EventType LIKE @L ORDER BY Sequence;";
+        command.CommandText = "SELECT EventType, Outcome, ReasonCode, Attributes FROM audit.AuditEvents WHERE TenantId = @T AND OccurredAtUtc >= @Since AND EventType LIKE @L ORDER BY Sequence;";
         command.Parameters.AddWithValue("@T", tenantId);
+        command.Parameters.AddWithValue("@Since", _held.AuditSince);
         command.Parameters.AddWithValue("@L", like);
         var rows = new List<(string, string, string?, string)>();
         await using var reader = await command.ExecuteReaderAsync();
@@ -322,7 +330,7 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
             view.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal(("Pending", false, 0), (view.GetProperty("status").GetString(), view.GetProperty("expired").GetBoolean(), view.GetProperty("rowCount").GetInt32()));
 
-        var other = await ClientForAsync(await TestSupport.CreateLegacyUserWithPersonaAsync(_tenant.TenantId, "Admin"));
+        var other = await ClientForAsync(await _held.SecondAsync("Admin"));
         var notYours = await other.GetAsync($"/api/v1/connections/{connectionId}/query-tests/{jobId}");
         Assert.Equal(HttpStatusCode.NotFound, notYours.StatusCode);
         Assert.True(notYours.Headers.CacheControl?.NoStore);
@@ -404,7 +412,7 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
     {
         var (maker, checker) = await AdminsAsync();
         string Manifest(string sql) => $$"""{"manifestVersion":1,"engine":"Relational","provider":"SqlServer","version":"1.0.0","display":{"name":"Lab","description":"d"},"auth":{"type":"databaseLogin"},"operations":[{"key":"get_po","displayName":"Get","description":"d","kind":"approvedQuery","sql":"{{sql}}","parameters":[{"name":"po","type":"string","required":true,"maxLength":40}],"columns":[{"name":"PoNumber","type":"varchar"}]}]}""";
-        var created = await maker.PostAsJsonAsync("/api/v1/connector-definitions", new { key = "rel-" + Guid.NewGuid().ToString("N")[..10], engine = "Relational", provider = "SqlServer", displayName = "Lab", description = "d", iconKey = "database", manifest = JsonDocument.Parse(Manifest("SELECT PoNumber FROM dbo.PurchaseOrders WHERE PoNumber = @po")).RootElement });
+        var created = await maker.PostAsJsonAsync("/api/v1/connector-definitions", new { key = FixedTestData.UniqueName("rel"), engine = "Relational", provider = "SqlServer", displayName = "Lab", description = "d", iconKey = "database", manifest = JsonDocument.Parse(Manifest("SELECT PoNumber FROM dbo.PurchaseOrders WHERE PoNumber = @po")).RootElement });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var body = await JsonAsync(created);
         var definitionId = body.GetProperty("definitionId").GetGuid();
