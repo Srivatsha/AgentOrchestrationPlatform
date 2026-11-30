@@ -28,8 +28,8 @@ public sealed class QueueMaintenanceFakeClockIntegrationTests
     [Fact]
     public async Task RequeueAbandonedItemsAsync_ItemAgedPastThreshold_IsRetried_ItemAgedLessIsNot()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT StaleSweep {Guid.NewGuid():N}");
         var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Stale Sweep Queue {Guid.NewGuid():N}", maxRetries: 5);
@@ -65,8 +65,8 @@ public sealed class QueueMaintenanceFakeClockIntegrationTests
     [Fact]
     public async Task RequeueAbandonedItemsAsync_StaleItemAtMaxRetries_IsAbandoned_NotFailed()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT StaleSweepExhausted {Guid.NewGuid():N}");
         var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Stale Sweep Exhausted Queue {Guid.NewGuid():N}", maxRetries: 1);

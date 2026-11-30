@@ -16,7 +16,7 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectionWizardSuppor
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Query test request and read.</summary>
-public sealed class QueryTestRequestTests
+public sealed class QueryTestRequestTests : SettingsTenantTests
 {
     /// <summary>Test helper: json.</summary>
     private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
@@ -50,7 +50,7 @@ public sealed class QueryTestRequestTests
     [Fact]
     public async Task Request_NamesTheActiveRevision_EvenWhenADraftNamesAnotherLogin()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var active = Guid.Parse((await TextAsync("SELECT CONVERT(NVARCHAR(40), ActiveRevisionId) FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", connection)))!);
         var saved = await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default); // creates a Draft revision (another revision than the Active one)
@@ -85,7 +85,7 @@ public sealed class QueryTestRequestTests
     [Fact]
     public async Task Request_BeforeApproval_IsNotActive_AndCreatesNoJob()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var fresh = await maker.Rel.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var archived = await DataSupport.ActiveConnectionAsync(maker, checker);
         await ExecAsync("UPDATE connectors.Connections SET ArchivedAt = SYSUTCDATETIME(), ArchivedBy = @U WHERE ConnectionId = @C;", ("@U", maker.UserId), ("@C", archived));
@@ -100,7 +100,7 @@ public sealed class QueryTestRequestTests
         Assert.DoesNotContain(maker.Audit.Events, e => e.Required);
         Assert.Equal(new[] { "CONNECTION_NOT_ACTIVE", "CONNECTION_ARCHIVED" }, maker.Audit.Events.Select(e => e.Event.RefusalCode!).ToArray());
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => maker.Tests.RequestAsync(Guid.NewGuid(), Request(), default));
-        var (_, outsider, _, _) = await DataSupport.NewTenantAsync();
+        var (_, outsider, _, _) = await DataSupport.NewTenantAsync(FixedTestData.AcmeCorp);
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => outsider.Tests.RequestAsync(archived, Request(), default));
     }
 
@@ -108,7 +108,7 @@ public sealed class QueryTestRequestTests
     [Fact]
     public async Task Request_HourlyLimits_PerUserAndPerTenant()
     {
-        var (tenant, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (tenant, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var revision = Guid.Parse((await TextAsync("SELECT CONVERT(NVARCHAR(40), ActiveRevisionId) FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", connection)))!);
         for (var i = 0; i < SqlLimits.PerUser; i++)
@@ -128,7 +128,7 @@ public sealed class QueryTestRequestTests
         Assert.NotNull(onlyDenied.Event.RefusalCode);
 
         // Jobs from more than an hour ago do not count: another user with 20 jobs from 70 minutes ago may still request.
-        var veteran = DataSupport.Act(tenant, await CreateUserAsync(), MakerCodes);
+        var veteran = DataSupport.Act(tenant, UserFor(tenant, 6), MakerCodes);
         for (var i = 0; i < SqlLimits.PerUser; i++)
         {
             await InsertOldJobAsync(tenant, connection, revision, veteran.UserId, minutesAgo: 70);
@@ -137,13 +137,14 @@ public sealed class QueryTestRequestTests
         var allowed = await veteran.Tests.RequestAsync(connection, Request(), default);
         Assert.NotEqual(Guid.Empty, allowed.JobId);
 
-        // The tenant limit: 100 jobs of OTHER users in the hour refuse a user who has none.
-        var (tenant2, maker2, checker2, _) = await DataSupport.NewTenantAsync();
+        // The tenant limit: 100 jobs of OTHER users in the hour refuse a user who has none (the held tenant's job rows are cleared first, so the 100 are the only ones).
+        await ClearLimitRowsAsync();
+        var (tenant2, maker2, checker2, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection2 = await DataSupport.ActiveConnectionAsync(maker2, checker2);
         var revision2 = Guid.Parse((await TextAsync("SELECT CONVERT(NVARCHAR(40), ActiveRevisionId) FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", connection2)))!);
         for (var user = 0; user < 5; user++)
         {
-            var other = await CreateUserAsync();
+            var other = HeldUser(7);
             for (var i = 0; i < 20; i++)
             {
                 await InsertOldJobAsync(tenant2, connection2, revision2, other, minutesAgo: 10);
@@ -159,7 +160,7 @@ public sealed class QueryTestRequestTests
     [Fact]
     public async Task Request_PerMinuteLimit_WritesOnlyADeniedRecord()
     {
-        var (tenant, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (tenant, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var revision = Guid.Parse((await TextAsync("SELECT CONVERT(NVARCHAR(40), ActiveRevisionId) FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", connection)))!);
         for (var i = 0; i < 10; i++)
@@ -179,7 +180,7 @@ public sealed class QueryTestRequestTests
     [Fact]
     public async Task TheWizardJobRead_DoesNotRevealAQueryTestJob()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var accepted = await maker.Tests.RequestAsync(connection, Request(), default);
 
@@ -210,7 +211,7 @@ public sealed class QueryTestRequestTests
     [Fact]
     public async Task Request_RefusedInput_IsBadRequest_WithADeniedRecordAndNoJob()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var cases = new (QueryTestRequest Request, string Code)[]
         {
@@ -240,7 +241,7 @@ public sealed class QueryTestRequestTests
     [Fact]
     public async Task Request_AuditUnavailable_InsertsNothing_AndTheEventHasNoRoomForSql()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         maker.Audit.FailRequired = true;
 
@@ -262,8 +263,8 @@ public sealed class QueryTestRequestTests
     [Fact]
     public async Task Get_OnlyTheRequesterReads_AndEverythingElseIs404()
     {
-        var (_, maker, checker, viewer) = await DataSupport.NewTenantAsync();
-        var (_, outsider, _, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, viewer) = await DataSupport.NewTenantAsync(HeldTenant);
+        var (_, outsider, _, _) = await DataSupport.NewTenantAsync(FixedTestData.AcmeCorp);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var other = await DataSupport.ActiveConnectionAsync(maker, checker);
         var accepted = await maker.Tests.RequestAsync(connection, Request(), default);
@@ -282,7 +283,7 @@ public sealed class QueryTestRequestTests
         Assert.Equal(new[] { "LOGIN_CAN_WRITE" }, done.WriteRights.Warnings.ToArray());
         Assert.Null(await TextAsync("SELECT SampleValuesJson FROM connectors.RelationalQueryTestPayloads WHERE JobId = @J;", ("@J", accepted.JobId)));
 
-        var anotherManager = DataSupport.Act(maker.TenantId, await CreateUserAsync(), MakerCodes);
+        var anotherManager = DataSupport.Act(maker.TenantId, UserFor(maker.TenantId, 6), MakerCodes);
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => anotherManager.Tests.GetAsync(connection, accepted.JobId, default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => checker.Tests.GetAsync(connection, accepted.JobId, default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => outsider.Tests.GetAsync(connection, accepted.JobId, default));
@@ -299,7 +300,7 @@ public sealed class QueryTestRequestTests
     [Fact]
     public async Task Get_AfterThePurgeTime_ReturnsNoRows_EvenIfThePurgeHasNotRun()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var accepted = await maker.Tests.RequestAsync(connection, Request(), default);
         await CompleteAsync(accepted.JobId, Result, purgeAfterMinutes: -1);

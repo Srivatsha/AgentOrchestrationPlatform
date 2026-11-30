@@ -141,7 +141,7 @@ public sealed class ConnectorFrameworkReviewTests
     [Fact]
     public async Task ProbeMapsTheStructuredReason_NotTheText()
     {
-        await using var rig = await CreateAsync((c, _) => Json(c, Items(1)));
+        await using var rig = await CreateAsync((c, _) => Json(c, Items(1)), lockIsolation: true);
         var baseUrlPolicy = rig.Provider.GetRequiredService<BaseUrlPolicy>();
         var clients = rig.Provider.GetRequiredService<IHttpClientFactory>();
         foreach (var (reason, expected) in new[]
@@ -163,7 +163,7 @@ public sealed class ConnectorFrameworkReviewTests
     public async Task ProbeWithTheRealPolicy_DnsFailureIsDnsFailed()
     {
         await using var rig = await CreateAsync(
-            (c, _) => Json(c, Items(1)));
+            (c, _) => Json(c, Items(1)), lockIsolation: true);
         var probe = rig.Provider.GetRequiredService<ConnectionProbe>();
 
         Assert.Equal("DNS_FAILED", (await probe.ProbeAsync($"http://no-such-host.invalid:{rig.Server.Port}/v1", default)).ResultCode);
@@ -174,14 +174,14 @@ public sealed class ConnectorFrameworkReviewTests
     [Fact]
     public async Task TestConnectionRateLimit_HoldsUnderParallelRequests()
     {
-        await using var rig = await CreateAsync((c, _) => Json(c, Items(1)));
+        await using var rig = await CreateAsync((c, _) => Json(c, Items(1)), lockIsolation: true);
         var connections = new List<(Guid ConnectionId, Guid RevisionId)>();
         for (var i = 0; i < 15; i++)
         {
             var connectionId = Guid.NewGuid();
             var revisionId = Guid.NewGuid();
             await ExecAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
-                ("@C", connectionId), ("@T", rig.World.TenantId), ("@D", rig.DefinitionId), ("@N", "rl-" + connectionId.ToString("N")), ("@U", rig.Maker));
+                ("@C", connectionId), ("@T", rig.World.TenantId), ("@D", rig.DefinitionId), ("@N", FixedTestData.UniqueName("rl")), ("@U", rig.Maker));
             await InsertActiveRevisionAsync(rig.World, connectionId, revisionId, 1, $"{rig.Server.Origin}/v1", null, null, 1000, null);
             connections.Add((connectionId, revisionId));
         }
@@ -253,7 +253,7 @@ public sealed class ConnectorFrameworkReviewTests
         try
         {
             await using var rig = await CreateAsync(
-                (c, _) => Json(c, Items(1)));
+                (c, _) => Json(c, Items(1)), lockIsolation: true);
             var closed = await AddConnectionAsync(rig, $"http://localhost:{closedPort}/v1");
             var tls = await AddConnectionAsync(rig, $"https://localhost:{garbagePort}/v1");
             var closedTest = await InsertTestAsync(rig, closed);
@@ -347,7 +347,7 @@ public sealed class ConnectorFrameworkReviewTests
         var connectionId = Guid.NewGuid();
         var revisionId = Guid.NewGuid();
         await ExecAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
-            ("@C", connectionId), ("@T", rig.World.TenantId), ("@D", rig.DefinitionId), ("@N", "rv-" + connectionId.ToString("N")), ("@U", rig.Maker));
+            ("@C", connectionId), ("@T", rig.World.TenantId), ("@D", rig.DefinitionId), ("@N", FixedTestData.UniqueName("rv")), ("@U", rig.Maker));
         await InsertActiveRevisionAsync(rig.World, connectionId, revisionId, 1, baseUrl, null, null, 1000, null);
         return (connectionId, revisionId);
     }

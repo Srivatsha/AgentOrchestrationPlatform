@@ -7,11 +7,11 @@
 // Definition of Done requires proving the override lookup and the real Credential Broker checkout
 // against the real schema, not a substitute.
 //
-// Every tenant/user/project/workflow id this suite seeds uses a freshly generated Guid per test run
-// (never a fixed constant, except the pre-existing Dev User for authorship), matching
-// build-projects-service's own Integration/TestSupport.cs precedent - seeded rows are intentionally
-// never cleaned up, accumulating as small, harmless, clearly-named rows in the shared dev database
-// exactly like every other chunk's own real-schema test fixtures.
+// Tenants and users are the FIXED test tenants and users of tests/Shared/FixedTestData (queue step 16,
+// owner 2026-11-29): this suite inserts no tenant and no user. Assets are looked up by fixed names ("greeting"),
+// so every test class holds the Test Settings lock (and Test Isolation as "the other tenant") for each test, through
+// TestTenantHold (IAsyncLifetime on the class); the hold purges the assets, workflows and runs the test made on
+// release. Project, workflow and run ids stay freshly generated per run.
 //
 // The Credential Broker seeding helpers (SeedTenantQuotaAsync/SeedWorkflowVersionAsync/
 // SeedRunHistoryAsync/SeedCredentialScopeDeclarationAsync) are ported from
@@ -58,37 +58,24 @@ public static class TestSupport
         return new AssetsDbContext(options, new FixedTenantContextAccessor(new TenantId(tenantId)));
     }
 
-    /// <summary>Inserts a real, freshly-identified <c>tenancy.Tenants</c> row.</summary>
-    public static async Task<Guid> SeedTenantAsync(SqlConnection connection, string name)
-    {
-        var tenantId = Guid.NewGuid();
-        await using var command = connection.CreateCommand();
-        command.CommandText = "INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion, CreatedAt) VALUES (@TenantId, @Name, 'us-dev', SYSUTCDATETIME());";
-        command.Parameters.AddWithValue("@TenantId", tenantId);
-        command.Parameters.AddWithValue("@Name", name);
-        await command.ExecuteNonQueryAsync();
-        return tenantId;
-    }
+    /// <summary>Returns the held Test Settings tenant (nothing is inserted; the test class holds it through TestTenantHold).</summary>
+    /// <param name="connection">Unused; kept so call sites keep their shape.</param>
+    /// <param name="name">Unused; the fixed tenant has its own name.</param>
+    /// <returns>The Test Settings tenant id.</returns>
+    public static Task<Guid> SeedTenantAsync(SqlConnection connection, string name) => Task.FromResult(FixedTestData.TestSettings);
 
-    /// <summary>Inserts a real, freshly-identified <c>tenancy.Users</c> row, plus its <c>tenancy.TenantUsers</c> membership row for <paramref name="tenantId"/>.</summary>
-    public static async Task<Guid> SeedUserAsync(SqlConnection connection, Guid tenantId, string displayName)
-    {
-        var userId = Guid.NewGuid();
-        var suffix = userId.ToString("N")[..8];
+    /// <summary>Returns the held Test Isolation tenant, "the other tenant" of cross-tenant checks (nothing is inserted).</summary>
+    /// <param name="connection">Unused; kept so call sites keep their shape.</param>
+    /// <returns>The Test Isolation tenant id.</returns>
+    public static Task<Guid> SeedOtherTenantAsync(SqlConnection connection) => Task.FromResult(FixedTestData.TestIsolation);
 
-        await using var command = connection.CreateCommand();
-        command.CommandText = @"
-            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
-            VALUES (@UserId, @Email, @Subject, @DisplayName, SYSUTCDATETIME());
-            INSERT INTO tenancy.TenantUsers (TenantId, UserId, JoinedAt) VALUES (@TenantId, @UserId, SYSUTCDATETIME());";
-        command.Parameters.AddWithValue("@UserId", userId);
-        command.Parameters.AddWithValue("@Email", $"assetsservice-it-{suffix}@example.com");
-        command.Parameters.AddWithValue("@Subject", $"assetsservice-it-subject-{suffix}");
-        command.Parameters.AddWithValue("@DisplayName", displayName);
-        command.Parameters.AddWithValue("@TenantId", tenantId);
-        await command.ExecuteNonQueryAsync();
-        return userId;
-    }
+    /// <summary>Returns the next unused fixed user of a held tenant, a plain member with no persona (nothing is inserted).</summary>
+    /// <param name="connection">Unused; kept so call sites keep their shape.</param>
+    /// <param name="tenantId">The held tenant.</param>
+    /// <param name="displayName">Unused; the fixed user has its own name.</param>
+    /// <returns>The fixed user id.</returns>
+    public static Task<Guid> SeedUserAsync(SqlConnection connection, Guid tenantId, string displayName) =>
+        Task.FromResult(TestTenantHold.For(tenantId).NextUser(tenantId));
 
     /// <summary>Inserts a real <c>projects.Projects</c> row, Active, directly via SQL.</summary>
     public static async Task<Guid> SeedProjectAsync(SqlConnection connection, Guid tenantId, Guid createdBy, string name)
@@ -143,9 +130,9 @@ public static class TestSupport
     public static async Task SeedTenantQuotaAsync(SqlConnection connection, Guid tenantId)
     {
         await using var command = connection.CreateCommand();
+        // The held fixed tenant already has its quota row; restate the values (the lock's reset restores them at release).
         command.CommandText = @"
-            INSERT INTO tenancy.TenantQuotas (TenantId, MaxActiveRuns, MaxTokensPerDay, MaxCredentialLeasesPerHour)
-            VALUES (@TenantId, 50, 5000000, 500);";
+            UPDATE tenancy.TenantQuotas SET MaxActiveRuns = 50, MaxTokensPerDay = 5000000, MaxCredentialLeasesPerHour = 500 WHERE TenantId = @TenantId;";
         command.Parameters.AddWithValue("@TenantId", tenantId);
         await command.ExecuteNonQueryAsync();
     }

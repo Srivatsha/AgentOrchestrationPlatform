@@ -10,6 +10,8 @@
 //     another tenant or a missing one is 404) and is refused every tenant-wide endpoint;
 //   * routing (switch the model behind "standard" with one PUT), the require-project-keys setting;
 //   * the usage report: tenant-scoped, an Admin sees the tenant, a Project Owner only their own projects.
+// Queue step 16: every test holds the fixed Test Settings tenant (the tenant under test) and Test Isolation (the second tenant) through HeldTenants (InitializeAsync and DisposeAsync): the subject is
+// the tenant's own LLM settings, provider keys, routes and cost ledger, which the lock's reset and purge clear for the next holder.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -37,6 +39,7 @@ public sealed class LlmSettingsHttpTests : IClassFixture<AuthAndHealthIntegratio
     private static readonly string[] NotAdminOrOwner = { "Author", "Approver", "Viewer", PersonaTenant.None };
 
     private readonly WebApiFactory _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _tenant = null!;
     private PersonaTenant _other = null!;
     private Guid _project1;
@@ -105,8 +108,9 @@ public sealed class LlmSettingsHttpTests : IClassFixture<AuthAndHealthIntegratio
     /// <summary>Creates two tenants, three projects, and makes the Project Owner an owner of project one only.</summary>
     public async Task InitializeAsync()
     {
-        _tenant = await PersonaTenant.CreateAsync();
-        _other = await PersonaTenant.CreateAsync();
+        _held = await HeldTenants.AcquireAsync(withOther: true);
+        _tenant = _held.Tenant;
+        _other = _held.Other!;
         _project1 = await CreateProjectAsync(_tenant);
         _project2 = await CreateProjectAsync(_tenant);
         _otherProject = await CreateProjectAsync(_other);
@@ -123,7 +127,7 @@ public sealed class LlmSettingsHttpTests : IClassFixture<AuthAndHealthIntegratio
     }
 
     /// <inheritdoc/>
-    public Task DisposeAsync() => Task.CompletedTask;
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     private static async Task<Guid> CreateProjectAsync(PersonaTenant tenant)
     {

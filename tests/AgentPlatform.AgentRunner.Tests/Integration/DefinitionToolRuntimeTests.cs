@@ -4,6 +4,7 @@
 // the real SQL stores, the real manifest validator, the real HTTP engine against a real loopback server, the real Local artifact store and real
 // encryption. The rig (DefinitionRig) builds a Published definition, an Active connection revision and a Published definition-backed tool through
 // the real catalog writer. The recording session provider is the only double: it lets a refusal prove "no session was opened".
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using System.Text.Json;
 using AgentPlatform.AgentCatalog.Application.Models;
@@ -42,7 +43,7 @@ public sealed class DefinitionToolRuntimeTests
         Assert.Equal("/v1/items?q=a%20b", seen.PathAndQuery);
         Assert.Equal("static-value", seen.Headers["X-Static"]);
         var opened = Assert.Single(rig.Sessions.Opens);
-        Assert.Equal("invoke", opened.ScopeName);
+        Assert.Equal(rig.World.Scope("invoke"), opened.ScopeName);
         Assert.Equal("HttpApi", opened.TargetType);
         Assert.Equal(1, rig.Sessions.CloseCount);
     }
@@ -342,7 +343,7 @@ public sealed class DefinitionToolRuntimeTests
         var sameProject = (await writer.WriteAsync(new ArtifactWriteRequest(rig.World.TenantId, rig.ProjectId, otherRun, Guid.NewGuid(), null, 1, document), default)).ArtifactId!.Value;
         var (otherProject, otherProjectRun) = await SeedRunAsync(rig.World, null);
         var otherProjectArtifact = (await writer.WriteAsync(new ArtifactWriteRequest(rig.World.TenantId, otherProject, otherProjectRun, Guid.NewGuid(), null, 1, document), default)).ArtifactId!.Value;
-        var foreignWorld = await AgentInvokeTestSupport.CreateWorldAsync();
+        var foreignWorld = await AgentInvokeTestSupport.CreateForeignWorldAsync();
         var (foreignProject, foreignRun) = await SeedRunAsync(foreignWorld, null);
         var foreign = (await writer.WriteAsync(new ArtifactWriteRequest(foreignWorld.TenantId, foreignProject, foreignRun, Guid.NewGuid(), null, 1, document), default)).ArtifactId!.Value;
         var expired = (await writer.WriteAsync(new ArtifactWriteRequest(rig.World.TenantId, rig.ProjectId, rig.RunId, Guid.NewGuid(), null, 1, document), default)).ArtifactId!.Value;

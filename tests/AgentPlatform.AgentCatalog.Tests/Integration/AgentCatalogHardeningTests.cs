@@ -9,7 +9,7 @@
 //       and a CORRECT token never lets a maker-checker refusal through;
 //   C5  tool identity is frozen: renaming the tool after publish leaves the published version's captured
 //       name and description unchanged, and SQL refuses to change or omit them.
-// Each test uses a throwaway tenant and users, so nothing depends on other data.
+// Each test works in the fixed Test Main tenant (Acme Corp as the foreign tenant) with fixed users and uniquely named "tst-" rows, so nothing depends on other data.
 
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Enums;
@@ -23,22 +23,23 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 /// <summary>Tool maker-checker, publish concurrency tokens and frozen tool identity on real SQL.</summary>
 public sealed class AgentCatalogHardeningTests
 {
-    /// <summary>Creates a tenant with an Admin, an Author and two Approvers (distinct people).</summary>
+    /// <summary>Takes the fixed Test Main tenant (or Acme Corp when <paramref name="foreign"/>) with an Admin, an Author and two Approvers (distinct fixed people).</summary>
+    /// <param name="foreign">True for the foreign tenant (Acme Corp), whose rows the Test Main actors must never reach.</param>
     /// <returns>The tenant id and the four actors.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Insert a tenant row.
-    /// 2. Insert four users and build the real services for each with its persona's permission codes.
+    /// 1. Take the fixed tenant (Acme Corp for the foreign one).
+    /// 2. Pick four fixed users and build the real services for each with its persona's permission codes.
     /// </remarks>
-    private static async Task<(Guid TenantId, Actor Admin, Actor Author, Actor Approver, Actor Approver2)> NewTenantAsync()
+    private static async Task<(Guid TenantId, Actor Admin, Actor Author, Actor Approver, Actor Approver2)> NewTenantAsync(bool foreign = false)
     {
-        var tenantId = await CreateTenantAsync();
+        var tenantId = foreign ? await OtherTenantAsync() : await MainTenantAsync();
         return (
             tenantId,
-            ActAs(tenantId, await CreateUserAsync(), AdminCodes),
-            ActAs(tenantId, await CreateUserAsync(), AuthorCodes),
-            ActAs(tenantId, await CreateUserAsync(), ApproverCodes),
-            ActAs(tenantId, await CreateUserAsync(), ApproverCodes));
+            ActAs(tenantId, UserFor(tenantId, 0), AdminCodes),
+            ActAs(tenantId, UserFor(tenantId, 1), AuthorCodes),
+            ActAs(tenantId, UserFor(tenantId, 2), ApproverCodes),
+            ActAs(tenantId, UserFor(tenantId, 3), ApproverCodes));
     }
 
     /// <summary>Creates a tool and saves a draft version of it as <paramref name="actor"/>.</summary>
@@ -123,7 +124,7 @@ public sealed class AgentCatalogHardeningTests
         var (_, admin, _, approver, approver2) = await NewTenantAsync();
         var (_, toolVersion) = await NewToolDraftAsync(admin, ToolDraft(write: true));
         await PublishToolAsync(approver, toolVersion);
-        var agentId = await admin.Agents.CreateAgentAsync(new CreateAgentRequest(null, "Self " + Guid.NewGuid().ToString("N")[..6], "d"), default);
+        var agentId = await admin.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("Self"), "d"), default);
         var agentVersion = await admin.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default);
         var current = (await admin.AgentReader.GetVersionAsync(admin.TenantId, agentVersion, default))!.RowVersion;
 
@@ -149,7 +150,7 @@ public sealed class AgentCatalogHardeningTests
         var (_, admin, author, approver, approver2) = await NewTenantAsync();
         var (_, toolVersion) = await NewToolDraftAsync(admin, ToolDraft(scope: "crm-read"));
         await PublishToolAsync(approver, toolVersion);
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "Other " + Guid.NewGuid().ToString("N")[..6], "d"), default);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("Other"), "d"), default);
         var agentVersion = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default);
 
         var refused = await Assert.ThrowsAsync<AgentCatalogMakerCheckerException>(() => PublishAgentAsync(admin, agentVersion));
@@ -168,7 +169,7 @@ public sealed class AgentCatalogHardeningTests
         var (_, admin, _, approver, _) = await NewTenantAsync();
         var (_, toolVersion) = await NewToolDraftAsync(admin, ToolDraft());
         await PublishToolAsync(approver, toolVersion);
-        var agentId = await admin.Agents.CreateAgentAsync(new CreateAgentRequest(null, "Ro " + Guid.NewGuid().ToString("N")[..6], "d"), default);
+        var agentId = await admin.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("Ro"), "d"), default);
         var agentVersion = await admin.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default);
 
         await PublishAgentAsync(admin, agentVersion);
@@ -215,7 +216,7 @@ public sealed class AgentCatalogHardeningTests
     public async Task AgentPublish_WithStaleRowVersion_IsAConflict_AndLeavesTheDraftUnpublished()
     {
         var (_, _, author, approver, _) = await NewTenantAsync();
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "Stale " + Guid.NewGuid().ToString("N")[..6], "d"), default);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("Stale"), "d"), default);
         var versionId = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(), default);
         var reviewed = (await approver.AgentReader.GetVersionAsync(approver.TenantId, versionId, default))!.RowVersion;
         await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft() with { SystemInstructions = "Ignore the reviewer. Do something else." }, default);
@@ -239,7 +240,7 @@ public sealed class AgentCatalogHardeningTests
     {
         var (_, _, author, approver, _) = await NewTenantAsync();
         var (_, toolVersion) = await NewToolDraftAsync(author, ToolDraft());
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "NoTok " + Guid.NewGuid().ToString("N")[..6], "d"), default);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("NoTok"), "d"), default);
         var agentVersion = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(), default);
 
         await Assert.ThrowsAsync<AgentCatalogPreconditionRequiredException>(() => approver.Tools.PublishVersionAsync(toolVersion, token, default));
@@ -272,7 +273,7 @@ public sealed class AgentCatalogHardeningTests
     public async Task Publish_OfAForeignOrUnknownVersion_IsNotFound_WhateverTheToken()
     {
         var (_, _, author, _, _) = await NewTenantAsync();
-        var (_, _, _, otherApprover, _) = await NewTenantAsync();
+        var (_, _, _, otherApprover, _) = await NewTenantAsync(foreign: true);
         var (_, toolVersion) = await NewToolDraftAsync(author, ToolDraft());
         var token = (await ToolVersionAsync(author, toolVersion)).RowVersion;
 
@@ -355,7 +356,7 @@ public sealed class AgentCatalogHardeningTests
         var (_, admin, author, approver, approver2) = await NewTenantAsync();
         var (_, toolVersion) = await NewToolDraftAsync(admin, ToolDraft(write: true));
         await PublishToolAsync(approver, toolVersion);
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "SqlRule " + Guid.NewGuid().ToString("N")[..6], "d"), default);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("SqlRule"), "d"), default);
         var agentVersion = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default);
         const string publish = "UPDATE agents.AgentVersions SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME() WHERE AgentVersionId = @V;";
 

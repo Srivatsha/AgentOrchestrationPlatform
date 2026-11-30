@@ -13,7 +13,7 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Integration tests for migration 0070 (idempotent carry-over, SE-P09 declaration rules, CredentialKind backfill).</summary>
 [Collection(SchemaMutatingCollection.Name)]
-public sealed class ProjectConnectionLinkCarryOverTests
+public sealed class ProjectConnectionLinkCarryOverTests : SettingsTenantTests
 {
     /// <summary>One live link with its approved revision.</summary>
     private sealed record LinkRow(Guid LinkId, string Origin, Guid? AssetId, string? TargetType, string? ScopeName, string ChangeKind, string Status, string DataScope, Guid? RequestedBy, Guid? DecidedBy, Guid? Pointer, Guid RevisionId);
@@ -72,7 +72,7 @@ public sealed class ProjectConnectionLinkCarryOverTests
     [Fact]
     public async Task Migration0070_CarriesOverEveryKindOfUsage_Once()
     {
-        var w = await NewWorldAsync();
+        var w = await NewWorldAsync(HeldTenant);
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var sqlScope = "sql" + suffix;
         var httpScope = "http" + suffix;
@@ -222,7 +222,7 @@ public sealed class ProjectConnectionLinkCarryOverTests
     [Fact]
     public async Task Migration0070_ReadsTheRealGraphShape_AndIgnoresOtherNodesAndBadJson()
     {
-        var w = await NewWorldAsync();
+        var w = await NewWorldAsync(HeldTenant);
         var c = await NewConnectionWithPairAsync(w, null, null);
         var (_, tv) = await NewToolOnConnectionAsync(w, c);
         var (_, av) = await NewAgentWithToolsAsync(w, tv);
@@ -256,8 +256,8 @@ public sealed class ProjectConnectionLinkCarryOverTests
     [Fact]
     public async Task Migration0070_CreatesOneLoginPerConnection_SharedByItsLinks()
     {
-        var w = await NewWorldAsync();
-        var scope = "shared" + Guid.NewGuid().ToString("N")[..8];
+        var w = await NewWorldAsync(HeldTenant);
+        var scope = FixedTestData.UniqueName("shared");
         var c = await NewConnectionWithPairAsync(w, "Browser", scope);
         var (_, tv) = await NewToolOnConnectionAsync(w, c);
         await NewWorkflowAsync(w, w.ProjectA, PinGraph("tool.run", "ToolVersionId", tv.ToString("D")));

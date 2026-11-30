@@ -213,36 +213,38 @@ public sealed class BrowserRunnerAdapterTests
     [Fact]
     public async Task CredentialAssetResolverAppliesTenantAndProjectScope()
     {
-        var (tenant, otherTenant, user, projectA, projectB) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-        foreach (var t in new[] { tenant, otherTenant })
-        {
-            await ExecAsync("INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion, CreatedAt) VALUES (@T, @N, 'us-dev', SYSUTCDATETIME());", ("@T", t), ("@N", "asset-resolver-" + t.ToString("N")));
-        }
-
-        await ExecAsync("INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@U, @E, @S, 'Asset resolver');", ("@U", user), ("@E", user.ToString("N") + "@runner.tests.local"), ("@S", "asset-resolver-" + user.ToString("N")));
+        // Queue step 16: the fixed Test Main tenant and its Maker, Acme Corp as the other tenant; asset names carry a tag unique to this run, and every row is removed again.
+        await FixedTestData.EnsureAsync();
+        await using var rows = new AgentPlatform.AgentRunner.Tests.TestSupport.SqlTestSupport.RowSet();
+        var (tenant, otherTenant, user, projectA, projectB) = (FixedTestData.TestMain, FixedTestData.AcmeCorp, FixedTestData.Users.MainMaker, Guid.NewGuid(), Guid.NewGuid());
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        string portalLogin = "Portal login " + tag, bLogin = "B login " + tag, foreignLogin = "Foreign login " + tag, plainText = "Plain text " + tag, missingLogin = "Missing login " + tag;
+        rows.AddAssets(tenant, portalLogin, bLogin, plainText);
+        rows.AddAssets(otherTenant, foreignLogin);
         foreach (var p in new[] { projectA, projectB })
         {
+            rows.AddProject(p);
             await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U);", ("@P", p), ("@T", tenant), ("@N", "proj-" + p.ToString("N")), ("@U", user));
         }
 
         const string insert = "INSERT INTO assets.Assets (AssetId, TenantId, ProjectId, Name, AssetTypeId, CredentialTargetType, CredentialScopeName) VALUES (@A, @T, @P, @N, 5, N'Browser', @S);";
         var (shared, overridden, onlyB, foreign) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-        await ExecAsync(insert, ("@A", shared), ("@T", tenant), ("@P", null), ("@N", "Portal login"), ("@S", "portal-login"));
-        await ExecAsync(insert, ("@A", overridden), ("@T", tenant), ("@P", projectA), ("@N", "Portal login"), ("@S", "portal-login-a"));
-        await ExecAsync(insert, ("@A", onlyB), ("@T", tenant), ("@P", projectB), ("@N", "B login"), ("@S", "portal-login-b"));
-        await ExecAsync(insert, ("@A", foreign), ("@T", otherTenant), ("@P", null), ("@N", "Foreign login"), ("@S", "portal-login"));
-        await ExecAsync("INSERT INTO assets.Assets (TenantId, ProjectId, Name, AssetTypeId, TextValue) VALUES (@T, NULL, N'Plain text', 1, N'not a credential');", ("@T", tenant));
+        await ExecAsync(insert, ("@A", shared), ("@T", tenant), ("@P", null), ("@N", portalLogin), ("@S", "portal-login"));
+        await ExecAsync(insert, ("@A", overridden), ("@T", tenant), ("@P", projectA), ("@N", portalLogin), ("@S", "portal-login-a"));
+        await ExecAsync(insert, ("@A", onlyB), ("@T", tenant), ("@P", projectB), ("@N", bLogin), ("@S", "portal-login-b"));
+        await ExecAsync(insert, ("@A", foreign), ("@T", otherTenant), ("@P", null), ("@N", foreignLogin), ("@S", "portal-login"));
+        await ExecAsync("INSERT INTO assets.Assets (TenantId, ProjectId, Name, AssetTypeId, TextValue) VALUES (@T, NULL, @N, 1, N'not a credential');", ("@T", tenant), ("@N", plainText));
 
         var resolver = new SqlCredentialAssetResolver(TestDatabase.ConnectionString());
 
-        Assert.Equal(new CredentialAssetPointer(overridden, "Browser", "portal-login-a"), await resolver.ResolveAsync(tenant, projectA, "Portal login", default)); // project wins
-        Assert.Equal(new CredentialAssetPointer(shared, "Browser", "portal-login"), await resolver.ResolveAsync(tenant, projectB, "Portal login", default));      // shared reaches B
-        Assert.Equal(new CredentialAssetPointer(shared, "Browser", "portal-login"), await resolver.ResolveAsync(tenant, Guid.Empty, "Portal login", default));    // a project-less run: shared only
-        Assert.Null(await resolver.ResolveAsync(tenant, projectA, "B login", default));          // another project's asset
-        Assert.Null(await resolver.ResolveAsync(tenant, Guid.Empty, "B login", default));
-        Assert.Null(await resolver.ResolveAsync(tenant, projectA, "Foreign login", default));    // another tenant's asset
-        Assert.Null(await resolver.ResolveAsync(tenant, projectA, "Plain text", default));       // not a Credential asset
-        Assert.Null(await resolver.ResolveAsync(tenant, projectA, "Missing login", default));
+        Assert.Equal(new CredentialAssetPointer(overridden, "Browser", "portal-login-a"), await resolver.ResolveAsync(tenant, projectA, portalLogin, default)); // project wins
+        Assert.Equal(new CredentialAssetPointer(shared, "Browser", "portal-login"), await resolver.ResolveAsync(tenant, projectB, portalLogin, default));      // shared reaches B
+        Assert.Equal(new CredentialAssetPointer(shared, "Browser", "portal-login"), await resolver.ResolveAsync(tenant, Guid.Empty, portalLogin, default));    // a project-less run: shared only
+        Assert.Null(await resolver.ResolveAsync(tenant, projectA, bLogin, default));          // another project's asset
+        Assert.Null(await resolver.ResolveAsync(tenant, Guid.Empty, bLogin, default));
+        Assert.Null(await resolver.ResolveAsync(tenant, projectA, foreignLogin, default));    // another tenant's asset
+        Assert.Null(await resolver.ResolveAsync(tenant, projectA, plainText, default));       // not a Credential asset
+        Assert.Null(await resolver.ResolveAsync(tenant, projectA, missingLogin, default));
         Assert.Null(await resolver.ResolveAsync(tenant, projectA, new string('x', 201), default));
     }
 }

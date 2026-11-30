@@ -13,19 +13,28 @@ using Xunit;
 
 using static AgentPlatform.AgentRunner.Tests.TestSupport.ControlFlowSeeding;
 
-/// <summary>Terminal guard and write semantics of <see cref="SqlRunStatusRecorder"/>.</summary>
-public sealed class SqlRunStatusRecorderTests
+/// <summary>Terminal guard and write semantics of <see cref="SqlRunStatusRecorder"/>. Runs live in the fixed Test Main tenant and are removed after each test (queue step 16).</summary>
+public sealed class SqlRunStatusRecorderTests : IAsyncLifetime
 {
     private readonly SqlRunStatusRecorder _recorder = new(SqlTestSupport.ConnectionString);
+    private readonly SqlTestSupport.RowSet _rows = new();
 
-    private static async Task<Guid> SeedRunAsync(string status)
+    /// <summary>Nothing to prepare: the rows are made by each test and removed in <see cref="DisposeAsync"/> (xunit calls IAsyncLifetime, not IAsyncDisposable, on a test class).</summary>
+    /// <returns>A completed task.</returns>
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    /// <summary>Removes the workflows and runs this test seeded.</summary>
+    /// <returns>A task that completes when removal was attempted.</returns>
+    public async Task DisposeAsync() => await _rows.DisposeAsync();
+
+    private async Task<Guid> SeedRunAsync(string status)
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"rec-{Guid.NewGuid():N}");
+        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, "Test Main");
         var (_, ver) = await SeedWorkflowAsync(connection, tenantId, Guid.NewGuid(), "end",
-            new[] { N("end", "terminal") }, Array.Empty<SqlTestSupport.GraphEdgeSeed>());
+            new[] { N("end", "terminal") }, Array.Empty<SqlTestSupport.GraphEdgeSeed>(), rows: _rows);
         var runId = Guid.NewGuid();
-        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, ver);
+        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, ver, _rows);
         await using var set = connection.CreateCommand();
         set.CommandText = "UPDATE execution.RunHistory SET Status = @S, StartedAt = NULL WHERE RunId = @R;";
         set.Parameters.AddWithValue("@S", status);

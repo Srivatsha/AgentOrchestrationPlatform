@@ -34,6 +34,10 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\FixedTestData.cs" Link="TestSupport\FixedTestData.cs" />
+    <EmbeddedResource Include="..\Shared\FixedTestData.sql" LogicalName="FixedTestData.sql" />
+    <Compile Include="..\Shared\TestTenantHold.cs" Link="TestSupport\TestTenantHold.cs" />
+    <Compile Include="..\Shared\LockedTenantPurge.cs" Link="TestSupport\LockedTenantPurge.cs" />
     <Compile Include="..\Shared\BrokerTestAuth.cs" Link="TestSupport\BrokerTestAuth.cs" />
   </ItemGroup>
 

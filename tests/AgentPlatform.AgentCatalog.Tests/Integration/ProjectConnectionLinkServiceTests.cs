@@ -25,8 +25,11 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Service and store tests of project connection links over real SQL.</summary>
 [Collection(SchemaMutatingCollection.Name)]
-public sealed class ProjectConnectionLinkServiceTests
+public sealed class ProjectConnectionLinkServiceTests : SettingsTenantTests
 {
+    /// <summary>The foreign-target test needs a second tenant with durable rows of its own, so the class holds Test Isolation too.</summary>
+    protected override bool WithOther => true;
+
     private const string Publish = "connectors.publish";
     private const string Manage = "connectors.manage";
     private const string TwoOperations = "{\"operations\":[{\"key\":\"op_a\",\"displayName\":\"Read invoices\",\"http\":{\"method\":\"GET\",\"path\":\"/a\"}},{\"key\":\"op_b\",\"displayName\":\"Read vendors\",\"http\":{\"method\":\"GET\",\"path\":\"/b\"}}]}";
@@ -115,9 +118,12 @@ public sealed class ProjectConnectionLinkServiceTests
         public readonly SqlProjectConnectionLinkStore Store = new(ConnectionString);
         public Guid Stranger;
 
-        public static async Task<Rig> NewAsync()
+        /// <summary>Builds the rig over a fixed tenant (Test Main by default; the held Test Settings tenant for the classes that hold it).</summary>
+        /// <param name="inTenant">The fixed tenant, or null for Test Main.</param>
+        /// <returns>The rig.</returns>
+        public static async Task<Rig> NewAsync(Guid? inTenant = null)
         {
-            var rig = new Rig { W = await NewWorldAsync(), Stranger = await CreateUserAsync() };
+            var rig = new Rig { W = await NewWorldAsync(inTenant), Stranger = FixedTestData.Users.Outsider };
             rig.Access.Owner(rig.W.Maker, rig.W.ProjectA);
             rig.Access.Owner(rig.W.Maker, rig.W.ProjectB);
             return rig;
@@ -136,11 +142,11 @@ public sealed class ProjectConnectionLinkServiceTests
             var d = Guid.NewGuid();
             await ExecAsync(
                 "INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, @E, @P, N'Test definition', N'globe', @U);",
-                ("@D", d), ("@T", W.TenantId), ("@K", "d" + d.ToString("N")[..12]), ("@E", engine), ("@P", provider), ("@U", W.Maker));
+                ("@D", d), ("@T", W.TenantId), ("@K", FixedTestData.UniqueName("d")), ("@E", engine), ("@P", provider), ("@U", W.Maker));
             var version = await NewVersionAsync(W.TenantId, d, W.Maker, 1, manifest);
             await PublishVersionAsync(version, W.Checker);
             var c = await NewConnectionAsync(W.TenantId, d, W.Maker);
-            var scope = target is null ? null : pairScope ?? "s" + Guid.NewGuid().ToString("N")[..12];
+            var scope = target is null ? null : pairScope ?? FixedTestData.UniqueName("s");
             var revision = Guid.NewGuid();
             await ExecAsync(
                 "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'https://api.example.test/v1', @CT, @CS, @A);",
@@ -163,7 +169,7 @@ public sealed class ProjectConnectionLinkServiceTests
 
             await ActivateRevisionAsync(revision, W.Checker);
             await SetActivePointerAsync(c);
-            return new Conn(c, d, scope ?? string.Empty, "conn-" + c.ToString("N"));
+            return new Conn(c, d, scope ?? string.Empty, await TextValueAsync("SELECT Name FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", c)));
         }
 
         /// <summary>Creates an Active SQL Server connection with a Relational pair.</summary>
@@ -229,7 +235,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task Lifecycle_Request_Approve_Change_Reject_Withdraw_Remove()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var login1 = await r.AssetAsync("HttpApi", conn.Scope);
         var login2 = await r.AssetAsync("HttpApi", "other" + conn.Scope);
@@ -307,7 +313,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task Remove_WithdrawsThePendingRevision()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         var made = await r.ApprovedLinkAsync(conn.Id, r.W.ProjectA, asset);
@@ -327,7 +333,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [InlineData(false)]
     public async Task FirstRevision_RejectedOrWithdrawn_RemovesTheLink(bool reject)
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         var made = await r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, asset, "all", null), CancellationToken.None);
@@ -352,7 +358,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task WhenTheRequiredAuditFails_NothingIsApplied()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         r.Audit.FailRequired = true;
@@ -368,7 +374,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task MakerChecker_InCode()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         var made = await r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, asset, "all", null), CancellationToken.None);
@@ -388,7 +394,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task MakerChecker_InSql_IsMappedNotA500()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         var made = await r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, asset, "all", null), CancellationToken.None);
@@ -404,12 +410,12 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task OnlyProjectAdminsRequest()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         r.Access.Member(r.Stranger, r.W.ProjectA);
         var member = r.As(r.Stranger);
-        var outsider = r.As(await CreateUserAsync());
+        var outsider = r.As(HeldUser(6));
         var command = new CreateLinkCommand(conn.Id, r.W.ProjectA, asset, "all", null);
 
         Assert.Equal(("PROJECT_ADMIN_REQUIRED", 403), Of(await RefusedAsync(member.RequestAsync(command, CancellationToken.None))));
@@ -432,7 +438,7 @@ public sealed class ProjectConnectionLinkServiceTests
         // A change needs the project admin too.
         var approved = await r.ApprovedLinkAsync(conn.Id, r.W.ProjectB, asset);
         r.Access.Member(r.Stranger, r.W.ProjectB);
-        var plain = r.As(await CreateUserAsync());
+        var plain = r.As(HeldUser(7));
         Assert.Equal(("LINK_TARGET_NOT_FOUND", 404), Of(await RefusedAsync(plain.ChangeAsync(approved.LinkId, new ChangeLinkCommand(asset, "selected", new[] { "op_a" }), CancellationToken.None))));
     }
 
@@ -440,8 +446,8 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task ForeignAndMissingTargets_AreTheSame404()
     {
-        var r = await Rig.NewAsync();
-        var foreign = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
+        var foreign = await Rig.NewAsync(HeldOtherTenant);
         var conn = await r.ConnectionAsync();
         var foreignConn = await foreign.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
@@ -490,7 +496,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task OneLiveLink_OneOpenChange_AlsoUnderConcurrency()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         var made = await r.ApprovedLinkAsync(conn.Id, r.W.ProjectA, asset);
@@ -531,7 +537,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task KindRule_Microsoft365NeverTakesAPasswordLogin()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var graph = await r.ConnectionAsync("Mailbox", "graph", "Mailbox", "{\"operations\":[]}", "graph");
         var imap = await r.ConnectionAsync("Mailbox", "imap", "Mailbox", "{\"operations\":[]}", "imap");
         var http = await r.ConnectionAsync();
@@ -563,7 +569,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task LoginRequiredOrNotAllowed_ByTheConnectionsPair()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var withPair = await r.ConnectionAsync();
         var noPair = await r.ConnectionAsync(target: null);
         var asset = await r.AssetAsync("HttpApi", withPair.Scope);
@@ -583,7 +589,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task ArchivedOrUnapprovedConnection_IsNotActive()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         var draftOnly = await NewConnectionWithPairAsync(r.W, "HttpApi", conn.Scope, activate: false);
@@ -600,7 +606,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task SelectedOperations_AreValidated_AndALaterOperationIsNotGranted()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var browser = await r.ConnectionAsync("Browser", "playwright", "Browser", "{}");
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
@@ -638,9 +644,9 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task Provenance_APairRegisteredForAnotherProject_IsRefusedAtRequest_AndNotOffered()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.SqlAsync();
-        var pair = "p2login" + Guid.NewGuid().ToString("N")[..8];
+        var pair = FixedTestData.UniqueName("p2login");
         await ExecAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@T, N'Relational', @S, @U, @P);", ("@T", r.W.TenantId), ("@S", pair), ("@U", r.W.Maker), ("@P", r.W.ProjectB));
         var p2Asset = await r.AssetAsync("Relational", pair, r.W.ProjectB);
         var sharedPointingAtIt = await r.AssetAsync("Relational", pair);
@@ -664,17 +670,17 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task Provenance_AllowedCases()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.SqlAsync();
-        var ownPair = "own" + Guid.NewGuid().ToString("N")[..8];
-        var tenantPair = "ten" + Guid.NewGuid().ToString("N")[..8];
+        var ownPair = FixedTestData.UniqueName("own");
+        var tenantPair = FixedTestData.UniqueName("ten");
         await ExecAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@T, N'Relational', @S, @U, @P);", ("@T", r.W.TenantId), ("@S", ownPair), ("@U", r.W.Maker), ("@P", r.W.ProjectA));
         await ExecAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy) VALUES (@T, N'Relational', @S, @U);", ("@T", r.W.TenantId), ("@S", tenantPair), ("@U", r.W.Maker));
         var projectLogin = await r.AssetAsync("Relational", ownPair, r.W.ProjectA); // (b)
         var tenantLoginShared = await r.AssetAsync("Relational", tenantPair); // (c) through a shared asset
         var tenantLoginProjectAsset = await r.AssetAsync("Relational", tenantPair, r.W.ProjectA); // (c) through a project asset: refused
-        var unregistered = await r.AssetAsync("Relational", "free" + Guid.NewGuid().ToString("N")[..8]); // (d) shared
-        var unregisteredProjectAsset = await r.AssetAsync("Relational", "freep" + Guid.NewGuid().ToString("N")[..8], r.W.ProjectA); // (d) through a project asset: refused
+        var unregistered = await r.AssetAsync("Relational", FixedTestData.UniqueName("free")); // (d) shared
+        var unregisteredProjectAsset = await r.AssetAsync("Relational", FixedTestData.UniqueName("freep"), r.W.ProjectA); // (d) through a project asset: refused
 
         var a = await r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, projectLogin, "all", null), CancellationToken.None);
         await r.Maker.WithdrawAsync(a.RevisionId, CancellationToken.None);
@@ -690,8 +696,8 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task Provenance_TheConnectionsOwnPair_TakesPrecedence()
     {
-        var r = await Rig.NewAsync();
-        var pair = "own" + Guid.NewGuid().ToString("N")[..8];
+        var r = await Rig.NewAsync(HeldTenant);
+        var pair = FixedTestData.UniqueName("own");
         await ExecAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@T, N'Relational', @S, @U, @P);", ("@T", r.W.TenantId), ("@S", pair), ("@U", r.W.Maker), ("@P", r.W.ProjectB));
         var conn = await r.SqlAsync(pair);
         var shared = await r.AssetAsync("Relational", pair);
@@ -709,9 +715,9 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task Provenance_AForgedPendingRevision_IsRefusedAtApproval()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.SqlAsync();
-        var pair = "forged" + Guid.NewGuid().ToString("N")[..8];
+        var pair = FixedTestData.UniqueName("forged");
         await ExecAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@T, N'Relational', @S, @U, @P);", ("@T", r.W.TenantId), ("@S", pair), ("@U", r.W.Maker), ("@P", r.W.ProjectB));
         var forgedAsset = await r.AssetAsync("Relational", pair, r.W.ProjectA);
         var link = await NewLinkAsync(r.W, conn.Id, r.W.ProjectA);
@@ -729,7 +735,7 @@ public sealed class ProjectConnectionLinkServiceTests
 
     private static async Task<(Rig R, Conn C, Guid Asset, LinkRequestedView Made)> PendingAsync(string dataScope = "all", params string[] operations)
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         var made = await r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, asset, dataScope, operations), CancellationToken.None);
@@ -748,7 +754,7 @@ public sealed class ProjectConnectionLinkServiceTests
 
         // The asset now points at another pair.
         (r, conn, asset, made) = await PendingAsync();
-        await ExecAsync("UPDATE assets.Assets SET CredentialScopeName = @S WHERE AssetId = @A;", ("@S", "moved" + Guid.NewGuid().ToString("N")[..8]), ("@A", asset));
+        await ExecAsync("UPDATE assets.Assets SET CredentialScopeName = @S WHERE AssetId = @A;", ("@S", FixedTestData.UniqueName("moved")), ("@A", asset));
         Assert.Equal(("LINK_CHANGED", 409), Of(await RefusedAsync(r.Checker.ApproveAsync(made.RevisionId, null, CancellationToken.None))));
 
         // The asset's kind is no longer one the connection accepts.
@@ -829,7 +835,7 @@ public sealed class ProjectConnectionLinkServiceTests
         var outcomes = new Dictionary<string, int>();
         for (var round = 0; round < RaceRounds; round++)
         {
-            var r = await Rig.NewAsync();
+            var r = await Rig.NewAsync(HeldTenant);
             var conn = await r.ConnectionAsync();
             var asset = await r.AssetAsync("HttpApi", conn.Scope);
             var link = await r.ApprovedLinkAsync(conn.Id, r.W.ProjectA, asset);
@@ -888,14 +894,14 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task Remove_WhoMay()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         var made = await r.ApprovedLinkAsync(conn.Id, r.W.ProjectA, asset);
         r.Access.Member(r.Stranger, r.W.ProjectA);
         Assert.Equal(("PROJECT_ADMIN_REQUIRED", 403), Of(await RefusedAsync(r.As(r.Stranger).RemoveAsync(made.LinkId, CancellationToken.None))));
-        Assert.Equal(("LINK_TARGET_NOT_FOUND", 404), Of(await RefusedAsync(r.As(await CreateUserAsync()).RemoveAsync(made.LinkId, CancellationToken.None))));
-        await r.As(await CreateUserAsync(), Publish).RemoveAsync(made.LinkId, CancellationToken.None); // a publish holder may take access away
+        Assert.Equal(("LINK_TARGET_NOT_FOUND", 404), Of(await RefusedAsync(r.As(HeldUser(6)).RemoveAsync(made.LinkId, CancellationToken.None))));
+        await r.As(HeldUser(7), Publish).RemoveAsync(made.LinkId, CancellationToken.None); // a publish holder may take access away
         Assert.Empty(await r.Maker.ListForProjectAsync(r.W.ProjectA, CancellationToken.None));
     }
 
@@ -905,7 +911,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task ConnectionSide_Visibility()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         var assetB = await r.AssetAsync("HttpApi", "b" + conn.Scope);
@@ -924,7 +930,7 @@ public sealed class ProjectConnectionLinkServiceTests
         Assert.Equal(asset, full.Login!.AssetId);
         Assert.Null(hidden.Login!.AssetId);
         Assert.Equal(("Project login", "project"), (hidden.Login.Name, hidden.Login.Scope));
-        Assert.Equal(("proj-" + r.W.ProjectB.ToString("N")), hidden.Project!.Name); // the project NAME is shown
+        Assert.Equal((await ProjectNameAsync(r.W.ProjectB)), hidden.Project!.Name); // the project NAME is shown
         Assert.Equal((false, false, false), (hidden.CanChange, hidden.CanWithdraw, hidden.CanRemove));
         Assert.False(full.CanChange && full.CanRemove); // a plain member administers nothing
 
@@ -937,14 +943,13 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task ApprovalView_ShowsOriginAlsoReachesAndPrevious()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.SqlAsync();
-        var sharedPair = "sh" + Guid.NewGuid().ToString("N")[..8];
-        var projectPair = "pl" + Guid.NewGuid().ToString("N")[..8];
+        var sharedPair = FixedTestData.UniqueName("sh");
+        var projectPair = FixedTestData.UniqueName("pl");
         await ExecAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@T, N'Relational', @S, @U, @P);", ("@T", r.W.TenantId), ("@S", projectPair), ("@U", r.W.Maker), ("@P", r.W.ProjectA));
         var shared = await r.AssetAsync("Relational", sharedPair);
         var projectLogin = await r.AssetAsync("Relational", projectPair, r.W.ProjectA);
-        await ExecAsync("INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@T, @U);", ("@T", r.W.TenantId), ("@U", r.W.Maker));
 
         // Another connection (Draft revision) and another project's link already use the shared pair.
         var otherConn = await r.SqlAsync(sharedPair);
@@ -956,18 +961,19 @@ public sealed class ProjectConnectionLinkServiceTests
 
         Assert.Equal(("Shared login", "Create", "Pending", true), (view.LoginOrigin, view.ChangeKind, view.Status, view.CanApprove));
         Assert.Contains(view.AlsoReaches, x => x.Via == "connection" && x.ConnectionName == otherConn.Name);
-        Assert.Contains(view.AlsoReaches, x => x.Via == "link" && x.ConnectionName == otherLinkConn.Name && x.ProjectName == "proj-" + r.W.ProjectB.ToString("N"));
+        var projectBName = await ProjectNameAsync(r.W.ProjectB);
+        Assert.Contains(view.AlsoReaches, x => x.Via == "link" && x.ConnectionName == otherLinkConn.Name && x.ProjectName == projectBName);
         Assert.DoesNotContain(view.AlsoReaches, x => x.ConnectionName == conn.Name && x.Via == "link"); // not itself
-        Assert.Equal("AgentCatalog Test User", view.RequestedBy.DisplayName);
+        Assert.Equal(await DisplayNameAsync(r.W.Maker), view.RequestedBy.DisplayName);
         Assert.Null(view.PreviousLogin);
-        Assert.Equal(("proj-" + r.W.ProjectA.ToString("N"), "all"), (view.Project!.Name, view.DataScope.Mode));
+        Assert.Equal((await ProjectNameAsync(r.W.ProjectA), "all"), (view.Project!.Name, view.DataScope.Mode));
 
         // A change: the previous login and data come from the approved revision; a project login says so.
         await LinkLoginEvidenceSupport.RecordReadOnlyIfRelationalAsync(r.W.TenantId, r.W.Maker, made.RevisionId);
         await r.Checker.ApproveAsync(made.RevisionId, null, CancellationToken.None);
         var change = await r.Maker.ChangeAsync(made.LinkId, new ChangeLinkCommand(projectLogin, "selected", new[] { "op_b" }), CancellationToken.None);
         var changeView = await r.Checker.GetRevisionAsync(change.RevisionId, CancellationToken.None);
-        Assert.Equal(("Project login of proj-" + r.W.ProjectA.ToString("N"), shared, "ChangeLoginAndData"), (changeView.LoginOrigin, changeView.PreviousLogin!.AssetId, changeView.ChangeKind));
+        Assert.Equal(("Project login of " + await ProjectNameAsync(r.W.ProjectA), shared, "ChangeLoginAndData"), (changeView.LoginOrigin, changeView.PreviousLogin!.AssetId, changeView.ChangeKind));
         Assert.Equal(("all", "selected", 2), (changeView.PreviousDataScope!.Mode, changeView.DataScope.Mode, changeView.DataScope.TotalOperations));
         Assert.Equal("op_b", Assert.Single(changeView.DataScope.Operations).Key);
         Assert.Contains(await r.Checker.ListPendingAsync(CancellationToken.None), p => p.RevisionId == change.RevisionId && !p.IsOwnRequest);
@@ -995,7 +1001,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task Choices_ListLoginsOperationsAndAddAbility()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var sql = await r.ConnectionAsync("Relational", "SqlServer", "Relational", TwoOperations.Replace("\"http\":{\"method\":\"GET\",\"path\":\"/a\"}", "\"kind\":\"readTable\""));
         var own = await r.AssetAsync("Relational", sql.Scope, null, "UsernamePassword");
         var zeta = await r.AssetAsync("Relational", "zeta" + sql.Scope, null, "UsernamePassword");
@@ -1026,8 +1032,8 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task ProjectSide_UsedByAndLinkableConnections()
     {
-        var r = await Rig.NewAsync();
-        var scope = "used" + Guid.NewGuid().ToString("N")[..8];
+        var r = await Rig.NewAsync(HeldTenant);
+        var scope = FixedTestData.UniqueName("used");
         var used = await NewConnectionWithPairAsync(r.W, "HttpApi", scope);
         await SetActivePointerAsync(used);
         var spare = await r.ConnectionAsync();
@@ -1051,7 +1057,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task CountLinksUsingPair_CountsLiveApprovedLinksOnly()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         var a = await r.ApprovedLinkAsync(conn.Id, r.W.ProjectA, asset);
@@ -1069,7 +1075,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task RateLimit_20PerWindow()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var clock = new FakeClock();
         r.Limiter = new SlidingWindowProjectLinkRateLimiter(clock);
         var empty = new CreateLinkCommand(Guid.Empty, r.W.ProjectA, null, "all", null);
@@ -1112,11 +1118,11 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task ReplacedConnectionLogin_IsRefusedAtRequestChangeAndApproval_AndNotOffered()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var oldScope = conn.Scope;
-        var activeScope = "new" + Guid.NewGuid().ToString("N")[..8];
-        var discardedScope = "disc" + Guid.NewGuid().ToString("N")[..8];
+        var activeScope = FixedTestData.UniqueName("new");
+        var discardedScope = FixedTestData.UniqueName("disc");
         await ReplaceConnectionLoginAsync(r, conn, activeScope, discardedScope);
         var oldAsset = await r.AssetAsync("HttpApi", oldScope);
         var discardedAsset = await r.AssetAsync("HttpApi", discardedScope);
@@ -1148,7 +1154,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task Rows_CarryOperationsAndApprovedRevisionId_AndAHiddenRowRevealsNone()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync();
         var asset = await r.AssetAsync("HttpApi", conn.Scope);
         var assetB = await r.AssetAsync("HttpApi", "b" + conn.Scope);
@@ -1196,7 +1202,7 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task ApprovalView_ShowsDescriptionAndReadsFromOfSelectedKeys()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync("Relational", "SqlServer", "Relational", DataManifest);
         var asset = await r.AssetAsync("Relational", conn.Scope, null, "UsernamePassword");
         var made = await r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, asset, "selected", new[] { "vendor_by_id", "read_orders" }), CancellationToken.None);

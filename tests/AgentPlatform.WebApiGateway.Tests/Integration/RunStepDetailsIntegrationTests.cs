@@ -13,6 +13,8 @@
 // Cases: payloads from a real run's history; key-based, Bearer and fail-closed redaction and the 8,000
 // character cut; attempts for a node that retried; usage split by visit; "no LLM calls" versus "not recorded";
 // tenant scoping of the ledger; identical 404s; and that the polled timeline still carries no payloads.
+// Queue step 16: the tests work in the fixed Test Main tenant (shared, parallel) with Acme Corp as the foreign tenant (only its Admin calls the routes; nothing is written there). The two tests that write
+// cost ledger rows under the foreign tenant hold Test Isolation as that tenant instead (its purge removes the rows). Workflow names are unique and carry the "tst-" prefix; each assertion reads the test's own run.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -70,12 +72,25 @@ public sealed class RunStepDetailsIntegrationTests : IClassFixture<AuthAndHealth
     /// <summary>Seeds two throwaway tenants, each with a user holding the Admin persona.</summary>
     public async Task InitializeAsync()
     {
-        (_tenantId, _userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
-        (_otherTenantId, _otherUserId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        (_tenantId, _userId) = await TestSupport.CreateTestTenantAsync();
+        (_otherTenantId, _otherUserId) = await TestSupport.CreateOtherTenantAsync();
     }
 
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
     public Task DisposeAsync() => Task.CompletedTask;
+
+    /// <summary>
+    /// Switches the foreign tenant from Acme Corp (which no test may write to) to the held Test Isolation tenant, for a test that writes cost ledger rows under it. Take it first in the test: the
+    /// returned lock purges the ledger rows when the test ends.
+    /// </summary>
+    /// <returns>The held Test Isolation lock; dispose it (await using) at the end of the test.</returns>
+    /// <remarks>Steps: 1. Take the Isolation lock (its reset and purge run). 2. Point the foreign tenant at Test Isolation.</remarks>
+    private async Task<TestSupport.IsolationLock> HoldIsolationAsRemoteTenantAsync()
+    {
+        var isolation = await TestSupport.IsolationLock.AcquireAsync();
+        _otherTenantId = FixedTestData.TestIsolation;
+        return isolation;
+    }
 
     private static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
     {
@@ -104,7 +119,7 @@ public sealed class RunStepDetailsIntegrationTests : IClassFixture<AuthAndHealth
             VALUES (@V, @W, 1, '{}', HASHBYTES('SHA2_256', '{}'), 'Draft', @U, SYSUTCDATETIME());
             INSERT INTO execution.RunHistory (RunId, TenantId, WorkflowVersionId, TriggerId, Status, DtfInstanceId, StartedAt, CompletedAt)
             VALUES (@R, @T, @V, NULL, 'Running', @Rs, SYSUTCDATETIME(), NULL);",
-            ("@W", workflowId), ("@T", tenantId), ("@N", $"StepDetails {workflowId:N}"), ("@U", userId), ("@V", versionId), ("@R", runId), ("@Rs", runId.ToString()));
+            ("@W", workflowId), ("@T", tenantId), ("@N", FixedTestData.UniqueName("stepdetails")), ("@U", userId), ("@V", versionId), ("@R", runId), ("@Rs", runId.ToString()));
         return runId;
     }
 
@@ -342,6 +357,7 @@ public sealed class RunStepDetailsIntegrationTests : IClassFixture<AuthAndHealth
     [Fact]
     public async Task StepDetails_Usage_IsSplitByVisit_AndScopedToRunNodeAndTenant()
     {
+        await using var isolation = await HoldIsolationAsRemoteTenantAsync();
         var runId = await SeedRunAsync(_tenantId, _userId);
         var otherRunId = await SeedRunAsync(_tenantId, _userId);
         var fix = NodeKey.FromNodeId("fix");
@@ -451,6 +467,7 @@ public sealed class RunStepDetailsIntegrationTests : IClassFixture<AuthAndHealth
     [Fact]
     public async Task SqlRunStepUsageReader_RealDatabase_ScopesByTenantAndWindow_AndCapsTheList()
     {
+        await using var isolation = await HoldIsolationAsRemoteTenantAsync();
         var runId = await SeedRunAsync(_tenantId, _userId);
         var key = NodeKey.FromNodeId("loop-body");
         var start = new DateTime(2026, 11, 3, 11, 0, 0, DateTimeKind.Utc);

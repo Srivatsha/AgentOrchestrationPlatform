@@ -7,6 +7,9 @@
 //     (409, naming the engines), refuses a project the caller cannot reach (404, the same as a missing one), and refuses callers without the permission (403);
 //   * the copy is a Draft: it is never published by the call, and the author without agents.publish cannot publish it.
 // (Service principals are refused on every user route by PlatformRouteEnumerationTests / PrincipalKindHttpTests, which enumerate these routes too.)
+// Queue step 16: every test holds the fixed Test Settings tenant (and Test Isolation as the second tenant where one is needed) under their cross-process locks through HeldTenants: the
+// template tools are named by the operation, so "Created" versus "Reused" and "creates nothing" depend on the tenant holding no other test's agents and tools. Draft agents and tools are
+// removed when the hold ends; agent names carry the "tst-" prefix.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -49,6 +52,12 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         }
     }
 
+    /// <summary>Counts the agents of a held tenant (nothing else writes to it while it is held, so a before and after pair proves "creates nothing").</summary>
+    /// <param name="tenantId">The held tenant.</param>
+    /// <returns>The number of agent rows.</returns>
+    private static async Task<long> AgentCountAsync(Guid tenantId) =>
+        await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenantId));
+
     private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) => await response.Content.ReadFromJsonAsync<JsonElement>();
 
     /// <summary>True when a built-in connector of the engine has an Available operation in the database (the rule the service uses).</summary>
@@ -63,7 +72,8 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     public async Task List_ReturnsSixTemplatesWithDerivedStatus()
     {
         await ArrangeDocumentsEngineAsync();
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var client = await tenant.ClientAsync(_factory, "Viewer");
         var response = await client.GetAsync("/api/v1/agent-templates");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -94,7 +104,8 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     [Fact]
     public async Task List_NeedsAViewPermission_AndAToken()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var nobody = await tenant.ClientAsync(_factory, PersonaTenant.None);
         Assert.Equal(HttpStatusCode.Forbidden, (await nobody.GetAsync("/api/v1/agent-templates")).StatusCode);
         using var anonymous = await tenant.ClientAsync(_factory, null);
@@ -106,7 +117,8 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     public async Task Get_ReturnsThePreview_OrNotFound()
     {
         await ArrangeDocumentsEngineAsync();
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var client = await tenant.ClientAsync(_factory, "Author");
         var response = await client.GetAsync("/api/v1/agent-templates/validator");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -122,9 +134,10 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     public async Task Use_CreatesADraftAgent_NeverPublished()
     {
         await ArrangeDocumentsEngineAsync();
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var author = await tenant.ClientAsync(_factory, "Author");
-        var response = await author.PostAsJsonAsync("/api/v1/agent-templates/document-extractor/use", new { name = "Invoice reader " + Guid.NewGuid().ToString("N")[..6], modelAlias = "standard" });
+        var response = await author.PostAsJsonAsync("/api/v1/agent-templates/document-extractor/use", new { name = FixedTestData.UniqueName("invoice-reader"), modelAlias = "standard" });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var body = await JsonAsync(response);
         var agentId = body.GetProperty("agentId").GetGuid();
@@ -151,9 +164,10 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     public async Task Publish_WhileTheTemplateToolIsDraft_Is409WithTheToolsAndAnAuditedDenial()
     {
         await ArrangeDocumentsEngineAsync();
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var author = await tenant.ClientAsync(_factory, "Author");
-        var use = await author.PostAsJsonAsync("/api/v1/agent-templates/document-extractor/use", new { name = "Publish gate " + Guid.NewGuid().ToString("N")[..6], modelAlias = "standard" });
+        var use = await author.PostAsJsonAsync("/api/v1/agent-templates/document-extractor/use", new { name = FixedTestData.UniqueName("publish-gate"), modelAlias = "standard" });
         Assert.Equal(HttpStatusCode.Created, use.StatusCode);
         var body = await JsonAsync(use);
         var draftId = body.GetProperty("draftVersionId").GetGuid();
@@ -174,8 +188,8 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         Assert.Equal((toolId, toolName), (tool.GetProperty("toolId").GetGuid(), tool.GetProperty("name").GetString()));
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentVersionId = @V AND Status = 'Published';", ("@V", draftId)));
         Assert.Equal(1, await PersonaTenant.ScalarAsync(
-            "SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = N'catalog.agent.published' AND Outcome = N'Denied' AND ReasonCode = N'TOOLS_NOT_PUBLISHED';",
-            ("@T", tenant.TenantId)));
+            "SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND OccurredAtUtc >= @S AND EventType = N'catalog.agent.published' AND Outcome = N'Denied' AND ReasonCode = N'TOOLS_NOT_PUBLISHED';",
+            ("@T", tenant.TenantId), ("@S", held.AuditSince)));
 
         // The detail read carries the intended tool for the editor.
         var detail = await JsonAsync(await author.GetAsync($"/api/v1/agents/{body.GetProperty("agentId").GetGuid()}"));
@@ -187,7 +201,9 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     [Fact]
     public async Task Use_ConnectionTemplate_WithoutItsEngine_Is409NamingTheEngine()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
+        var agentsBefore = await AgentCountAsync(tenant.TenantId);
         using var author = await tenant.ClientAsync(_factory, "Author");
         // Which engines a Runner has registered in the shared database varies, so the expectation is read with the same rule the service uses (a built-in connector with an Available operation).
         foreach (var (template, engine) in new[] { ("data-fetcher", "Relational"), ("web-navigator", "Browser") })
@@ -204,14 +220,16 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
             Assert.DoesNotContain("Files", body, StringComparison.Ordinal); // phase 2: Data Fetcher no longer needs the unbuilt Files engine
         }
 
-        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenant.TenantId)));
+        Assert.Equal(agentsBefore, await AgentCountAsync(tenant.TenantId));
     }
 
     /// <summary>The new request fields reach the service: a template that takes no connection refuses connectionIds and a credential asset with 400 and a stable code, and nothing is created.</summary>
     [Fact]
     public async Task Use_ConnectionIdsOnAModelOnlyTemplate_Is400WithACode()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
+        var agentsBefore = await AgentCountAsync(tenant.TenantId);
         using var author = await tenant.ClientAsync(_factory, "Author");
 
         var withConnection = await author.PostAsJsonAsync("/api/v1/agent-templates/validator/use", new { modelAlias = "standard", connectionIds = new[] { Guid.NewGuid() } });
@@ -221,7 +239,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         Assert.Equal("CONNECTIONS_NOT_ACCEPTED", (await JsonAsync(withConnection)).GetProperty("code").GetString());
         Assert.Equal(HttpStatusCode.BadRequest, withAsset.StatusCode);
         Assert.Equal("CONNECTIONS_NOT_ACCEPTED", (await JsonAsync(withAsset)).GetProperty("code").GetString());
-        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenant.TenantId)));
+        Assert.Equal(agentsBefore, await AgentCountAsync(tenant.TenantId));
     }
 
     /// <summary>With the engine registered, a connection template refuses no connection (400 CONNECTIONS_REQUIRED), too many (400 TOO_MANY_CONNECTIONS) and an unknown connection (the same 404 as another tenant's), creating nothing.</summary>
@@ -233,7 +251,10 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
             return; // the Planned answer is covered by the test above; this database has no Runner-registered Relational engine
         }
 
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+
+        var tenant = held.Tenant;
+        var agentsBefore = await AgentCountAsync(tenant.TenantId);
         using var author = await tenant.ClientAsync(_factory, "Author");
 
         var none = await author.PostAsJsonAsync("/api/v1/agent-templates/data-fetcher/use", new { modelAlias = "standard" });
@@ -245,28 +266,32 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         Assert.Equal((HttpStatusCode.BadRequest, "TOO_MANY_CONNECTIONS"), (many.StatusCode, (await JsonAsync(many)).GetProperty("code").GetString()));
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
         Assert.Equal((HttpStatusCode.BadRequest, "CREDENTIAL_ASSET_NOT_SUPPORTED"), (asset.StatusCode, (await JsonAsync(asset)).GetProperty("code").GetString()));
-        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenant.TenantId)));
+        Assert.Equal(agentsBefore, await AgentCountAsync(tenant.TenantId));
     }
 
     /// <summary>An unknown template is 404; a caller without agents.manage is 403 and creates nothing; an invalid override is 400.</summary>
     [Fact]
     public async Task Use_UnknownTemplate_Forbidden_AndInvalidOverride()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
+        var agentsBefore = await AgentCountAsync(tenant.TenantId);
         using var author = await tenant.ClientAsync(_factory, "Author");
         Assert.Equal(HttpStatusCode.NotFound, (await author.PostAsJsonAsync("/api/v1/agent-templates/nope/use", new { })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await author.PostAsJsonAsync("/api/v1/agent-templates/validator/use", new { modelAlias = "no-such-alias" })).StatusCode);
         using var viewer = await tenant.ClientAsync(_factory, "Viewer");
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync("/api/v1/agent-templates/validator/use", new { })).StatusCode);
-        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenant.TenantId)));
+        Assert.Equal(agentsBefore, await AgentCountAsync(tenant.TenantId));
     }
 
     /// <summary>A project the caller is not a member of, and a project of another tenant, both answer the same 404 and create nothing; a tenant Admin may use any project of the tenant.</summary>
     [Fact]
     public async Task Use_ProjectAccessIsRespected()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var other = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync(withOther: true);
+        var tenant = held.Tenant;
+        var agentsBefore = await AgentCountAsync(tenant.TenantId);
+        var other = held.Other!;
         var projectId = Guid.NewGuid();
         var foreignProjectId = Guid.NewGuid();
         await InsertProjectAsync(projectId, tenant.TenantId, tenant.Users["Admin"]);
@@ -280,7 +305,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         Assert.Equal(Strip(await notMember.Content.ReadAsStringAsync()), Strip(await foreign.Content.ReadAsStringAsync()));
-        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenant.TenantId)));
+        Assert.Equal(agentsBefore, await AgentCountAsync(tenant.TenantId));
 
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var ok = await admin.PostAsJsonAsync("/api/v1/agent-templates/validator/use", new { projectId });
@@ -303,7 +328,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         command.CommandText = "INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U);";
         command.Parameters.AddWithValue("@P", projectId);
         command.Parameters.AddWithValue("@T", tenantId);
-        command.Parameters.AddWithValue("@N", $"tmpl-{projectId:N}");
+        command.Parameters.AddWithValue("@N", FixedTestData.UniqueName("tmpl"));
         command.Parameters.AddWithValue("@U", createdBy);
         await command.ExecuteNonQueryAsync();
     }

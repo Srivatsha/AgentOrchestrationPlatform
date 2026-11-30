@@ -30,28 +30,30 @@ public class ReleaseOverviewIntegrationTests : IAsyncLifetime
     private Guid _secondUserId;
     private Guid _otherTenantId;
     private readonly List<Guid> _workflowIds = new();
-    private readonly List<Guid> _extraUserIds = new();
+    private static readonly Guid[] ExtraUsers =
+    {
+        FixedTestData.Users.MainCheckerTwo, FixedTestData.Users.MainViewer, FixedTestData.Users.MainOperator, FixedTestData.Users.MainMakerChecker,
+    };
 
-    /// <summary>Creates this test's project (in the dev tenant), a second real user and a second real tenant.</summary>
+    private int _extraUsersUsed;
+
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Creates this test's project (in the dev tenant); the second user is the fixed Test Main Checker and the other tenant is the held Test Isolation tenant (nothing is inserted into tenancy.*).</summary>
     public async Task InitializeAsync()
     {
+        _hold = await TestTenantHold.AcquireAsync(withOther: true);
         _projectId = Guid.NewGuid();
-        _secondUserId = Guid.NewGuid();
-        _otherTenantId = Guid.NewGuid();
+        _secondUserId = FixedTestData.Users.MainChecker;
+        _otherTenantId = _hold.Other;
 
         await using var context = TestSupport.BuildContext();
-        await context.Database.ExecuteSqlInterpolatedAsync($@"
-            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
-            VALUES ({_secondUserId}, {$"ro-{_secondUserId:N}@agentplatform.local"}, {$"ro-idp|{_secondUserId:N}"}, 'RO Promoter', SYSUTCDATETIME())");
-        await context.Database.ExecuteSqlInterpolatedAsync($@"
-            INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion)
-            VALUES ({_otherTenantId}, {$"ro-tenant-{_otherTenantId:N}"}, 'test')");
         await context.Database.ExecuteSqlInterpolatedAsync($@"
             INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy)
             VALUES ({_projectId}, {TestSupport.DevTenantId}, {$"ro-proj-{_projectId:N}"}, 1, {TestSupport.DevUserId})");
     }
 
-    /// <summary>Removes everything this test created, children first, then the project, user and tenant.</summary>
+    /// <summary>Removes everything this test created, children first, then the project; then releases the tenant hold (its purge removes the rows left in the other tenant).</summary>
     public async Task DisposeAsync()
     {
         await using var context = TestSupport.BuildContext();
@@ -63,25 +65,19 @@ public class ReleaseOverviewIntegrationTests : IAsyncLifetime
 
         await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM registry.WorkflowDefinitions WHERE WorkflowId IN (SELECT value FROM OPENJSON({System.Text.Json.JsonSerializer.Serialize(ids)}))");
         await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM projects.Projects WHERE ProjectId = {_projectId}");
-        await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Tenants WHERE TenantId = {_otherTenantId}");
-        await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Users WHERE UserId = {_secondUserId}");
-        foreach (var extra in _extraUserIds)
-        {
-            await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Users WHERE UserId = {extra}");
-        }
+        await _hold.DisposeAsync();
     }
 
-    /// <summary>Creates one more real user (tracked, removed in DisposeAsync) so a test can use promoters who are all different people.</summary>
-    /// <param name="displayName">The display name the overview should show for this user.</param>
-    private async Task<Guid> CreateUserAsync(string displayName)
+    /// <summary>Returns one more fixed user (a different one on each call) so a test can use promoters who are all different people.</summary>
+    /// <param name="displayName">Unused; the test asserts the fixed user's own display name, read with <see cref="DisplayNameAsync"/>.</param>
+    private Task<Guid> CreateUserAsync(string displayName) => Task.FromResult(ExtraUsers[_extraUsersUsed++]);
+
+    /// <summary>Reads a user's display name from tenancy.Users (what the overview shows for that promoter).</summary>
+    /// <param name="userId">A fixed user.</param>
+    private static async Task<string> DisplayNameAsync(Guid userId)
     {
-        var id = Guid.NewGuid();
-        _extraUserIds.Add(id);
         await using var context = TestSupport.BuildContext();
-        await context.Database.ExecuteSqlInterpolatedAsync($@"
-            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
-            VALUES ({id}, {$"ro-{id:N}@agentplatform.local"}, {$"ro-idp|{id:N}"}, {displayName}, SYSUTCDATETIME())");
-        return id;
+        return await context.Database.SqlQuery<string>($"SELECT DisplayName AS Value FROM tenancy.Users WHERE UserId = {userId}").SingleAsync();
     }
 
     /// <summary>A minimal graph whose tag makes each version's content distinct.</summary>
@@ -236,7 +232,7 @@ public class ReleaseOverviewIntegrationTests : IAsyncLifetime
                 Assert.Equal(1, column.VersionNumber);
                 Assert.NotNull(column.PromotedAtUtc);
                 Assert.Equal(_secondUserId, column.PromotedBy);
-                Assert.Equal("RO Promoter", column.PromotedByDisplayName);
+                Assert.Equal(await DisplayNameAsync(_secondUserId), column.PromotedByDisplayName);
             }
             else
             {
@@ -479,7 +475,7 @@ public class ReleaseOverviewIntegrationTests : IAsyncLifetime
         Assert.Equal(v1, dev.VersionId);
         Assert.Equal(1, dev.VersionNumber);
         Assert.Equal(userC, dev.PromotedBy);
-        Assert.Equal("RO Roller", dev.PromotedByDisplayName);
+        Assert.Equal(await DisplayNameAsync(userC), dev.PromotedByDisplayName);
     }
 
     /// <summary>A version promoted twice to one environment shows the latest promoter, and one workflow can show different promoters per environment.</summary>

@@ -20,8 +20,8 @@ public sealed class QueueIdempotentAddIntegrationTests
     [Fact]
     public async Task AddItemAsync_TwoConcurrentCallsSameReference_ProduceExactlyOneRow_BothReturnSameItemId()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT IdempotentAdd {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Idempotent Add User");
@@ -56,8 +56,8 @@ public sealed class QueueIdempotentAddIntegrationTests
     [Fact]
     public async Task AddItemAsync_NullReference_NeverCollidesAcrossItems()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT NullRef {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Null Ref User");
@@ -84,8 +84,8 @@ public sealed class QueueIdempotentAddIntegrationTests
     [Fact]
     public async Task AddItemAsync_DifferentQueuesSameReference_BothSucceed_UniquenessIsPerQueue()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT PerQueueRef {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Per Queue Ref User");

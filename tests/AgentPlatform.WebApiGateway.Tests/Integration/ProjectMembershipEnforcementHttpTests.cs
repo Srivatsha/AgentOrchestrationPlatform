@@ -5,6 +5,8 @@
 // Owner as owner, a second Project Owner-persona holder as a plain member), project B has none. For each route
 // family: a member is allowed, a non-member gets the same 404 a missing resource gets, a tenant Admin
 // without membership is allowed, lists exclude non-member projects, and a resource with no project is unchanged.
+// Queue step 16: every test holds the fixed Test Settings tenant through HeldTenants (InitializeAsync and DisposeAsync): the subject is project membership (the second Project Owner is a fixed Settings
+// user granted that persona), and the lists are read for the test's own projects, queues and runs because the held tenant keeps projects that published rows of other tests pin.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -22,6 +24,7 @@ public sealed class ProjectMembershipEnforcementHttpTests : IClassFixture<AuthAn
     private static readonly Regex GuidPattern = new("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.Compiled);
 
     private readonly WebApplicationFactory<Program> _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _t = null!;
     private Guid _projectA;
     private Guid _projectB;
@@ -42,8 +45,9 @@ public sealed class ProjectMembershipEnforcementHttpTests : IClassFixture<AuthAn
     /// <summary>Seeds the tenant, projects, members and one queue, workflow and run per project (A, B, none).</summary>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateAsync();
-        _t.Users["PO2"] = await TestSupport.CreateUserWithPersonaAsync(_t.TenantId, "Project Owner");
+        _held = await HeldTenants.AcquireAsync();
+        _t = _held.Tenant;
+        _t.Users["PO2"] = await _held.SpareUserAsync("Project Owner");
         _projectA = await NewProjectAsync("A");
         _projectB = await NewProjectAsync("B");
         await AddMemberAsync(_projectA, _t.Users["Author"], "Author");
@@ -59,8 +63,9 @@ public sealed class ProjectMembershipEnforcementHttpTests : IClassFixture<AuthAn
         (_workflowNone, _runNone) = await NewWorkflowWithRunAsync(null);
     }
 
-    /// <summary>Nothing to clean up (throwaway tenant).</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenant (queues, workflows and runs are purged, projects and memberships are reset).</summary>
+    /// <returns>A task that completes when the lock is released.</returns>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     // ---------------------------------------------------------------- projects list, metrics, dashboard
 
@@ -68,9 +73,11 @@ public sealed class ProjectMembershipEnforcementHttpTests : IClassFixture<AuthAn
     [Fact]
     public async Task Projects_List_FiltersToMembership_AdminSeesAll()
     {
-        Assert.Equal(new[] { _projectA }, await ProjectIdsAsync("Author"));
-        Assert.Equal(new[] { _projectA, _projectB }.OrderBy(x => x), (await ProjectIdsAsync("Admin")).OrderBy(x => x));
-        Assert.Empty(await ProjectIdsAsync("Approver"));
+        // The held tenant keeps projects that published rows of other tests pin, so each list is read for this test's own two projects.
+        var own = new[] { _projectA, _projectB };
+        Assert.Equal(new[] { _projectA }, (await ProjectIdsAsync("Author")).Where(own.Contains).ToList());
+        Assert.Equal(own.OrderBy(x => x), (await ProjectIdsAsync("Admin")).Where(own.Contains).OrderBy(x => x));
+        Assert.Empty((await ProjectIdsAsync("Approver")).Where(own.Contains));
     }
 
     /// <summary>Project metrics and the dashboard: member 200, non-member the same 404 an unknown project gets, Admin 200.</summary>
@@ -404,7 +411,7 @@ public sealed class ProjectMembershipEnforcementHttpTests : IClassFixture<AuthAn
     {
         var id = Guid.NewGuid();
         await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 1, @U, SYSUTCDATETIME());",
-            ("@P", id), ("@T", _t.TenantId), ("@N", $"{label}-{id:N}"), ("@U", _t.Users["Admin"]));
+            ("@P", id), ("@T", _t.TenantId), ("@N", FixedTestData.UniqueName(label)), ("@U", _t.Users["Admin"]));
         return id;
     }
 
@@ -418,7 +425,7 @@ public sealed class ProjectMembershipEnforcementHttpTests : IClassFixture<AuthAn
     {
         var id = Guid.NewGuid();
         await ExecAsync("INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name, MaxRetries) VALUES (@Q, @T, @P, @N, 3);",
-            ("@Q", id), ("@T", _t.TenantId), ("@P", projectId), ("@N", $"{label}-{id:N}"));
+            ("@Q", id), ("@T", _t.TenantId), ("@P", projectId), ("@N", FixedTestData.UniqueName(label)));
         return id;
     }
 

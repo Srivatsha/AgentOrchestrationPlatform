@@ -5,6 +5,9 @@
 // none of them backfilled), so each test re-executes the script's own text from the repository inside a
 // transaction that is ALWAYS rolled back: the shared database is left exactly as it was, and the test
 // proves the script's behaviour against both synthetic fixtures and the real existing rows.
+// LEFT (queue step 16): this is a test of the migration itself. It must build its own synthetic tenants, users and
+// projects (a migration backfill is proven against rows that have no membership yet, which the fixed tenants must
+// never hold), and it does so inside a transaction that is always rolled back, so nothing persists in OwnerTest.
 
 namespace AgentPlatform.ProjectsService.Tests.Integration;
 

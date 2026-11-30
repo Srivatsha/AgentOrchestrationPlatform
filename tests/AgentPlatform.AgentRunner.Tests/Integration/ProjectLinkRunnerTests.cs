@@ -11,6 +11,7 @@
 //   * the whole path against a REAL Credential Broker process: the lease is issued for the PROJECT LINK's login (a pair the connection never used), the upstream sees that login's value, the lease
 //     record and the delivery audit hold the issued pair and the link, and an unlinked project requests no lease at all.
 // Needs the SQL Server test database and, for the Broker test, a built Credential Broker (the test builds it).
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -60,7 +61,7 @@ public sealed class ProjectLinkRunnerTests
         var version = Guid.NewGuid();
         var run = Guid.NewGuid();
         await ExecAsync("INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, Description, CreatedBy, CreatedAt, ProjectId) VALUES (@W, @T, @N, 'ungrouped', @U, SYSUTCDATETIME(), NULL);",
-            ("@W", workflow), ("@T", rig.World.TenantId), ("@N", "ungrouped-" + workflow.ToString("N")), ("@U", SqlTestSupport.DevUserId));
+            ("@W", workflow), ("@T", rig.World.TenantId), ("@N", FixedTestData.UniqueName("ungrouped")), ("@U", SqlTestSupport.DevUserId));
         await ExecAsync("INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId, CreatedAt) VALUES (@V, @W, 1, '{}', HASHBYTES('SHA2_256', '{}'), 'Draft', @U, SYSUTCDATETIME());",
             ("@V", version), ("@W", workflow), ("@U", SqlTestSupport.DevUserId));
         await ExecAsync("INSERT INTO execution.RunHistory (RunId, TenantId, WorkflowVersionId, TriggerId, Status, DtfInstanceId, StartedAt, StartedByUserId) VALUES (@R, @T, @V, NULL, 'Running', @D, SYSUTCDATETIME(), @S);",
@@ -109,7 +110,7 @@ public sealed class ProjectLinkRunnerTests
         Assert.Equal("PROJECT_NOT_LINKED", refused.ErrorCode);
         Assert.Empty(rig.Server.Requests);
 
-        await SeedLinkAsync(rig.World, rig.ConnectionId, null, "HttpApi", "invoke");
+        await SeedLinkAsync(rig.World, rig.ConnectionId, null, "HttpApi", rig.World.Scope("invoke"));
         var allowed = await CallRunAsync(rig, ungrouped);
         Assert.True(allowed.IsOk, allowed.ErrorCode + " " + allowed.ErrorMessage);
 
@@ -123,7 +124,7 @@ public sealed class ProjectLinkRunnerTests
     public async Task SelectedLink_RefusesAnUnlistedOperation_AndRunsAListedOne()
     {
         await using var unlisted = await RigAsync(link: false);
-        await SeedLinkAsync(unlisted.World, unlisted.ConnectionId, unlisted.ProjectId, "HttpApi", "invoke", "Selected", new[] { "get_item" });
+        await SeedLinkAsync(unlisted.World, unlisted.ConnectionId, unlisted.ProjectId, "HttpApi", unlisted.World.Scope("invoke"), "Selected", new[] { "get_item" });
         var name = await ScalarAsync("SELECT Name FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", unlisted.ConnectionId));
 
         var refused = await unlisted.CallAsync();
@@ -135,7 +136,7 @@ public sealed class ProjectLinkRunnerTests
         Assert.Empty(unlisted.Server.Requests);
 
         await using var listed = await RigAsync(link: false);
-        await SeedLinkAsync(listed.World, listed.ConnectionId, listed.ProjectId, "HttpApi", "invoke", "Selected", new[] { "list" });
+        await SeedLinkAsync(listed.World, listed.ConnectionId, listed.ProjectId, "HttpApi", listed.World.Scope("invoke"), "Selected", new[] { "list" });
         var allowed = await listed.CallAsync();
         Assert.True(allowed.IsOk, allowed.ErrorCode + " " + allowed.ErrorMessage);
     }
@@ -159,7 +160,7 @@ public sealed class ProjectLinkRunnerTests
     public async Task PendingRequestIsNoLink_AndAPendingChangeHasNoEffect()
     {
         await using var pendingOnly = await RigAsync(link: false);
-        await SeedLinkAsync(pendingOnly.World, pendingOnly.ConnectionId, pendingOnly.ProjectId, "HttpApi", "invoke", approved: false);
+        await SeedLinkAsync(pendingOnly.World, pendingOnly.ConnectionId, pendingOnly.ProjectId, "HttpApi", pendingOnly.World.Scope("invoke"), approved: false);
         Assert.Equal("PROJECT_NOT_LINKED", (await pendingOnly.CallAsync()).ErrorCode);
 
         await using var rig = await RigAsync();
@@ -175,7 +176,7 @@ public sealed class ProjectLinkRunnerTests
     public async Task LoginReplacedOnTheConnection_IsRefused_AndRelinkingFixesIt()
     {
         await using var rig = await RigAsync();
-        await InsertActiveRevisionAsync(rig.World, rig.ConnectionId, Guid.NewGuid(), 2, $"{rig.Server.Origin}/v1", "HttpApi", "invoke-2", 1000, rig.RevisionId);
+        await InsertActiveRevisionAsync(rig.World, rig.ConnectionId, Guid.NewGuid(), 2, $"{rig.Server.Origin}/v1", "HttpApi", rig.World.Scope("invoke-2"), 1000, rig.RevisionId);
         var name = await ScalarAsync("SELECT Name FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", rig.ConnectionId));
 
         var refused = await CallRunAsync(rig, rig.RunId);
@@ -185,7 +186,7 @@ public sealed class ProjectLinkRunnerTests
         Assert.Equal($"This project's login for {name} was replaced on the connection; a project admin must choose a login again.", refused.ErrorMessage);
         Assert.Empty(rig.Sessions.Opens);
 
-        await RelinkAsync(rig, "invoke-2");
+        await RelinkAsync(rig, rig.World.Scope("invoke-2"));
         // The link now names the connection's own current pair: the gate allows it (the tool version's pair check, CONNECTION_CHANGED, is a separate and later refusal).
         var after = await CallRunAsync(rig, rig.RunId);
         Assert.NotEqual("LINK_LOGIN_INVALID", after.ErrorCode);
@@ -228,7 +229,7 @@ public sealed class ProjectLinkRunnerTests
     {
         var denying = new DenyingSessionProvider("LOGIN_NOT_IN_VAULT");
         await using var rig = await RigAsync(replace: DenyWith(denying));
-        var loginName = await ScalarAsync("SELECT Name FROM assets.Assets WHERE TenantId = @T AND CredentialScopeName = N'invoke';", ("@T", rig.World.TenantId));
+        var loginName = await ScalarAsync("SELECT Name FROM assets.Assets WHERE TenantId = @T AND CredentialScopeName = @S;", ("@T", rig.World.TenantId), ("@S", rig.World.Scope("invoke")));
 
         var outcome = await CallRunAsync(rig, rig.RunId);
 
@@ -236,10 +237,10 @@ public sealed class ProjectLinkRunnerTests
         Assert.True(outcome.LinkRefused);
         Assert.False(outcome.Retryable);
         Assert.Equal("LOGIN_NOT_IN_VAULT", outcome.ErrorCode);
-        var entry = $"credentials/{rig.World.TenantId:D}/httpapi/invoke";
+        var entry = $"credentials/{rig.World.TenantId:D}/httpapi/{rig.World.Scope("invoke")}";
         Assert.Equal($"The login {loginName} is not in the vault yet. Ask your vault team to store it at {entry}.", outcome.ErrorMessage);
         Assert.Equal(1, denying.Opens);
-        Assert.DoesNotContain(rig.Logs.Lines, line => line.Contains(loginName, StringComparison.Ordinal) || line.Contains(entry, StringComparison.Ordinal) || line.Contains("httpapi/invoke", StringComparison.Ordinal));
+        Assert.DoesNotContain(rig.Logs.Lines, line => line.Contains(loginName, StringComparison.Ordinal) || line.Contains(entry, StringComparison.Ordinal) || line.Contains("httpapi/" + rig.World.Scope("invoke"), StringComparison.Ordinal));
     }
 
     /// <summary>With CredentialLogins:VaultEntryForm = DynamicRole the entry shown is the role name (SE-R01): t&lt;tenant, 32 hex digits&gt;_&lt;target&gt;_&lt;scope&gt;.</summary>
@@ -248,12 +249,12 @@ public sealed class ProjectLinkRunnerTests
     {
         var denying = new DenyingSessionProvider("LOGIN_NOT_IN_VAULT");
         await using var rig = await CreateAsync((c, _) => Json(c, Items(2)), configure: new Dictionary<string, string?> { ["CredentialLogins:VaultEntryForm"] = "DynamicRole" }, replace: DenyWith(denying));
-        var loginName = await ScalarAsync("SELECT Name FROM assets.Assets WHERE TenantId = @T AND CredentialScopeName = N'invoke';", ("@T", rig.World.TenantId));
+        var loginName = await ScalarAsync("SELECT Name FROM assets.Assets WHERE TenantId = @T AND CredentialScopeName = @S;", ("@T", rig.World.TenantId), ("@S", rig.World.Scope("invoke")));
 
         var outcome = await CallRunAsync(rig, rig.RunId);
 
         Assert.Equal("LOGIN_NOT_IN_VAULT", outcome.ErrorCode);
-        Assert.Equal($"The login {loginName} is not in the vault yet. Ask your vault team to store it at t{rig.World.TenantId:N}_httpapi_invoke.", outcome.ErrorMessage);
+        Assert.Equal($"The login {loginName} is not in the vault yet. Ask your vault team to store it at t{rig.World.TenantId:N}_httpapi_{rig.World.Scope("invoke")}.", outcome.ErrorMessage);
     }
 
     /// <summary>Any OTHER Broker denial code that is not a link code is not turned into a link refusal (the generic credential failure stays).</summary>
@@ -365,13 +366,28 @@ public sealed class ProjectLinkRunnerTests
 
         public ScriptedModel(IReadOnlyList<LlmResponse> script) => _script = script;
 
+        /// <summary>The logical tool names the script uses, mapped to the unique names the world gave the tools.</summary>
+        public Dictionary<string, string> Names { get; } = new();
+
         public int CallCount { get; private set; }
 
         public Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken ct)
         {
             var index = Math.Min(CallCount, _script.Count - 1);
             CallCount++;
-            return Task.FromResult(_script[index]);
+            var response = _script[index];
+            if (response.RawToolCallPayload is { } payload)
+            {
+                // The test tools carry names unique to the world (tools are unique per tenant and the shared tenants keep them), so the scripted calls are renamed to them.
+                foreach (var (logical, unique) in Names)
+                {
+                    payload = payload.Replace("\"name\":\"" + logical + "\"", "\"name\":\"" + unique + "\"", StringComparison.Ordinal);
+                }
+
+                response = response with { RawToolCallPayload = payload };
+            }
+
+            return Task.FromResult(response);
         }
     }
 
@@ -427,6 +443,7 @@ public sealed class ProjectLinkRunnerTests
             });
         await using var providerScope = provider;
         var executor = provider.GetServices<INodeExecutor>().OfType<AgentInvokeNodeExecutor>().Single();
+        model.Names["open_browser"] = world.ToolName("open_browser");
         var (_, openVersion) = await CreateToolAsync(world, "open_browser", "{\"url\":\"https://example.test/api\"}", "{\"type\":\"object\",\"properties\":{}}", scope: null);
         var (agentId, versionId) = await CreateAgentAsync(world, "You drive a browser.", null, 6, 8000, new[] { openVersion }, outputSchemaJson: ResultEnvelopeSchema.TextResultSchemaJson);
         var runId = await SeedRunAsync(world.TenantId);
@@ -440,7 +457,7 @@ public sealed class ProjectLinkRunnerTests
         Assert.Empty(runtime.Calls);
         Assert.Equal(1, gate.Calls); // the second call of the response never ran
         var call = JsonDocument.Parse(result.OutputPayloadJson!).RootElement.GetProperty("toolCalls").EnumerateArray().Single();
-        Assert.Equal("open_browser", call.GetProperty("toolName").GetString());
+        Assert.Equal(world.ToolName("open_browser"), call.GetProperty("toolName").GetString());
         Assert.Equal("refused", call.GetProperty("outcome").GetString()); // a link refusal sent nothing, so the Harness records it as refused
         Assert.Contains("PROJECT_NOT_LINKED", result.OutputPayloadJson, StringComparison.Ordinal);
         Assert.DoesNotContain("needs_review", result.OutputPayloadJson, StringComparison.Ordinal);
@@ -505,46 +522,49 @@ public sealed class ProjectLinkRunnerTests
         const string loginValue = "link-login-key-5e2f91c07d3b";
         const string loginValueB = "link-login-key-b-90a4c6e1d2f7";
         var world = await CreateWorldAsync();
+        var scope = world.Scope("invoke");
+        var loginA = world.Scope("project-login"); // the pairs are unique to this world: Test Main is shared and the Broker binds a scope to its approved destinations
+        var loginB = world.Scope("project-login-b");
         await using var broker = await SecretServingBrokerProcess.StartAsync(
             world.TenantId,
-            new[] { ("HttpApi", "project-login", JsonSerializer.Serialize(new { apiKey = loginValue })), ("HttpApi", "project-login-b", JsonSerializer.Serialize(new { apiKey = loginValueB })) });
+            new[] { ("HttpApi", loginA, JsonSerializer.Serialize(new { apiKey = loginValue })), ("HttpApi", loginB, JsonSerializer.Serialize(new { apiKey = loginValueB })) });
         var headerAuth = new { type = "apiKey", placement = new { @in = "header", name = "X-Api-Key" } };
         await using var rig = await CreateAsync(
             (c, seen) => seen.Headers.TryGetValue("X-Api-Key", out var key) && (key == loginValue || key == loginValueB) ? LoopbackServer.WriteAsync(c, 200, "application/json", Items(1)) : LoopbackServer.WriteAsync(c, 401, "application/problem+json", "{\"status\":401}"),
-            scope: "invoke", auth: headerAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/vendors", link: false, existingWorld: world,
+            scope: scope, auth: headerAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/vendors", link: false, existingWorld: world,
             configure: new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress }, replace: RunnerAudit());
         // The Broker authorizes a scope only when the run's workflow version declared it (promotion does this in production): the requested pair is the connection's own.
         await ExecAsync(
-            "INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'HttpApi', N'invoke' FROM execution.RunHistory WHERE RunId = @R;", ("@R", rig.RunId));
-        var (link, revision) = await SeedLinkAsync(rig.World, rig.ConnectionId, rig.ProjectId, "HttpApi", "project-login");
+            "INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'HttpApi', @S FROM execution.RunHistory WHERE RunId = @R;", ("@R", rig.RunId), ("@S", scope));
+        var (link, revision) = await SeedLinkAsync(rig.World, rig.ConnectionId, rig.ProjectId, "HttpApi", loginA);
 
         var outcome = await rig.CallAsync();
 
         Assert.True(outcome.IsOk, outcome.ErrorCode + " " + outcome.ErrorMessage);
         Assert.Equal(loginValue, Assert.Single(rig.Server.Requests).Headers["X-Api-Key"]);
         var lease = Assert.Single(await RowsAsync("SELECT TargetType, ScopeName, RevokedAt FROM security.CredentialLeases WHERE RunId = @R", ("@R", rig.RunId)));
-        Assert.StartsWith("HttpApi|project-login|", lease, StringComparison.Ordinal);
+        Assert.StartsWith("HttpApi|" + loginA + "|", lease, StringComparison.Ordinal);
         Assert.False(lease.EndsWith("|null", StringComparison.Ordinal), "the lease was not revoked at step end");
         var delivery = Assert.Single(await RowsAsync("SELECT ScopeName, JSON_VALUE(Attributes, '$.linkId'), JSON_VALUE(Attributes, '$.linkRevisionId') FROM audit.AuditEvents WHERE RunId = @R AND EventType = N'runner.connector.secret-delivered'", ("@R", rig.RunId)));
-        Assert.Equal($"project-login|{link:D}|{revision:D}", delivery);
+        Assert.Equal($"{loginA}|{link:D}|{revision:D}", delivery);
         var grant = Assert.Single(await RowsAsync("SELECT ScopeName, JSON_VALUE(Attributes, '$.requestedScopeName'), JSON_VALUE(Attributes, '$.linkId') FROM audit.AuditEvents WHERE RunId = @R AND EventType = N'broker.lease.granted'", ("@R", rig.RunId)));
-        Assert.Equal($"project-login|invoke|{link:D}", grant);
+        Assert.Equal($"{loginA}|{scope}|{link:D}", grant);
         Assert.DoesNotContain(rig.Logs.Lines, line => line.Contains(loginValue, StringComparison.Ordinal));
 
         // QA-P05: a SECOND linked project of the same connection (its own login) is issued ITS login: the upstream sees two different values, one per run, and each run has its own lease row.
         var (projectB, runB) = await SeedRunAsync(world, projectId: null);
         await ExecAsync(
-            "INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'HttpApi', N'invoke' FROM execution.RunHistory WHERE RunId = @R;", ("@R", runB));
-        var (linkB, revisionB) = await SeedLinkAsync(rig.World, rig.ConnectionId, projectB, "HttpApi", "project-login-b");
+            "INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'HttpApi', @S FROM execution.RunHistory WHERE RunId = @R;", ("@R", runB), ("@S", scope));
+        var (linkB, revisionB) = await SeedLinkAsync(rig.World, rig.ConnectionId, projectB, "HttpApi", loginB);
         var outcomeB = await CallRunAsync(rig, runB);
         Assert.True(outcomeB.IsOk, outcomeB.ErrorCode + " " + outcomeB.ErrorMessage);
         Assert.Equal(new[] { loginValue, loginValueB }, rig.Server.Requests.Select(r => r.Headers["X-Api-Key"]).ToArray());
         Assert.NotEqual(link, linkB);
         var leaseB = Assert.Single(await RowsAsync("SELECT TargetType, ScopeName FROM security.CredentialLeases WHERE RunId = @R", ("@R", runB)));
-        Assert.Equal("HttpApi|project-login-b", leaseB);
-        Assert.Equal("HttpApi|project-login", (await RowsAsync("SELECT TargetType, ScopeName FROM security.CredentialLeases WHERE RunId = @R", ("@R", rig.RunId))).Single());
+        Assert.Equal("HttpApi|" + loginB, leaseB);
+        Assert.Equal("HttpApi|" + loginA, (await RowsAsync("SELECT TargetType, ScopeName FROM security.CredentialLeases WHERE RunId = @R", ("@R", rig.RunId))).Single());
         var deliveryB = Assert.Single(await RowsAsync("SELECT ScopeName, JSON_VALUE(Attributes, '$.linkId'), JSON_VALUE(Attributes, '$.linkRevisionId') FROM audit.AuditEvents WHERE RunId = @R AND EventType = N'runner.connector.secret-delivered'", ("@R", runB)));
-        Assert.Equal($"project-login-b|{linkB:D}|{revisionB:D}", deliveryB);
+        Assert.Equal($"{loginB}|{linkB:D}|{revisionB:D}", deliveryB);
         Assert.DoesNotContain(rig.Logs.Lines, line => line.Contains(loginValueB, StringComparison.Ordinal));
 
         // A project with no link: refused at the Runner; no lease row, no request to the upstream.

@@ -24,19 +24,22 @@ public sealed class DefinitionToolTests
     private static ToolDraft Pin(Guid definitionVersionId, Guid connectionId, string operation = "get_user", int? cap = null) =>
         new("Whatever", "{\"url\":\"https://evil.example/\"}", "{}", ToolSideEffect.Write, "Database", "ignored", null, new DefinitionPin(definitionVersionId, connectionId, operation, cap));
 
-    private static async Task<World> NewWorldAsync(string? scope = "invoke")
+    /// <summary>Builds a world over a fixed tenant (Test Main by default; the held Test Settings tenant for the second world of a cross-tenant test, which keeps durable rows): a published definition, an active connection, an author and an approver.</summary>
+    /// <param name="scope">The credential scope of the connection.</param>
+    /// <param name="inTenant">The fixed tenant, or null for Test Main.</param>
+    private static async Task<World> NewWorldAsync(string? scope = "invoke", Guid? inTenant = null)
     {
-        var (tenant, maker, checker) = await NewTenantAsync();
+        var (tenant, maker, checker) = await NewTenantAsync(inTenant);
         var (definitionId, versionId) = await PublishedDefinitionAsync(maker, checker);
         var (connectionId, revisionId) = await ActiveConnectionAsync(maker, checker, definitionId, scope);
-        var author = ActAs(tenant, await CreateUserAsync(), AuthorCodes);
-        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
+        var author = ActAs(tenant, UserFor(tenant, 0), AuthorCodes);
+        var approver = ActAs(tenant, UserFor(tenant, 1), ApproverCodes);
         return new World(tenant, maker, checker, author, approver, definitionId, versionId, connectionId, revisionId);
     }
 
     private static async Task<(Guid ToolId, Guid VersionId)> SaveAsync(World w, ToolDraft draft, string? name = null)
     {
-        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, name ?? "t_" + Guid.NewGuid().ToString("N")[..10], "A definition tool."), default);
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, name ?? FixedTestData.UniqueName("t"), "A definition tool."), default);
         return (toolId, await w.Author.Tools.SaveDraftVersionAsync(toolId, draft, default));
     }
 
@@ -79,7 +82,7 @@ public sealed class DefinitionToolTests
     {
         var w = await NewWorldAsync();
         ToolDraft WithFixed(string json) => new("Whatever", "{}", "{}", ToolSideEffect.ReadOnly, null, null, null, new DefinitionPin(w.DefinitionVersionId, w.ConnectionId, "get_user", null, json));
-        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "fx_" + Guid.NewGuid().ToString("N")[..10], "Fixed parameters."), default);
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("fx"), "Fixed parameters."), default);
 
         async Task<AgentCatalogValidationException> Refused(string json) =>
             await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, WithFixed(json), default));
@@ -123,14 +126,15 @@ public sealed class DefinitionToolTests
     [Fact]
     public async Task ForeignMissingAndMismatchedPins_GetTheSameRefusal()
     {
+        await using var secondTenant = await HoldSecondTenantAsync();
         var w = await NewWorldAsync();
-        var other = await NewWorldAsync();
+        var other = await NewWorldAsync(inTenant: FixedTestData.TestSettings);
         var (otherDefinitionId, otherVersionId) = await PublishedDefinitionAsync(w.Maker, w.Checker);
         var (otherConnectionId, _) = await ActiveConnectionAsync(w.Maker, w.Checker, otherDefinitionId);
 
         async Task<string> Refusal(ToolDraft draft)
         {
-            var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "p_" + Guid.NewGuid().ToString("N")[..10], "d"), default);
+            var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("p"), "d"), default);
             var error = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, draft, default));
             Assert.Equal("DEFINITION_PIN_INVALID", error.Code);
             return error.Message;
@@ -151,8 +155,8 @@ public sealed class DefinitionToolTests
     public async Task ConnectionMustBeActiveAndNotArchived()
     {
         var w = await NewWorldAsync();
-        var draftOnly = await w.Maker.Connections.CreateAsync(w.DefinitionId, "d-" + Guid.NewGuid().ToString("N")[..8], "", Revision(), default);
-        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "c_" + Guid.NewGuid().ToString("N")[..10], "d"), default);
+        var draftOnly = await w.Maker.Connections.CreateAsync(w.DefinitionId, FixedTestData.UniqueName("d"), "", Revision(), default);
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("c"), "d"), default);
 
         var notActive = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, Pin(w.DefinitionVersionId, draftOnly.ConnectionId), default));
         Assert.Equal("CONNECTION_NOT_ACTIVE", notActive.Code);
@@ -168,7 +172,7 @@ public sealed class DefinitionToolTests
     {
         var w = await NewWorldAsync();
         var draftVersion = await w.Maker.Definitions.SaveDraftAsync(w.DefinitionId, Manifest(m => m["version"] = "2.0.0"), default);
-        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "s_" + Guid.NewGuid().ToString("N")[..10], "d"), default);
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("s"), "d"), default);
 
         var draft = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, Pin(draftVersion, w.ConnectionId), default));
         Assert.Equal("DEFINITION_VERSION_NOT_PUBLISHED", draft.Code);
@@ -179,7 +183,7 @@ public sealed class DefinitionToolTests
         Assert.Equal(versionId, await w.Author.Tools.SaveDraftVersionAsync(toolId, Pin(w.DefinitionVersionId, w.ConnectionId), default)); // the same pin: kept
         var changed = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, Pin(w.DefinitionVersionId, w.ConnectionId, "list_users"), default));
         Assert.Equal("DEFINITION_VERSION_NOT_PUBLISHED", changed.Code); // a changed pin is a new pin
-        var secondTool = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "s2_" + Guid.NewGuid().ToString("N")[..10], "d"), default);
+        var secondTool = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("s2"), "d"), default);
         var deprecated = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(secondTool, Pin(w.DefinitionVersionId, w.ConnectionId), default));
         Assert.Equal("DEFINITION_VERSION_NOT_PUBLISHED", deprecated.Code);
 
@@ -193,7 +197,7 @@ public sealed class DefinitionToolTests
     public async Task DefinitionKeyWithoutAPin_IsRefused_AndTheCapIsBounded()
     {
         var w = await NewWorldAsync();
-        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "k_" + Guid.NewGuid().ToString("N")[..10], "d"), default);
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("k"), "d"), default);
         foreach (var key in new[] { "definition", "Definition", "DEFINITION" })
         {
             var error = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(
@@ -203,7 +207,7 @@ public sealed class DefinitionToolTests
 
         await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, Pin(w.DefinitionVersionId, w.ConnectionId, cap: 0), default));
         await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, Pin(w.DefinitionVersionId, w.ConnectionId, cap: 1001), default));
-        var capped = await w.Maker.Connections.CreateAsync(w.DefinitionId, "cap-" + Guid.NewGuid().ToString("N")[..8], "", Revision(cap: 10), default);
+        var capped = await w.Maker.Connections.CreateAsync(w.DefinitionId, FixedTestData.UniqueName("cap"), "", Revision(cap: 10), default);
         await w.Checker.Connections.ActivateRevisionAsync(capped.RevisionId, (await w.Checker.Connections.GetRevisionAsync(capped.RevisionId, default)).RowVersion, default);
         await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, Pin(w.DefinitionVersionId, capped.ConnectionId, cap: 11), default));
         await w.Author.Tools.SaveDraftVersionAsync(toolId, Pin(w.DefinitionVersionId, capped.ConnectionId, cap: 10), default);
@@ -277,20 +281,35 @@ public sealed class DefinitionToolTests
         }
 
         // a tool that got the name some other way (direct SQL) is refused at publish
-        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "ok_" + Guid.NewGuid().ToString("N")[..10], "d"), default);
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("ok"), "d"), default);
         var versionId = await w.Author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(), default);
+        // A leftover from an earlier run that stopped between the rename and the restore would keep the reserved name taken: clear a draft-only tool of that name first.
+        await ExecAsync(
+            "DELETE v FROM agents.ToolVersions v JOIN agents.Tools t ON t.ToolId = v.ToolId WHERE t.TenantId = @T AND t.Name = N'Read_Artifact' AND v.Status = N'Draft'; " +
+            "DELETE t FROM agents.Tools t WHERE t.TenantId = @T AND t.Name = N'Read_Artifact' AND NOT EXISTS (SELECT 1 FROM agents.ToolVersions x WHERE x.ToolId = t.ToolId);",
+            ("@T", w.TenantId));
+        var original = await TextValueAsync("SELECT Name FROM agents.Tools WHERE ToolId = @T;", ("@T", toolId));
         await ExecAsync("UPDATE agents.Tools SET Name = N'Read_Artifact' WHERE ToolId = @T;", ("@T", toolId));
-        var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => PublishToolAsync(w.Approver, versionId));
-        Assert.Equal("TOOL_NAME_RESERVED", refused.Code);
+        try
+        {
+            var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => PublishToolAsync(w.Approver, versionId));
+            Assert.Equal("TOOL_NAME_RESERVED", refused.Code);
+        }
+        finally
+        {
+            // The reserved name is unique per tenant, so give the tool its own "tst-" name back (it cannot stay Read_Artifact for the next case or the next run).
+            await ExecAsync("UPDATE agents.Tools SET Name = @N WHERE ToolId = @T;", ("@N", original), ("@T", toolId));
+        }
     }
 
     /// <summary>C24: tenant B's author cannot see or pin tenant A's objects through a tool (covered by the same refusal), and the SQL guard refuses a cross-tenant pin written directly.</summary>
     [Fact]
     public async Task CrossTenantPin_IsRefusedByTheServiceAndTheTrigger()
     {
+        await using var secondTenant = await HoldSecondTenantAsync();
         var a = await NewWorldAsync();
-        var b = await NewWorldAsync();
-        var toolId = await b.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "x_" + Guid.NewGuid().ToString("N")[..10], "d"), default);
+        var b = await NewWorldAsync(inTenant: FixedTestData.TestSettings);
+        var toolId = await b.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("x"), "d"), default);
         var error = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => b.Author.Tools.SaveDraftVersionAsync(toolId, Pin(a.DefinitionVersionId, a.ConnectionId), default));
         Assert.Equal("DEFINITION_PIN_INVALID", error.Code);
 

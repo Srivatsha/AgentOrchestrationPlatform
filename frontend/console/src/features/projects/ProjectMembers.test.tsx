@@ -19,6 +19,7 @@ const PERSONAS = [
   { roleId: 'r-admin', name: 'Admin', permissionCodes: [] as string[] },
   { roleId: 'r-author', name: 'Author', permissionCodes: [] as string[] },
   { roleId: 'r-owner', name: 'Project Owner', permissionCodes: [] as string[] },
+  { roleId: 'r-operator', name: 'Operator', permissionCodes: [] as string[] },
 ];
 const DIRECTORY = [
   { userId: 'u1', displayName: 'Ada Lovelace' },
@@ -58,6 +59,12 @@ describe('ProjectMembersTab', () => {
     expect(within(form).queryByRole('option', { name: 'Ada Lovelace' })).not.toBeInTheDocument();
     expect(within(form).getByRole('option', { name: 'Bo Chen' })).toBeInTheDocument();
     expect(within(form).queryByRole('option', { name: 'Admin' })).not.toBeInTheDocument();
+  });
+
+  it('offers the Operator persona in the picker', async () => {
+    renderMembers(new FakeProjectClient([], MEMBERS));
+    const form = await screen.findByRole('form', { name: 'Add a member' });
+    expect(within(form).getByRole('option', { name: 'Operator' })).toBeInTheDocument();
   });
 
   it('adds the chosen user with the chosen persona', async () => {

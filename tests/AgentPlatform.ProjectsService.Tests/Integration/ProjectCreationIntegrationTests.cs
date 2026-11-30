@@ -27,8 +27,8 @@ public sealed class ProjectCreationIntegrationTests
     [Fact]
     public async Task CreateAsync_ComposedOverRealEfProjectStore_PersistsARealRow_ReadableDirectlyViaAdo()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT Create {Guid.NewGuid():N}");
         var callerId = await TestSupport.SeedUserAsync(connection, tenantId, "Create Test Caller");
@@ -47,6 +47,7 @@ public sealed class ProjectCreationIntegrationTests
             NullLogger<ProjectService>.Instance);
 
         var projectId = await service.CreateAsync(projectName, "A real description");
+        TestSupport.TrackProject(connection, projectId);
 
         // Read the real row back directly - never through this component's own reader, so the
         // assertion never trusts the same code path it is verifying.
@@ -68,8 +69,8 @@ public sealed class ProjectCreationIntegrationTests
     [Fact]
     public async Task CreateAsync_DuplicateNameInSameTenant_ThrowsProjectNameAlreadyExistsException_FromTheRealUniqueConstraint()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT CreateDup {Guid.NewGuid():N}");
         var callerId = await TestSupport.SeedUserAsync(connection, tenantId, "Create Dup Caller");
@@ -84,7 +85,7 @@ public sealed class ProjectCreationIntegrationTests
             new FixedCallerContextAccessor(callerId),
             TimeProvider.System,
             NullLogger<ProjectService>.Instance);
-        await serviceFirst.CreateAsync(projectName, "First");
+        TestSupport.TrackProject(connection, await serviceFirst.CreateAsync(projectName, "First"));
 
         // A second, independent DbContext/store/service - mirroring two separate requests, never
         // reusing the first insert's own change-tracked context.

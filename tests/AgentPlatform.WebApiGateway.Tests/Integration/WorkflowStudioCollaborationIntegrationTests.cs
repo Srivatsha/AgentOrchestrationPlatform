@@ -56,15 +56,17 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
         return id;
     }
 
-    /// <summary>Creates a user and makes them a member of the tenant.</summary>
-    private static async Task<Guid> AddMemberAsync(Guid tenantId, string name)
-    {
-        var uid = Guid.NewGuid();
-        await ExecAsync("INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@U, @E, @S, @N);",
-            ("@U", uid), ("@E", $"{uid:N}@collab.tests.local"), ("@S", $"collab-{uid:N}"), ("@N", name));
-        await ExecAsync("INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@T,@U);", ("@T", tenantId), ("@U", uid));
-        return uid;
-    }
+    /// <summary>The display name of the fixed Test Main Admin (the author in these tests).</summary>
+    private const string AdminName = "Test Main Admin";
+
+    /// <summary>The display name of the fixed Test Main Maker (the "other member").</summary>
+    private const string MakerName = "Test Main Maker";
+
+    /// <summary>The display name of the fixed Test Main Maker Two.</summary>
+    private const string MakerTwoName = "Test Main Maker Two";
+
+    /// <summary>The display name of the fixed Test Main Checker (the promoter).</summary>
+    private const string CheckerName = "Test Main Checker";
 
     /// <summary>Builds the controller as a given user, so the identity comes from claims as in production.</summary>
     private static WorkflowStudioCollaborationController Controller(IServiceProvider scoped, Guid userId)
@@ -98,17 +100,17 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
     {
         var (tenant, author) = await TestSupport.CreateTestTenantAsync();
         var wf = await CreateWorkflowAsync(tenant, author);
-        var other = await AddMemberAsync(tenant, "Other Member");
+        var other = FixedTestData.Users.MainMaker;
 
         await TestSupport.RunAsTenantAsync(_root, tenant, async s =>
         {
             var store = s.GetRequiredService<IWorkflowCommentStore>();
             var root = await store.AddAsync(wf, tenant, author, "node-1", null, "  Looks risky  ", CancellationToken.None);
             Assert.Equal("Looks risky", root.Body);
-            Assert.Equal("WebApiGateway Test Author", root.AuthorName);
+            Assert.Equal(AdminName, root.AuthorName);
             var reply = await store.AddAsync(wf, tenant, other, "ignored-node", root.CommentId, "Agreed", CancellationToken.None);
             Assert.Equal("node-1", reply.NodeId);
-            Assert.Equal("Other Member", reply.AuthorName);
+            Assert.Equal(MakerName, reply.AuthorName);
             await store.AddAsync(wf, tenant, author, null, null, "whole workflow", CancellationToken.None);
 
             var list = await store.ListAsync(wf, tenant, CancellationToken.None);
@@ -149,7 +151,7 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
     {
         var (tenant, author) = await TestSupport.CreateTestTenantAsync();
         var wf = await CreateWorkflowAsync(tenant, author);
-        var other = await AddMemberAsync(tenant, "Intruder");
+        var other = FixedTestData.Users.MainMakerTwo;
 
         await TestSupport.RunAsTenantAsync(_root, tenant, async s =>
         {
@@ -181,7 +183,7 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
     public async Task Comments_OtherTenant_Denied()
     {
         var (tenantA, userA) = await TestSupport.CreateTestTenantAsync();
-        var (tenantB, userB) = await TestSupport.CreateTestTenantAsync();
+        var (tenantB, userB) = await TestSupport.CreateOtherTenantAsync();
         var wf = await CreateWorkflowAsync(tenantA, userA);
         Guid commentId = Guid.Empty;
 
@@ -217,7 +219,7 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
     {
         var (tenant, author) = await TestSupport.CreateTestTenantAsync();
         var wf = await CreateWorkflowAsync(tenant, author);
-        var other = await AddMemberAsync(tenant, "Other");
+        var other = FixedTestData.Users.MainMaker;
 
         await TestSupport.RunAsTenantAsync(_root, tenant, async s =>
         {
@@ -240,7 +242,7 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
     public async Task Audit_BuildsFromRealRecords_AndIsTenantScoped()
     {
         var (tenant, author) = await TestSupport.CreateTestTenantAsync();
-        var promoter = await AddMemberAsync(tenant, "Promoter Pat");
+        var promoter = FixedTestData.Users.MainChecker;
         var wf = await CreateWorkflowAsync(tenant, author);
         var v1 = Guid.NewGuid();
         await ExecAsync(@"INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId)
@@ -254,11 +256,11 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
             var events = await s.GetRequiredService<IWorkflowAuditReader>().ListAsync(wf, tenant, CancellationToken.None);
             Assert.Contains(events, e => e.Kind == "WorkflowCreated" && e.ActorId == author);
             Assert.Contains(events, e => e.Kind == "VersionSaved" && e.VersionNumber == 1 && e.ActorId == author);
-            Assert.Contains(events, e => e.Kind == "Promoted" && e.Environment == "Dev" && e.ActorName == "Promoter Pat");
+            Assert.Contains(events, e => e.Kind == "Promoted" && e.Environment == "Dev" && e.ActorName == CheckerName);
             Assert.Equal(events.OrderByDescending(e => e.At).Select(e => e.Kind), events.Select(e => e.Kind));
         });
 
-        var (tenantB, _) = await TestSupport.CreateTestTenantAsync();
+        var (tenantB, _) = await TestSupport.CreateOtherTenantAsync();
         await TestSupport.RunAsTenantAsync(_root, tenantB, async s =>
             await Assert.ThrowsAsync<StudioWorkflowNotFoundException>(() => s.GetRequiredService<IWorkflowAuditReader>().ListAsync(wf, tenantB, CancellationToken.None)));
     }
@@ -268,15 +270,14 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
     public async Task Directory_IsTenantScoped()
     {
         var (tenantA, _) = await TestSupport.CreateTestTenantAsync();
-        var (tenantB, _) = await TestSupport.CreateTestTenantAsync();
-        var a = await AddMemberAsync(tenantA, "Alice Alpha");
-        var b = await AddMemberAsync(tenantB, "Bob Beta");
+        var (tenantB, b) = await TestSupport.CreateOtherTenantAsync();
+        var a = FixedTestData.Users.MainMaker;
 
         await TestSupport.RunAsTenantAsync(_root, tenantA, async s =>
         {
             var ok = Assert.IsType<OkObjectResult>(await Controller(s, a).Members(CancellationToken.None));
             var members = Assert.IsAssignableFrom<IReadOnlyList<TenantMemberDto>>(ok.Value);
-            Assert.Contains(members, m => m.UserId == a && m.DisplayName == "Alice Alpha");
+            Assert.Contains(members, m => m.UserId == a && m.DisplayName == MakerName);
             Assert.DoesNotContain(members, m => m.UserId == b);
         });
     }

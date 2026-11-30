@@ -22,16 +22,28 @@ public sealed class RunOperationsRealImplementationTests : IAsyncLifetime
     private ServiceProvider _root = null!;
     private Guid _tenantId;
     private Guid _userId;
+    private readonly List<Guid> _seededRuns = new();
 
-    /// <summary>Builds the production container and a throwaway tenant and user.</summary>
+    /// <summary>Builds the production container and uses the fixed Test Main tenant and Admin user.</summary>
     public async Task InitializeAsync()
     {
         _root = TestSupport.BuildServiceProvider();
         (_tenantId, _userId) = await TestSupport.CreateTestTenantAsync();
     }
 
-    /// <inheritdoc />
-    public async Task DisposeAsync() => await _root.DisposeAsync();
+    /// <summary>Marks every run this test seeded as Cancelled (so none stays active against a shared tenant's run quota), then disposes the container.</summary>
+    /// <remarks>Steps: 1. Set each seeded run that is still non-terminal to Cancelled (rows stay; nothing is deleted). 2. Dispose the container.</remarks>
+    public async Task DisposeAsync()
+    {
+        foreach (var runId in _seededRuns)
+        {
+            await ExecAsync(
+                "UPDATE execution.RunHistory SET Status = 'Cancelled', CompletedAt = SYSUTCDATETIME() WHERE RunId = @R AND Status NOT IN ('Completed', 'Failed', 'Cancelled');",
+                ("@R", runId));
+        }
+
+        await _root.DisposeAsync();
+    }
 
     private static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
     {
@@ -74,9 +86,10 @@ public sealed class RunOperationsRealImplementationTests : IAsyncLifetime
         return (workflowId, versionId);
     }
 
-    private static async Task<Guid> SeedRunAsync(Guid tenantId, Guid versionId, string status, string? input = null)
+    private async Task<Guid> SeedRunAsync(Guid tenantId, Guid versionId, string status, string? input = null)
     {
         var runId = Guid.NewGuid();
+        _seededRuns.Add(runId);
         await ExecAsync(@"
             INSERT INTO execution.RunHistory (RunId, TenantId, WorkflowVersionId, TriggerId, Status, DtfInstanceId, StartedAt, CompletedAt)
             VALUES (@R, @T, @V, NULL, @S, @R_s, SYSUTCDATETIME(), NULL);
@@ -182,7 +195,7 @@ public sealed class RunOperationsRealImplementationTests : IAsyncLifetime
     [Fact]
     public async Task Canceller_OtherTenantsRun_IsNotFound()
     {
-        var (otherTenant, otherUser) = await TestSupport.CreateTestTenantAsync();
+        var (otherTenant, otherUser) = await TestSupport.CreateOtherTenantAsync();
         var (_, versionId) = await SeedWorkflowAsync(otherTenant, "Other tenant cancel");
         var runId = await SeedRunAsync(otherTenant, versionId, "Running");
 
@@ -228,12 +241,12 @@ public sealed class RunOperationsRealImplementationTests : IAsyncLifetime
         Assert.StartsWith("Listed ", role.WorkflowName);
         Assert.Equal(runId, role.RunId);
         Assert.Equal("user", views[1].AssigneeKind);
-        Assert.Equal("WebApiGateway Test Author", views[1].Assignee);
+        Assert.Equal("Test Main Admin", views[1].Assignee);
         var resolved = views[2];
         Assert.Equal("other-node", resolved.NodeName);
         Assert.Equal("Resolved", resolved.Status);
         Assert.Equal(_userId, resolved.ResolvedBy);
-        Assert.Equal("WebApiGateway Test Author", resolved.ResolvedByName);
+        Assert.Equal("Test Main Admin", resolved.ResolvedByName);
         Assert.Equal("Approved", resolved.Decision);
         Assert.Equal("ok", resolved.Comment);
     }
@@ -242,7 +255,7 @@ public sealed class RunOperationsRealImplementationTests : IAsyncLifetime
     [Fact]
     public async Task ListReader_IsTenantScoped_AndIgnoresUnknownIds()
     {
-        var (otherTenant, _) = await TestSupport.CreateTestTenantAsync();
+        var (otherTenant, _) = await TestSupport.CreateOtherTenantAsync();
         var (_, otherVersion) = await SeedWorkflowAsync(otherTenant, "Other tenant listed");
         var otherRun = await SeedRunAsync(otherTenant, otherVersion, "Running");
         var otherTask = Guid.NewGuid();

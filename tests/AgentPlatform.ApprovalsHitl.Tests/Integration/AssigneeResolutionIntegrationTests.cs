@@ -32,14 +32,17 @@ public sealed class AssigneeResolutionIntegrationFixture : IAsyncLifetime
     /// <summary>A real user in <see cref="TenantId"/> who does NOT hold the "Approver" role.</summary>
     public Guid NonApproverUserId { get; private set; }
 
+    private IAsyncDisposable _hold = null!;
+
     /// <inheritdoc />
     public async Task InitializeAsync()
     {
+        _hold = await TestSupport.HoldTenantsAsync(withOther: true);
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
 
-        TenantId = await TestSupport.SeedTenantAsync(connection, $"ApprovalsHitl IT AssigneeRes {Guid.NewGuid():N}");
-        OtherTenantId = await TestSupport.SeedTenantAsync(connection, $"ApprovalsHitl IT AssigneeResOther {Guid.NewGuid():N}");
+        TenantId = await TestSupport.SeedTenantAsync(connection, "AssigneeRes");
+        OtherTenantId = await TestSupport.SeedOtherTenantAsync(connection);
 
         ApproverUserId = await TestSupport.SeedUserAsync(connection, TenantId, "Real Approver");
         await TestSupport.GrantRoleAsync(connection, TenantId, ApproverUserId, "Approver");
@@ -47,8 +50,8 @@ public sealed class AssigneeResolutionIntegrationFixture : IAsyncLifetime
         NonApproverUserId = await TestSupport.SeedUserAsync(connection, TenantId, "Real Non-Approver");
     }
 
-    /// <inheritdoc />
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the tenant hold (its reset removes the persona grant made here).</summary>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
 }
 
 /// <summary>Real-database tests for <see cref="EfAssigneeResolutionService"/>.</summary>
@@ -73,7 +76,7 @@ public sealed class AssigneeResolutionIntegrationTests : IClassFixture<AssigneeR
 
         var match = Assert.Single(resolved);
         Assert.Equal(_fixture.ApproverUserId, match.UserId.Value);
-        Assert.Contains("@example.com", match.Email);
+        Assert.Equal("fixed-settings-approver@test.agentplatform.local", match.Email); // the fixed user's real address (FixedTestData.sql: fixed-<slug>@test.agentplatform.local)
     }
 
     /// <summary>A "role:Approver" rule scoped to a DIFFERENT tenant (that the same user is not a member of) resolves to nobody - role membership is genuinely per-tenant, not global.</summary>

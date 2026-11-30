@@ -37,21 +37,24 @@ public sealed class ApprovalTaskStoreIntegrationFixture : IAsyncLifetime
     /// <summary>A real run under <see cref="TenantAId"/>.</summary>
     public Guid RunIdUnderTenantA { get; private set; }
 
+    private IAsyncDisposable _hold = null!;
+
     /// <inheritdoc />
     public async Task InitializeAsync()
     {
+        _hold = await TestSupport.HoldTenantsAsync(withOther: true);
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
 
-        TenantAId = await TestSupport.SeedTenantAsync(connection, $"ApprovalsHitl IT TenantA {Guid.NewGuid():N}");
-        TenantBId = await TestSupport.SeedTenantAsync(connection, $"ApprovalsHitl IT TenantB {Guid.NewGuid():N}");
+        TenantAId = await TestSupport.SeedTenantAsync(connection, "TenantA");
+        TenantBId = await TestSupport.SeedOtherTenantAsync(connection);
 
         var workflowVersionId = await TestSupport.SeedWorkflowVersionAsync(connection, TenantAId, $"ApprovalsHitl IT Workflow {Guid.NewGuid():N}");
         RunIdUnderTenantA = await TestSupport.SeedRunHistoryAsync(connection, TenantAId, workflowVersionId);
     }
 
-    /// <inheritdoc />
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the tenant hold, which purges the workflow, run and approval rows the fixture and its tests made.</summary>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
 }
 
 /// <summary>Real-database tests for <see cref="EfApprovalTaskStore"/>.</summary>

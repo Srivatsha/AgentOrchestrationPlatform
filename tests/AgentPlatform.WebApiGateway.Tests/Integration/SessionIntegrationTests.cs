@@ -89,7 +89,7 @@ public sealed class SessionIntegrationTests : IClassFixture<SessionIntegrationTe
     /// <summary>
     /// The core happy path and the core security guarantee in one test: a signed-in caller gets
     /// back THEIR OWN real tenant name and display name - the exact real
-    /// tenancy.Tenants.Name/tenancy.Users.DisplayName rows TestSupport.CreateTestTenantAsync seeds
+    /// tenancy.Tenants.Name/tenancy.Users.DisplayName rows of the fixed Test Main tenant and Admin user (FixedTestData.sql)
     /// - never a raw GUID, and never another identity's data.
     /// </summary>
     [Fact]
@@ -104,8 +104,8 @@ public sealed class SessionIntegrationTests : IClassFixture<SessionIntegrationTe
 
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<SessionProfileHttpResponse>();
-        Assert.Equal($"WebApiGatewayTests {tenantId:N}", body!.TenantName);
-        Assert.Equal("WebApiGateway Test Author", body.UserDisplayName);
+        Assert.Equal("Test Main", body!.TenantName);
+        Assert.Equal("Test Main Admin", body.UserDisplayName);
     }
 
     /// <summary>
@@ -119,7 +119,7 @@ public sealed class SessionIntegrationTests : IClassFixture<SessionIntegrationTe
     public async Task Me_TwoDifferentRealIdentities_EachSeesOnlyItsOwnData_NeverTheOthers()
     {
         var (tenantA, userA) = await TestSupport.CreateTestTenantAsync();
-        var (tenantB, userB) = await TestSupport.CreateTestTenantAsync();
+        var (tenantB, userB) = await TestSupport.CreateOtherTenantAsync();
 
         var client = _factory.CreateClient();
 
@@ -135,8 +135,8 @@ public sealed class SessionIntegrationTests : IClassFixture<SessionIntegrationTe
         responseB.EnsureSuccessStatusCode();
         var bodyB = await responseB.Content.ReadFromJsonAsync<SessionProfileHttpResponse>();
 
-        Assert.Equal($"WebApiGatewayTests {tenantA:N}", bodyA!.TenantName);
-        Assert.Equal($"WebApiGatewayTests {tenantB:N}", bodyB!.TenantName);
+        Assert.Equal("Test Main", bodyA!.TenantName);
+        Assert.Equal("Acme Corp", bodyB!.TenantName);
         Assert.NotEqual(bodyA.TenantName, bodyB.TenantName);
     }
 
@@ -155,7 +155,7 @@ public sealed class SessionIntegrationTests : IClassFixture<SessionIntegrationTe
 
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<SessionProfileHttpResponse>();
-        Assert.Equal($"WebApiGatewayTests {tenantId:N}", body!.TenantName);
+        Assert.Equal("Test Main", body!.TenantName);
         Assert.Null(body.UserDisplayName);
     }
 }

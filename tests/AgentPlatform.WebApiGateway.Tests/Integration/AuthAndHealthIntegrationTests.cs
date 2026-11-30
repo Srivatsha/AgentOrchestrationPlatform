@@ -26,10 +26,20 @@ using Xunit;
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
 
 /// <summary>End-to-end HTTP tests against a real, running Web API Gateway host - see this file's own header.</summary>
-public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>
+public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>, IAsyncLifetime
 {
     /// <summary>The shared, real-host factory this test class's cases run against.</summary>
     private readonly GatewayFactory _factory;
+
+    /// <summary>Tracks the workflows this class starts runs of, so each test's runs are cancelled when it ends (no worker serves the test host).</summary>
+    private readonly TestSupport.RunCleanup _runCleanup = new();
+
+    /// <summary>Nothing to arrange before a test.</summary>
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    /// <summary>Cancels the runs the test just finished started, so they do not stay Running against Test Main's quota.</summary>
+    /// <remarks>Steps: 1. Cancel the open runs of the tracked workflows through <see cref="TestSupport.RunCleanup"/>.</remarks>
+    public Task DisposeAsync() => _runCleanup.CancelAsync();
 
     /// <summary>Creates the test class over the shared <see cref="GatewayFactory"/> xUnit provides once per test class.</summary>
     /// <param name="factory">The real, running host to send HTTP requests against.</param>
@@ -142,7 +152,7 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
     /// <returns>The new workflow's id.</returns>
     private async Task<Guid> SeedAndPromoteWorkflowAsync(Guid tenantId, Guid authorUserId)
     {
-        var workflowId = Guid.NewGuid();
+        var workflowId = _runCleanup.Track(Guid.NewGuid());
 
         // Seeding + real promotion needs the ambient tenant populated (SaveDraftAsync/
         // GetPromotedGraphAsync's own tenant-filtered queries would otherwise throw
@@ -156,7 +166,7 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
             {
                 WorkflowId = workflowId,
                 TenantId = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(tenantId),
-                Name = "HTTP test workflow",
+                Name = $"HTTP test workflow {workflowId:N}",
                 CreatedBy = authorUserId,
                 CreatedAt = DateTime.UtcNow
             });
@@ -173,19 +183,9 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
                 new AgentPlatform.WorkflowRegistry.Domain.ValueObjects.UserId(authorUserId));
 
             // Maker-checker requires a real, different approver user - registry.PromotionHistory.
-            // PerformedBy is a real FK to tenancy.Users, so a bare Guid.NewGuid() (never inserted)
-            // would fail the insert, exactly as a first version of this test did before this fix.
-            var approverUserId = Guid.NewGuid();
-            await using (var connection = new Microsoft.Data.SqlClient.SqlConnection(TestSupport.ConnectionString))
-            {
-                await connection.OpenAsync();
-                await using var command = connection.CreateCommand();
-                command.CommandText = "INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@Id, @Email, @Sub, 'HTTP Test Approver');";
-                command.Parameters.AddWithValue("@Id", approverUserId);
-                command.Parameters.AddWithValue("@Email", $"{approverUserId:N}@webapigateway.tests.local");
-                command.Parameters.AddWithValue("@Sub", $"webapigateway-http-test-approver-{approverUserId:N}");
-                await command.ExecuteNonQueryAsync();
-            }
+            // PerformedBy is a real FK to tenancy.Users, so the fixed Test Main Checker is the approver
+            // (no user is inserted by the test).
+            var approverUserId = FixedTestData.Users.MainChecker;
 
             var promotionService = scoped.GetRequiredService<AgentPlatform.WorkflowRegistry.Application.Interfaces.IPromotionService>();
             await promotionService.PromoteAsync(versionId, AgentPlatform.WorkflowRegistry.Domain.ValueObjects.EnvironmentName.Dev, new AgentPlatform.WorkflowRegistry.Domain.ValueObjects.UserId(approverUserId));
@@ -304,7 +304,7 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
     {
         var (tenantId, authorUserId) = await TestSupport.CreateTenantWithPersonaAsync("Author");
         var workflowId = await SeedAndPromoteWorkflowAsync(tenantId, authorUserId);
-        var (otherTenantId, otherUserId) = await TestSupport.CreateTenantWithPersonaAsync("Author");
+        var (otherTenantId, otherUserId) = await TestSupport.CreateOtherTenantAsync();
 
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await IssueTokenAsync(client, authorUserId, tenantId));

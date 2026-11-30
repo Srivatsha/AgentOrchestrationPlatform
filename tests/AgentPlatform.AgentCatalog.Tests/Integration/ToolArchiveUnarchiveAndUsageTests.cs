@@ -6,7 +6,7 @@
 //     agent version pinning the tool can be saved and published again;
 //   * the opt-in list returns archived tools with their archivedAt, the default list never does;
 //   * where used for a tool: the agent versions that pin its versions, tenant-scoped.
-// Each test uses a throwaway tenant and users.
+// Each test works in the fixed Test Main tenant (Acme Corp as the foreign tenant) with fixed users and uniquely named "tst-" tools.
 
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
@@ -21,18 +21,19 @@ public sealed class ToolArchiveUnarchiveAndUsageTests
     private static readonly string[] OwnerCodes = { "agents.view", "agents.manage", "agents.publish", "tools.manage", "tools.publish" };
     private static readonly string[] ViewerCodes = { "agents.view" };
 
-    /// <summary>A tenant with an Admin, a Project Owner, an Author, an Approver and a Viewer.</summary>
+    /// <summary>The fixed Test Main tenant (or Acme Corp when <paramref name="foreign"/>) with an Admin, a Project Owner, an Author, an Approver and a Viewer, all fixed users.</summary>
+    /// <param name="foreign">True for the foreign tenant, which these tests only create drafts in (removed by id when the test process ends).</param>
     /// <returns>The tenant id and the five actors.</returns>
-    private static async Task<(Guid TenantId, Actor Admin, Actor Owner, Actor Author, Actor Approver, Actor Viewer)> NewTenantAsync()
+    private static async Task<(Guid TenantId, Actor Admin, Actor Owner, Actor Author, Actor Approver, Actor Viewer)> NewTenantAsync(bool foreign = false)
     {
-        var tenantId = await CreateTenantAsync();
+        var tenantId = foreign ? await OtherTenantAsync() : await MainTenantAsync();
         return (
             tenantId,
-            ActAs(tenantId, await CreateUserAsync(), AdminCodes),
-            ActAs(tenantId, await CreateUserAsync(), OwnerCodes),
-            ActAs(tenantId, await CreateUserAsync(), AuthorCodes),
-            ActAs(tenantId, await CreateUserAsync(), ApproverCodes),
-            ActAs(tenantId, await CreateUserAsync(), ViewerCodes));
+            ActAs(tenantId, UserFor(tenantId, 0), AdminCodes),
+            ActAs(tenantId, UserFor(tenantId, 1), OwnerCodes),
+            ActAs(tenantId, UserFor(tenantId, 2), AuthorCodes),
+            ActAs(tenantId, UserFor(tenantId, 3), ApproverCodes),
+            ActAs(tenantId, UserFor(tenantId, 4), ViewerCodes));
     }
 
     /// <summary>Reads a tool's ArchivedAt as seconds since 2000, or -1 when null.</summary>
@@ -80,7 +81,7 @@ public sealed class ToolArchiveUnarchiveAndUsageTests
     public async Task Unarchive_IsIdempotent_AndMissingOrForeignIsNotFound()
     {
         var (_, admin, _, author, _, _) = await NewTenantAsync();
-        var (_, otherAdmin, _, _, _, _) = await NewTenantAsync();
+        var (_, otherAdmin, _, _, _, _) = await NewTenantAsync(foreign: true);
         var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, UniqueToolName(), "d"), default);
 
         await admin.Tools.UnarchiveToolAsync(toolId, default);
@@ -105,7 +106,7 @@ public sealed class ToolArchiveUnarchiveAndUsageTests
         var (tenantId, admin, _, author, approver, _) = await NewTenantAsync();
         var toolVersion = await PublishedToolVersionAsync(author, UniqueToolName());
         var before = (await author.ToolReader.GetVersionsAsync(tenantId, new[] { toolVersion }, default)).Single();
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "Restore " + Guid.NewGuid().ToString("N")[..6], "d"), default);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("Restore"), "d"), default);
         await admin.Tools.ArchiveToolAsync(before.ToolId, default);
         await Assert.ThrowsAsync<AgentCatalogValidationException>(() => author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default));
 
@@ -124,7 +125,7 @@ public sealed class ToolArchiveUnarchiveAndUsageTests
     public async Task ListIncludingArchived_ReturnsArchivedTools_WithArchivedAt_AndTheDefaultListDoesNot()
     {
         var (tenantId, admin, _, author, _, _) = await NewTenantAsync();
-        var (otherTenant, _, _, otherAuthor, _, _) = await NewTenantAsync();
+        var (otherTenant, _, _, otherAuthor, _, _) = await NewTenantAsync(foreign: true);
         var active = await author.Tools.CreateToolAsync(new CreateToolRequest(null, UniqueToolName(), "d"), default);
         var archived = await author.Tools.CreateToolAsync(new CreateToolRequest(null, UniqueToolName(), "d"), default);
         var foreign = await otherAuthor.Tools.CreateToolAsync(new CreateToolRequest(null, UniqueToolName(), "d"), default);
@@ -134,15 +135,19 @@ public sealed class ToolArchiveUnarchiveAndUsageTests
         var all = await author.ToolReader.ListAsync(tenantId, null, true, default);
         var notArchived = await author.ToolReader.ListAsync(tenantId, null, false, default);
 
-        Assert.Equal(new[] { active }, normal.Select(t => t.ToolId));
-        Assert.Equal(new[] { active }, notArchived.Select(t => t.ToolId));
-        Assert.Equal(new[] { active, archived }.OrderBy(i => i), all.Select(t => t.ToolId).OrderBy(i => i));
+        // The tenant is shared with other tests, so every list is read through this test's own two tools.
+        var own = new[] { active, archived };
+        Assert.Equal(new[] { active }, normal.Select(t => t.ToolId).Where(own.Contains));
+        Assert.Equal(new[] { active }, notArchived.Select(t => t.ToolId).Where(own.Contains));
+        Assert.Equal(new[] { active, archived }.OrderBy(i => i), all.Select(t => t.ToolId).Where(own.Contains).OrderBy(i => i));
         Assert.DoesNotContain(all, t => t.ToolId == foreign);
         var archivedRow = all.Single(t => t.ToolId == archived);
         Assert.True(archivedRow.IsArchived);
         Assert.NotNull(archivedRow.ArchivedAt);
         Assert.False(all.Single(t => t.ToolId == active).IsArchived);
-        Assert.Equal(new[] { foreign }, (await otherAuthor.ToolReader.ListAsync(otherTenant, null, true, default)).Select(t => t.ToolId));
+        var foreignList = (await otherAuthor.ToolReader.ListAsync(otherTenant, null, true, default)).Select(t => t.ToolId).ToList();
+        Assert.Contains(foreign, foreignList);
+        Assert.Empty(foreignList.Intersect(own));
     }
 
     /// <summary>Where used for a tool lists the agent versions that pin its versions, and never another tenant's.</summary>
@@ -150,10 +155,10 @@ public sealed class ToolArchiveUnarchiveAndUsageTests
     public async Task ToolUsage_ListsPinningAgentVersions_TenantScoped()
     {
         var (tenantId, _, _, author, approver, _) = await NewTenantAsync();
-        var (otherTenant, _, _, otherAuthor, _, _) = await NewTenantAsync();
+        var (otherTenant, _, _, otherAuthor, _, _) = await NewTenantAsync(foreign: true);
         var toolVersion = await PublishedToolVersionAsync(author, UniqueToolName());
         var toolId = (await author.ToolReader.GetVersionsAsync(tenantId, new[] { toolVersion }, default)).Single().ToolId;
-        var agentName = "Uses " + Guid.NewGuid().ToString("N")[..6];
+        var agentName = FixedTestData.UniqueName("Uses");
         var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, agentName, "d"), default);
         var agentVersion = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default);
         var unused = await PublishedToolVersionAsync(author, UniqueToolName());
@@ -176,18 +181,18 @@ public sealed class ToolArchiveUnarchiveAndUsageTests
     {
         var (tenantId, admin, _, author, _, _) = await NewTenantAsync();
         var projectId = await CreateProjectAsync(tenantId, author.UserId);
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(projectId, "Hub " + Guid.NewGuid().ToString("N")[..6], "d"), default);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(projectId, FixedTestData.UniqueName("Hub"), "d"), default);
         var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(projectId, UniqueToolName(), "d"), default);
 
         var agent = (await author.AgentReader.GetAgentAsync(tenantId, agentId, default))!.Agent;
         var tool = (await author.ToolReader.GetToolAsync(tenantId, toolId, default))!.Tool;
 
         Assert.Equal(projectId, agent.ProjectId);
-        Assert.Equal($"proj-{projectId:N}", agent.ProjectName);
-        Assert.Equal("AgentCatalog Test User", agent.OwnerDisplayName);
+        Assert.Equal(await ProjectNameAsync(projectId), agent.ProjectName);
+        Assert.Equal(await DisplayNameAsync(author.UserId), agent.OwnerDisplayName);
         Assert.Equal(author.UserId, agent.OwnerUserId);
         Assert.False(agent.IsArchived);
-        Assert.Equal($"proj-{projectId:N}", tool.ProjectName);
+        Assert.Equal(await ProjectNameAsync(projectId), tool.ProjectName);
         Assert.False(tool.IsArchived);
 
         await admin.Tools.ArchiveToolAsync(toolId, default);

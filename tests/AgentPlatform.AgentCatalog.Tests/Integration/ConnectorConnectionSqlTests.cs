@@ -89,7 +89,7 @@ public sealed class ConnectorConnectionSqlTests
     {
         var f = await NewFixtureAsync();
         var (_, _, r) = await ConnectionWithActiveAsync(f);
-        var error = await FailsAsync($"UPDATE connectors.ConnectionRevisions SET {setClause} WHERE RevisionId = @R;", ("@R", r), ("@Other", await CreateUserAsync()));
+        var error = await FailsAsync($"UPDATE connectors.ConnectionRevisions SET {setClause} WHERE RevisionId = @R;", ("@R", r), ("@Other", FixedUser(6)));
         Assert.Equal(50363, error.Number);
     }
 
@@ -201,7 +201,8 @@ COMMIT;",
         var draft = await NewRevisionAsync(f.TenantId, c, f.Maker, number: 2);
         Assert.Equal(50362, (await FailsAsync("UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @C;", ("@R", draft), ("@C", c))).Number);
 
-        var (_, _, foreign) = await ConnectionWithActiveAsync(await NewFixtureAsync());
+        await using var secondTenant = await HoldSecondTenantAsync();
+        var (_, _, foreign) = await ConnectionWithActiveAsync(await NewFixtureAsync(FixedTestData.TestSettings));
         Assert.Equal(547, (await FailsAsync("UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @C;", ("@R", foreign), ("@C", c))).Number);
     }
 
@@ -238,7 +239,7 @@ COMMIT;",
         Assert.Equal(50361, (await FailsAsync("UPDATE connectors.Connections SET DefinitionId = @D WHERE ConnectionId = @C;", ("@D", other), ("@C", c))).Number);
         Assert.Equal(50361, (await FailsAsync("UPDATE connectors.Connections SET CreatedBy = @U WHERE ConnectionId = @C;", ("@U", f.Checker), ("@C", c))).Number);
 
-        await ExecAsync("UPDATE connectors.Connections SET Name = N'renamed', Description = N'd', ArchivedAt = SYSUTCDATETIME(), ArchivedBy = @U WHERE ConnectionId = @C;", ("@U", f.Checker), ("@C", c));
+        await ExecAsync("UPDATE connectors.Connections SET Name = @N, Description = N'd', ArchivedAt = SYSUTCDATETIME(), ArchivedBy = @U WHERE ConnectionId = @C;", ("@N", FixedTestData.UniqueName("renamed")), ("@U", f.Checker), ("@C", c));
         Assert.Equal(d.ToString(), await ScalarTextAsync("SELECT CONVERT(NVARCHAR(36), DefinitionId) FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", c)), ignoreCase: true);
     }
 
@@ -247,7 +248,7 @@ COMMIT;",
     public async Task D4_UniqueNameAndCompositeTenantFks()
     {
         var a = await NewFixtureAsync();
-        var b = await NewFixtureAsync();
+        var b = await NewFixtureAsync(FixedTestData.AcmeCorp);
         var defA = await NewDefinitionAsync(a.TenantId, a.Maker);
         var c = await NewConnectionAsync(a.TenantId, defA, a.Maker);
         var name = await ScalarTextAsync("SELECT Name FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", c));
@@ -384,7 +385,8 @@ COMMIT;",
         var wrongRevision = await Assert.ThrowsAsync<SqlException>(() => NewTestAsync(f, c, otherRevision));
         Assert.Equal(547, wrongRevision.Number);
 
-        var other = await NewFixtureAsync();
+        await using var secondTenant = await HoldSecondTenantAsync();
+        var other = await NewFixtureAsync(FixedTestData.TestSettings);
         var (_, c2, r2) = await ConnectionWithDraftAsync(other);
         var wrongTenant = await Assert.ThrowsAsync<SqlException>(() => NewTestAsync(f, c2, r2));
         Assert.Equal(547, wrongTenant.Number);

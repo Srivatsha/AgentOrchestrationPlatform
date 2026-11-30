@@ -116,13 +116,16 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
         }
     }
 
-    /// <summary>Seeds two tenants, an approver, a second approver, a viewer, and a foreign approver; creates the private task hub.</summary>
+    private IAsyncDisposable _hold = null!;
+
+    /// <summary>Holds Test Settings and Test Isolation and seeds an approver, a second approver, a viewer, an admin and a foreign approver; creates the private task hub.</summary>
     public async Task InitializeAsync()
     {
+        _hold = await TestSupport.HoldTenantsAsync(withOther: true);
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
-        _tenantId = await TestSupport.SeedTenantAsync(connection, $"ApprovalsApi IT {Guid.NewGuid():N}");
-        _otherTenantId = await TestSupport.SeedTenantAsync(connection, $"ApprovalsApi IT other {Guid.NewGuid():N}");
+        _tenantId = await TestSupport.SeedTenantAsync(connection, "ApprovalsApi");
+        _otherTenantId = await TestSupport.SeedOtherTenantAsync(connection);
         _workflowVersionId = await TestSupport.SeedWorkflowVersionAsync(connection, _tenantId, $"ApprovalsApi IT Workflow {Guid.NewGuid():N}");
         _approverId = await TestSupport.SeedUserAsync(connection, _tenantId, "Api Approver");
         _otherApproverId = await TestSupport.SeedUserAsync(connection, _tenantId, "Api Approver Two");
@@ -139,8 +142,8 @@ public sealed class ApprovalsApiIntegrationTests : IClassFixture<ApprovalsApiInt
             .CreateIfNotExistsAsync();
     }
 
-    /// <inheritdoc />
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the tenant holds, which purge the runs and tasks the test made.</summary>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
 
     private static string Mint(string key, string issuer, string audience, Guid tenantId, string subject, params Claim[] extra)
     {

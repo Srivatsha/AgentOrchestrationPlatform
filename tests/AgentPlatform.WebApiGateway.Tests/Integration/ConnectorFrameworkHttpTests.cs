@@ -6,6 +6,9 @@
 // same problem body for a foreign id and a random id), the 413 limit of the import routes, the shape of validation errors (masked paths,
 // no secret text in any body), and the C27 rule that the Platform API host holds no data-source client. Routes() feeds the route
 // enumeration test, which proves every policy route has a matrix entry.
+// Queue step 16: every test holds the fixed Test Settings tenant through HeldTenants (InitializeAsync and DisposeAsync; the tenant isolation test also takes Test Isolation as tenant B, after Settings):
+// the tests count the tenant's definitions and read its audit trail, and the second Admin is the fixed Maker+Checker user granted the Admin persona. Definition keys and connection names carry the
+// "tst-" prefix (published definition versions and active connections are immutable and stay behind).
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -34,6 +37,7 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
     private static readonly string[] NotAdminOrApprover = { "Project Owner", "Author", "Viewer", PersonaTenant.None };
 
     private readonly WebApplicationFactory<Program> _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _tenant = null!;
 
     /// <summary>Creates the class over the shared real host.</summary>
@@ -41,10 +45,14 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
     public ConnectorFrameworkHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
     /// <summary>Seeds the tenant with one user per persona.</summary>
-    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
+    public async Task InitializeAsync()
+    {
+        _held = await HeldTenants.AcquireAsync();
+        _tenant = _held.Tenant;
+    }
 
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     /// <summary>Every connector authoring route: method, path ({RANDOM} tokens), personas admitted, personas refused.</summary>
     public static IEnumerable<object[]> Routes()
@@ -186,7 +194,7 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
 
     private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) => JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
 
-    private static string Key() => "k" + Guid.NewGuid().ToString("N")[..14];
+    private static string Key() => FixedTestData.UniqueName("k");
 
     private static HttpRequestMessage WithIfMatch(HttpMethod method, string url, string? etag, object? body = null)
     {
@@ -208,7 +216,7 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
     [Fact]
     public async Task DefinitionAndConnectionFlow_EndToEnd()
     {
-        var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
+        var second = await _held.SecondAsync("Admin");
         using var maker = await ClientForAsync(_tenant, _tenant.Users["Admin"]);
         using var checker = await ClientForAsync(_tenant, second);
 
@@ -246,11 +254,11 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
 
         // connections: a base URL refused by a fixed protection (a cloud metadata address; there is no host list) is a 400 with coded errors; a good one creates a draft
         // revision a second person activates
-        var bad = await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = "c-" + Key(), baseUrl = "https://169.254.169.254/", parameters = new { region = "eu" } });
+        var bad = await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = Key(), baseUrl = "https://169.254.169.254/", parameters = new { region = "eu" } });
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
         Assert.Equal("BASE_URL_PRIVATE_ADDRESS", (await JsonAsync(bad)).GetProperty("errors")[0].GetProperty("code").GetString());
 
-        var connection = await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = "c-" + Key(), description = "d", baseUrl = $"https://{AllowedHost}/v1", parameters = new { region = "eu" }, credentialTargetType = "HttpApi", credentialScopeName = "invoke", maxRecordsPerCall = 200 });
+        var connection = await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = Key(), description = "d", baseUrl = $"https://{AllowedHost}/v1", parameters = new { region = "eu" }, credentialTargetType = "HttpApi", credentialScopeName = "invoke", maxRecordsPerCall = 200 });
         Assert.Equal(HttpStatusCode.Created, connection.StatusCode);
         var connectionBody = await JsonAsync(connection);
         var connectionId = connectionBody.GetProperty("connectionId").GetGuid();
@@ -267,7 +275,7 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
         Assert.Equal(revisionId, detail.GetProperty("connection").GetProperty("activeRevisionId").GetGuid());
 
         // C18 (a): a PUT cannot change the base URL (the field is not part of the request)
-        var rename = await maker.PutAsJsonAsync($"/api/v1/connections/{connectionId}", new { name = "renamed-" + Key(), description = "x", baseUrl = "https://evil.example.org/" });
+        var rename = await maker.PutAsJsonAsync($"/api/v1/connections/{connectionId}", new { name = Key(), description = "x", baseUrl = "https://evil.example.org/" });
         Assert.Equal(HttpStatusCode.NoContent, rename.StatusCode);
         var after = await JsonAsync(await checker.GetAsync($"/api/v1/connections/{connectionId}"));
         Assert.Equal($"https://{AllowedHost}/v1", after.GetProperty("revisions")[0].GetProperty("baseUrl").GetString());
@@ -307,13 +315,14 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
     [Fact]
     public async Task TenantIsolation_ForeignIdsLookLikeRandomIds()
     {
-        var tenantB = await PersonaTenant.CreateAsync();
+        await using var isolation = await TestSupport.IsolationLock.AcquireAsync(); // lock order: Settings (held by the class), then Isolation
+        var tenantB = await PersonaTenant.CreateIsolationAsync();
         using var adminA = await ClientForAsync(_tenant, _tenant.Users["Admin"]);
         using var adminB = await ClientForAsync(tenantB, tenantB.Users["Admin"]);
         var created = await JsonAsync(await adminA.PostAsJsonAsync("/api/v1/connector-definitions", new { key = Key(), engine = "HttpApi", provider = "generic", displayName = "A", iconKey = "http", manifest = JsonDocument.Parse(Manifest()).RootElement }));
         var definitionId = created.GetProperty("definitionId").GetGuid();
         var versionId = created.GetProperty("definitionVersionId").GetGuid();
-        var connection = await JsonAsync(await adminA.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = "a-" + Key(), baseUrl = $"https://{AllowedHost}/v1", parameters = new { region = "eu" } }));
+        var connection = await JsonAsync(await adminA.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = Key(), baseUrl = $"https://{AllowedHost}/v1", parameters = new { region = "eu" } }));
         var connectionId = connection.GetProperty("connectionId").GetGuid();
         var revisionId = connection.GetProperty("revisionId").GetGuid();
 
@@ -462,7 +471,7 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
     [Fact]
     public async Task ToolDraft_PinFields_AreMappedToThePin()
     {
-        var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
+        var second = await _held.SecondAsync("Admin");
         using var maker = await ClientForAsync(_tenant, _tenant.Users["Admin"]);
         using var checker = await ClientForAsync(_tenant, second);
         var created = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/connector-definitions", new { key = Key(), engine = "HttpApi", provider = "generic", displayName = "Pin API", iconKey = "http", manifest = JsonDocument.Parse(Manifest()).RootElement }));
@@ -470,13 +479,13 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
         var versionId = created.GetProperty("definitionVersionId").GetGuid();
         var etag = (await checker.GetAsync($"/api/v1/connector-definitions/versions/{versionId}")).Headers.ETag!.Tag;
         Assert.Equal(HttpStatusCode.NoContent, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connector-definitions/versions/{versionId}/publish", etag))).StatusCode);
-        var connection = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = "p-" + Key(), baseUrl = $"https://{AllowedHost}/v1", parameters = new { region = "eu" }, credentialTargetType = "HttpApi", credentialScopeName = "invoke", maxRecordsPerCall = 200 }));
+        var connection = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = Key(), baseUrl = $"https://{AllowedHost}/v1", parameters = new { region = "eu" }, credentialTargetType = "HttpApi", credentialScopeName = "invoke", maxRecordsPerCall = 200 }));
         var connectionId = connection.GetProperty("connectionId").GetGuid();
         var revisionId = connection.GetProperty("revisionId").GetGuid();
         var revisionTag = (await checker.GetAsync($"/api/v1/connections/revisions/{revisionId}")).Headers.ETag!.Tag;
         Assert.Equal(HttpStatusCode.NoContent, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/revisions/{revisionId}/activate", revisionTag))).StatusCode);
 
-        var tool = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/tools", new { name = "pin_" + Key(), description = "Reads a user." }));
+        var tool = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/tools", new { name = Key(), description = "Reads a user." }));
         var toolId = tool.GetProperty("toolId").GetGuid();
 
         var partial = await maker.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", new { connectorType = "HttpApi", operationConfigJson = "{}", inputSchemaJson = "{}", sideEffect = "ReadOnly", connectionId });

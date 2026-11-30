@@ -27,6 +27,7 @@ public sealed class RegistryPromotionKit : IAsyncDisposable
     private readonly WorkflowRegistryDbContext _db;
     private readonly Guid _tenantId;
     private readonly EfWorkflowDefinitionStore _store;
+    private readonly SqlTestSupport.RowSet _rows;
 
     /// <summary>A tenant accessor fixed to one tenant.</summary>
     private sealed class FixedTenant : ITenantContextAccessor
@@ -52,9 +53,11 @@ public sealed class RegistryPromotionKit : IAsyncDisposable
 
     /// <summary>Creates the kit.</summary>
     /// <param name="tenantId">The tenant the Registry sees.</param>
-    public RegistryPromotionKit(Guid tenantId)
+    /// <param name="rows">The row set the workflows this kit creates are registered in (removed by id when it is disposed); null uses the process-wide set. A test in a locked serialized tenant passes the lock-holding set.</param>
+    public RegistryPromotionKit(Guid tenantId, SqlTestSupport.RowSet? rows = null)
     {
         _tenantId = tenantId;
+        _rows = rows ?? SqlTestSupport.RowSet.Ambient;
         var options = new DbContextOptionsBuilder<WorkflowRegistryDbContext>()
             .UseSqlServer(SqlTestSupport.ConnectionString)
             .UseTenantAwareModelCaching()
@@ -81,11 +84,12 @@ public sealed class RegistryPromotionKit : IAsyncDisposable
     public async Task<(Guid WorkflowId, Guid VersionId)> SaveAgentWorkflowRawAsync(Guid authorId, string agentId, string agentVersionId, string taskInput)
     {
         var workflowId = Guid.NewGuid();
+        _rows.AddWorkflow(workflowId);
         _db.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
         {
             WorkflowId = workflowId,
             TenantId = new TenantId(_tenantId),
-            Name = $"agent-flow-{workflowId:N}",
+            Name = FixedTestData.UniqueName("agent-flow"),
             CreatedBy = authorId,
             CreatedAt = DateTime.UtcNow
         });
@@ -118,11 +122,12 @@ public sealed class RegistryPromotionKit : IAsyncDisposable
         Guid authorId, string startNodeId, IReadOnlyList<(string Id, string Type, Dictionary<string, string> Properties)> nodes, IReadOnlyList<(string From, string To)> edges)
     {
         var workflowId = Guid.NewGuid();
+        _rows.AddWorkflow(workflowId);
         _db.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
         {
             WorkflowId = workflowId,
             TenantId = new TenantId(_tenantId),
-            Name = $"graph-flow-{workflowId:N}",
+            Name = FixedTestData.UniqueName("graph-flow"),
             CreatedBy = authorId,
             CreatedAt = DateTime.UtcNow
         });
@@ -143,11 +148,12 @@ public sealed class RegistryPromotionKit : IAsyncDisposable
     public async Task<(Guid WorkflowId, Guid VersionId)> SaveToolkitWorkflowAsync(Guid authorId, Dictionary<string, string> properties)
     {
         var workflowId = Guid.NewGuid();
+        _rows.AddWorkflow(workflowId);
         _db.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
         {
             WorkflowId = workflowId,
             TenantId = new TenantId(_tenantId),
-            Name = $"toolkit-flow-{workflowId:N}",
+            Name = FixedTestData.UniqueName("toolkit-flow"),
             CreatedBy = authorId,
             CreatedAt = DateTime.UtcNow
         });
@@ -173,11 +179,12 @@ public sealed class RegistryPromotionKit : IAsyncDisposable
     public async Task<(Guid WorkflowId, Guid VersionId)> SaveToolRunWorkflowAsync(Guid authorId, Dictionary<string, string> properties, Guid? projectId = null)
     {
         var workflowId = Guid.NewGuid();
+        _rows.AddWorkflow(workflowId);
         _db.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
         {
             WorkflowId = workflowId,
             TenantId = new TenantId(_tenantId),
-            Name = $"toolrun-flow-{workflowId:N}",
+            Name = FixedTestData.UniqueName("toolrun-flow"),
             CreatedBy = authorId,
             CreatedAt = DateTime.UtcNow,
             ProjectId = projectId

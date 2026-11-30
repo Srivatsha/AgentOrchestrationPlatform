@@ -1,5 +1,5 @@
 // File: PersonaTenant.cs
-// Shared setup for the Gateway's persona-based HTTP permission tests: one throwaway tenant with one user
+// Shared setup for the Gateway's persona-based HTTP permission tests: the fixed Test Main tenant (tests/Shared/FixedTestData.cs) with its one user
 // per seeded persona (Admin, Project Owner, Author, Approver, Viewer) plus a member holding no persona,
 // identity-only bearer tokens from the dev issuer (sub and tenant_id, no role), and a scalar SQL helper
 // so a test can prove a refused write persisted nothing. Everything is real: the host, the JWT
@@ -13,7 +13,61 @@ using Microsoft.Data.SqlClient;
 
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
 
-/// <summary>A throwaway tenant with one user per persona; see this file's header.</summary>
+/// <summary>
+/// Locks the fixed tenants of a test that counts whole-tenant rows: Test Isolation as the tenant under test (users "Admin" and "Author") and, when asked,
+/// Test Settings as the second tenant (users "Admin", "Author", "Approver", "Viewer"). Settings is taken first, then Isolation, and they are released in the
+/// opposite order; disposing purges the workflow, run and asset rows the test left in each tenant and resets both.
+/// </summary>
+public sealed class TenantPair : IAsyncDisposable
+{
+    private readonly TestSupport.IsolationLock? _settings;
+    private readonly TestSupport.IsolationLock _isolation;
+
+    private TenantPair(TestSupport.IsolationLock? settings, TestSupport.IsolationLock isolation, PersonaTenant tenant, PersonaTenant? other)
+    {
+        _settings = settings;
+        _isolation = isolation;
+        Tenant = tenant;
+        Other = other;
+    }
+
+    /// <summary>The tenant under test: Test Isolation.</summary>
+    public PersonaTenant Tenant { get; }
+
+    /// <summary>The second tenant: Test Settings, or null when it was not asked for.</summary>
+    public PersonaTenant? Other { get; }
+
+    /// <summary>Takes the locks and builds the persona tenants.</summary>
+    /// <param name="withOther">True to also lock Test Settings as the second tenant.</param>
+    /// <returns>The held pair; dispose it (await using) at the end of the test.</returns>
+    /// <remarks>Steps: 1. Lock Settings (when asked), then Isolation. 2. Build the persona tenants over the fixed users.</remarks>
+    public static async Task<TenantPair> AcquireAsync(bool withOther)
+    {
+        var settings = withOther ? await TestSupport.IsolationLock.AcquireAsync(FixedTestData.TestSettings) : null;
+        var isolation = await TestSupport.IsolationLock.AcquireAsync();
+        var other = withOther ? await PersonaTenant.CreateSettingsAsync() : null;
+        return new TenantPair(settings, isolation, await PersonaTenant.CreateIsolationAsync(), other);
+    }
+
+    /// <summary>Releases Isolation, then Settings (each purges its rows and resets the tenant).</summary>
+    /// <returns>A task that completes when both are released.</returns>
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await _isolation.DisposeAsync();
+        }
+        finally
+        {
+            if (_settings is not null)
+            {
+                await _settings.DisposeAsync();
+            }
+        }
+    }
+}
+
+/// <summary>The fixed Test Main tenant with one fixed user per persona; see this file's header.</summary>
 public sealed class PersonaTenant
 {
     /// <summary>The persona label for a tenant member who holds no persona at all.</summary>
@@ -28,26 +82,71 @@ public sealed class PersonaTenant
         Users = users;
     }
 
+    /// <summary>Wraps a fixed tenant and a label-to-user map (used by <see cref="HeldTenants"/>).</summary>
+    /// <param name="tenantId">The fixed tenant.</param>
+    /// <param name="users">User id by persona label.</param>
+    /// <returns>The persona tenant.</returns>
+    public static PersonaTenant ForUsers(Guid tenantId, Dictionary<string, Guid> users) => new(tenantId, users);
+
     /// <summary>The tenant every user belongs to.</summary>
     public Guid TenantId { get; }
 
     /// <summary>User id by persona label (the five personas and <see cref="None"/>).</summary>
     public Dictionary<string, Guid> Users { get; }
 
-    /// <summary>Creates the tenant and its six users.</summary>
-    /// <returns>The seeded tenant.</returns>
+    /// <summary>Returns the fixed Test Main tenant with its six fixed users (nothing is created or changed).</summary>
+    /// <returns>The Test Main tenant and its Admin, Project Owner, Author, Approver, Viewer and No Access users.</returns>
+    /// <remarks>Steps: 1. Make sure the fixed data exists. 2. Map each persona label to its fixed user. 3. The No Access label maps to the member with no persona.</remarks>
     public static async Task<PersonaTenant> CreateAsync()
     {
-        var (tenantId, firstUser) = await TestSupport.CreateTestTenantAsync();
-        await TestSupport.GrantPersonaAsync(tenantId, firstUser, "Admin");
-        var users = new Dictionary<string, Guid> { ["Admin"] = firstUser };
-        foreach (var persona in Personas.Skip(1))
+        await FixedTestData.EnsureAsync();
+        var users = new Dictionary<string, Guid>();
+        foreach (var persona in Personas)
         {
-            users[persona] = await TestSupport.CreateUserWithPersonaAsync(tenantId, persona);
+            users[persona] = TestSupport.MainUserFor(persona);
         }
 
-        users[None] = await TestSupport.CreateUserWithPersonaAsync(tenantId, null);
-        return new PersonaTenant(tenantId, users);
+        users[None] = FixedTestData.Users.MainNoAccess;
+        return new PersonaTenant(FixedTestData.TestMain, users);
+    }
+
+    /// <summary>Returns the fixed Test Isolation tenant with its two fixed users (Admin and Author); for whole-tenant counts, under <c>FixedTestData.LockAsync(TestIsolation)</c>.</summary>
+    /// <returns>The Test Isolation tenant with an "Admin" and an "Author" user.</returns>
+    /// <remarks>Steps: 1. Make sure the fixed data exists. 2. Map "Admin" and "Author" to the Isolation users. The caller holds the Isolation lock.</remarks>
+    public static async Task<PersonaTenant> CreateIsolationAsync()
+    {
+        await FixedTestData.EnsureAsync();
+        var users = new Dictionary<string, Guid>
+        {
+            ["Admin"] = FixedTestData.Users.IsolationAdmin,
+            ["Author"] = FixedTestData.Users.IsolationAuthor,
+        };
+        return new PersonaTenant(FixedTestData.TestIsolation, users);
+    }
+
+    /// <summary>Returns the fixed Test Settings tenant with its four fixed users (Admin, Author, Approver, Viewer); for tests that change personas or settings, under <c>FixedTestData.LockAsync(TestSettings)</c>.</summary>
+    /// <returns>The Test Settings tenant with an "Admin", "Author", "Approver" and "Viewer" user.</returns>
+    /// <remarks>Steps: 1. Make sure the fixed data exists. 2. Map the four persona labels to the Settings users. The caller holds the Settings lock.</remarks>
+    public static async Task<PersonaTenant> CreateSettingsAsync()
+    {
+        await FixedTestData.EnsureAsync();
+        var users = new Dictionary<string, Guid>
+        {
+            ["Admin"] = FixedTestData.Users.SettingsAdmin,
+            ["Author"] = FixedTestData.Users.SettingsAuthor,
+            ["Approver"] = FixedTestData.Users.SettingsApprover,
+            ["Viewer"] = FixedTestData.Users.SettingsViewer,
+        };
+        return new PersonaTenant(FixedTestData.TestSettings, users);
+    }
+
+    /// <summary>Returns the fixed Acme Corp tenant (the "other tenant" of cross-tenant checks) with its one fixed user, "Admin". Nothing in it may be changed.</summary>
+    /// <returns>The Acme Corp tenant with an "Admin" user.</returns>
+    /// <remarks>Steps: 1. Make sure the fixed data exists. 2. Map "Admin" to the Acme Admin.</remarks>
+    public static async Task<PersonaTenant> CreateOtherAsync()
+    {
+        await FixedTestData.EnsureAsync();
+        return new PersonaTenant(FixedTestData.AcmeCorp, new Dictionary<string, Guid> { ["Admin"] = FixedTestData.Users.AcmeAdmin });
     }
 
     /// <summary>Builds a client carrying an identity-only token for the persona's user, or no token when <paramref name="persona"/> is null.</summary>

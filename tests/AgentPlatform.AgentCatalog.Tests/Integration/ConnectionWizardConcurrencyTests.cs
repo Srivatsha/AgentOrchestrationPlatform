@@ -20,7 +20,7 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectionWizardSuppor
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Gated, repeated races of submit, approve and save, and burst limits.</summary>
-public sealed class ConnectionWizardConcurrencyTests
+public sealed class ConnectionWizardConcurrencyTests : SettingsTenantTests
 {
     private const int Iterations = 20;
 
@@ -53,10 +53,10 @@ public sealed class ConnectionWizardConcurrencyTests
         return await Task.WhenAll(tasks);
     }
 
-    /// <summary>A fresh tenant with a maker and two checkers, a saved connection, its Pending submission and the first checker's view of it.</summary>
+    /// <summary>The held tenant with a maker and two checkers (fixed users), a saved connection, its Pending submission and the first checker's view of it.</summary>
     private static async Task<(WizardActor Maker, WizardActor Checker, WizardActor Checker2, WizardSaveResult Saved, SubmissionRecord Submission, SubmissionView View)> SubmittedAsync()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         var checker2 = await AnotherAsync(maker, CheckerCodes);
         var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
@@ -123,7 +123,7 @@ public sealed class ConnectionWizardConcurrencyTests
     {
         for (var i = 0; i < Iterations; i++)
         {
-            var (_, maker, _) = await NewTenantAsync();
+            var (_, maker, _) = await NewTenantAsync(HeldTenant);
             var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
 
             var outcomes = await RaceAsync(
@@ -210,7 +210,7 @@ public sealed class ConnectionWizardConcurrencyTests
     [Fact]
     public async Task TestRequestBurst_NeverExceedsTheTenantLimit()
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
         var ids = new List<Guid>();
         for (var i = 0; i < 15; i++)
         {
@@ -228,7 +228,7 @@ public sealed class ConnectionWizardConcurrencyTests
     [Fact]
     public async Task ImportBurst_NeverExceedsTheTenantLimit()
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
         for (var i = 0; i < 24; i++)
         {
             await ExecAsync(

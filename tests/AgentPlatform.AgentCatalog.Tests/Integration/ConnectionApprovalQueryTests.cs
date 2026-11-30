@@ -24,14 +24,14 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Approval of queries: the read-only login rule, the key rule at approval, the audit counts and the approver's diff.</summary>
 [Collection(SchemaMutatingCollection.Name)]
-public sealed class ConnectionApprovalQueryTests
+public sealed class ConnectionApprovalQueryTests : SettingsTenantTests
 {
     private const string Code = "WRITABLE_LOGIN_NOT_ALLOWED";
 
     /// <summary>An Active connection with a saved (Draft) query, optionally with a Connection Test of the Draft revision, submitted by the maker.</summary>
     private static async Task<(Guid TenantId, DataActor Maker, DataActor Checker, DataActor Viewer, Guid Connection, SubmissionRecord Submission)> PendingQueryAsync(string? testWarnings, bool test = true)
     {
-        var (tenant, maker, checker, viewer) = await DataSupport.NewTenantAsync();
+        var (tenant, maker, checker, viewer) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
         if (test)
@@ -153,7 +153,7 @@ public sealed class ConnectionApprovalQueryTests
     [Fact]
     public async Task ASubmissionWithoutQueryChanges_IsUnaffected()
     {
-        var (tenant, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (tenant, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var job = await DataSupport.DiscoverAsync(maker, connection, DataSupport.ClashProposal);
         await maker.Data.AddTablesAsync(connection, new AddTablesRequest(job, new[] { "read_vendors" }), default);
@@ -346,7 +346,7 @@ public sealed class ConnectionApprovalQueryTests
     [Fact]
     public async Task ATestWithNoTargetHash_IsNotEvidence()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
         await DataSupport.RecordTestAsync(maker, connection, null, bindTarget: false);
@@ -362,7 +362,7 @@ public sealed class ConnectionApprovalQueryTests
     [Fact]
     public async Task ALoginSwap_WithUnchangedQueries_IsRefusedUntilTheNewLoginIsChecked()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
         await DataSupport.ApproveAsync(maker, checker, connection); // the query is published with a read-only login
@@ -386,7 +386,7 @@ public sealed class ConnectionApprovalQueryTests
     [Fact]
     public async Task UnchangedQueries_WithNoLoginChange_AreUnaffected()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
         await DataSupport.ApproveAsync(maker, checker, connection);
@@ -404,7 +404,7 @@ public sealed class ConnectionApprovalQueryTests
     [Fact]
     public async Task Approve_RefusesAForgedDraft_ThatChangesAPublishedKey()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
         await DataSupport.ApproveAsync(maker, checker, connection); // vendor_by_id is now published
@@ -510,7 +510,7 @@ public sealed class ConnectionApprovalQueryTests
     [Fact]
     public async Task Changed_FollowsTheFingerprint()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
         await ExecAsync(
@@ -529,7 +529,7 @@ public sealed class ConnectionApprovalQueryTests
     [Fact]
     public async Task ColumnsAdded_ShowTheLinkCount()
     {
-        var (tenant, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (tenant, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var projectA = await CreateProjectAsync(tenant, maker.UserId);
         var projectB = await CreateProjectAsync(tenant, maker.UserId);
@@ -560,7 +560,7 @@ public sealed class ConnectionApprovalQueryTests
     [Fact]
     public async Task ARemoval_ListsTheToolsPinnedToTheKey()
     {
-        var (tenant, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (tenant, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
         await DataSupport.ApproveAsync(maker, checker, connection);

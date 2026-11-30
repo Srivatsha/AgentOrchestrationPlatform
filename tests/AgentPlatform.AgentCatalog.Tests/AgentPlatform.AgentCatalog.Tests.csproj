@@ -35,6 +35,11 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <!-- Queue step 16: the fixed test tenants, users and service accounts (tests no longer insert their own); FixedTestData.sql is the embedded seed; the two helpers serve tests that hold a serialized tenant. -->
+    <Compile Include="..\Shared\FixedTestData.cs" Link="TestSupport\FixedTestData.cs" />
+    <Compile Include="..\Shared\TestTenantHold.cs" Link="TestSupport\TestTenantHold.cs" />
+    <Compile Include="..\Shared\LockedTenantPurge.cs" Link="TestSupport\LockedTenantPurge.cs" />
+    <EmbeddedResource Include="..\Shared\FixedTestData.sql" LogicalName="FixedTestData.sql" />
     <Compile Include="..\Shared\SendEmailSeed.cs" Link="TestSupport\SendEmailSeed.cs" />
     <Compile Include="..\Shared\ConnectorCatalogTestSeed.cs" Link="TestSupport\ConnectorCatalogTestSeed.cs" />
     <Compile Include="..\Shared\ApContractFixtures.cs" Link="TestSupport\ApContractFixtures.cs" />

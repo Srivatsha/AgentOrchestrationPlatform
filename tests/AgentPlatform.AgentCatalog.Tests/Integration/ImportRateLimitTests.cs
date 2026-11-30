@@ -55,10 +55,10 @@ public sealed class ImportRateLimitTests
     [Fact]
     public async Task DefinitionService_RefusesTheEleventhFileImport()
     {
-        var tenant = await CreateTenantAsync();
+        var tenant = await MainTenantAsync();
         var limiter = new ImportRateLimiter();
-        var userA = await CreateUserAsync();
-        var userB = await CreateUserAsync();
+        var userA = FixedUser(6);
+        var userB = FixedUser(7);
         ConnectorDefinitionService Service(Guid user) => new(
             new SqlConnectorDefinitionStore(ConnectionString), new FixedEngines(false), new AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator(), new ConnectorImporter(),
             GuardFor(tenant, user, new[] { "agents.view", "connectors.manage" }), NullLogger<ConnectorDefinitionService>.Instance, limiter);

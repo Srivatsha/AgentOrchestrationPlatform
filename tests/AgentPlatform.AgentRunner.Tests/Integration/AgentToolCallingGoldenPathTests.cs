@@ -14,6 +14,7 @@
 // or session; and the per-response cap refusing the extra calls in one response while every call still gets an answer;
 // and (security review, build-library-console) a tenant maximum below the version cap applied end to end, with a refused call
 // using up one call of that lowered cap.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -100,11 +101,24 @@ public sealed class AgentToolCallingGoldenPathTests
 
         public Guid ProjectKeyId { get; set; }
 
-        /// <summary>Stops the stub and the container.</summary>
+        /// <summary>The Test Settings lock the rig holds (provider keys and the tenant maximum are tenant-wide, so every rig of this class owns the tenant).</summary>
+        public required SqlTestSupport.RowSet Hold { get; init; }
+
+        /// <summary>Stops the stub and the container, removes the keys the test stored, and releases the Test Settings lock (its reset also removes the tenant maximum row).</summary>
+        /// <returns>A task that completes when everything is released.</returns>
+        /// <remarks>Steps: 1. Dispose the stub and the container. 2. Delete the tenant's provider keys. 3. Dispose the row set (purges rows, resets the tenant, releases the lock).</remarks>
         public async ValueTask DisposeAsync()
         {
             await Stub.DisposeAsync();
             await Provider.DisposeAsync();
+            try
+            {
+                await ClearProviderKeysAsync(World.TenantId);
+            }
+            finally
+            {
+                await Hold.DisposeAsync();
+            }
         }
     }
 
@@ -117,7 +131,7 @@ public sealed class AgentToolCallingGoldenPathTests
     /// <returns>The rig.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Create a tenant, two users, a project, and a run attributed to that project and the author.
+    /// 1. Take the Test Settings lock and use its Author and Approver, then create a project and a run attributed to that project and the author.
     /// 2. Start the stub on 8500-8599 with the scripted responder for the wire format.
     /// 3. Compose the real runner container with a generated key-encryption key, the alias "standard" routed to the real provider
     ///    adapter, and that adapter's base address pointed at the stub.
@@ -125,9 +139,35 @@ public sealed class AgentToolCallingGoldenPathTests
     /// </remarks>
     private static async Task<Rig> BuildAsync(Wire wire, Scenario scenario, bool storeKeys = true)
     {
-        var world = await CreateWorldAsync();
+        var held = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestSettings);
+        try
+        {
+            return await BuildLockedAsync(wire, scenario, storeKeys, held);
+        }
+        catch
+        {
+            await held.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>Builds the rig in the locked Test Settings tenant (see <see cref="BuildAsync"/>).</summary>
+    /// <param name="wire">The provider whose wire format the stub speaks.</param>
+    /// <param name="scenario">What the scripted model does.</param>
+    /// <param name="storeKeys">Whether to store the project key and the tenant default key.</param>
+    /// <param name="held">The lock-holding row set.</param>
+    /// <returns>The rig.</returns>
+    /// <remarks>Steps: 1. Build the locked world and seed the run. 2. Start the stub; its scripted body names the world's unique lookup tool instead of the literal "lookup_items". 3. Compose and store the keys.</remarks>
+    private static async Task<Rig> BuildLockedAsync(Wire wire, Scenario scenario, bool storeKeys, SqlTestSupport.RowSet held)
+    {
+        var world = await CreateLockedWorldAsync(held);
         var (projectId, runId) = await SeedAttributedRunAsync(world);
-        var stub = await StubProviderServer.StartAsync((_, request) => wire == Wire.Anthropic ? AnthropicResponse(scenario, request) : OpenAiResponse(scenario, request));
+        var toolName = world.ToolName("lookup_items");
+        var stub = await StubProviderServer.StartAsync((_, request) =>
+        {
+            var (status, body) = wire == Wire.Anthropic ? AnthropicResponse(scenario, request) : OpenAiResponse(scenario, request);
+            return (status, body.Replace("lookup_items", toolName, StringComparison.Ordinal));
+        });
         var providerId = wire == Wire.Anthropic ? "anthropic" : "openai";
         var configuration = new ConfigurationBuilder()
             .AddConfiguration(BuildConfiguration("http://localhost:1"))
@@ -155,7 +195,8 @@ public sealed class AgentToolCallingGoldenPathTests
             Stub = stub,
             Provider = provider,
             ProjectId = projectId,
-            RunId = runId
+            RunId = runId,
+            Hold = held
         };
 
         if (storeKeys)
@@ -191,15 +232,18 @@ public sealed class AgentToolCallingGoldenPathTests
             VALUES (@R, @T, @V, NULL, 'Running', @D, SYSUTCDATETIME(), @S);";
         command.Parameters.AddWithValue("@P", projectId);
         command.Parameters.AddWithValue("@T", world.TenantId);
-        command.Parameters.AddWithValue("@PN", $"golden-{projectId:N}");
+        command.Parameters.AddWithValue("@PN", FixedTestData.UniqueName("golden"));
         command.Parameters.AddWithValue("@Dev", SqlTestSupport.DevUserId);
         command.Parameters.AddWithValue("@W", workflowId);
-        command.Parameters.AddWithValue("@WN", $"golden-{workflowId:N}");
+        command.Parameters.AddWithValue("@WN", FixedTestData.UniqueName("golden-wf"));
         command.Parameters.AddWithValue("@V", versionId);
         command.Parameters.AddWithValue("@R", runId);
         command.Parameters.AddWithValue("@D", $"golden-{runId:N}");
         command.Parameters.AddWithValue("@S", world.Author.UserId);
         await command.ExecuteNonQueryAsync();
+        world.Held.AddProject(projectId);
+        world.Held.AddWorkflow(workflowId);
+        world.Held.AddRun(runId);
         return (projectId, runId);
     }
 
@@ -351,7 +395,7 @@ public sealed class AgentToolCallingGoldenPathTests
 
         var first = JsonDocument.Parse(rig.Stub.Requests[0].Body).RootElement;
         Assert.Equal(Instructions, first.GetProperty("system")[0].GetProperty("text").GetString());
-        Assert.Equal("lookup_items", first.GetProperty("tools")[0].GetProperty("name").GetString());
+        Assert.Equal(rig.World.ToolName("lookup_items"), first.GetProperty("tools")[0].GetProperty("name").GetString());
         Assert.Equal("string", first.GetProperty("tools")[0].GetProperty("input_schema").GetProperty("properties").GetProperty("q").GetProperty("type").GetString());
         var firstMessages = first.GetProperty("messages");
         Assert.Equal(1, firstMessages.GetArrayLength());
@@ -396,7 +440,7 @@ public sealed class AgentToolCallingGoldenPathTests
         AssertProjectKeyOnEveryRequest(rig, Wire.OpenAi);
 
         var first = JsonDocument.Parse(rig.Stub.Requests[0].Body).RootElement;
-        Assert.Equal("lookup_items", first.GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString());
+        Assert.Equal(rig.World.ToolName("lookup_items"), first.GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString());
         var firstMessages = first.GetProperty("messages");
         Assert.Equal(new[] { "system", "user" }, firstMessages.EnumerateArray().Select(m => m.GetProperty("role").GetString()).ToArray());
         Assert.Equal(Instructions, firstMessages[0].GetProperty("content").GetString());

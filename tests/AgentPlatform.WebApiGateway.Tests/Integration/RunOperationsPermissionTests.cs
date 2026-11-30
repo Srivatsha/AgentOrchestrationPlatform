@@ -11,6 +11,8 @@
 // The tokens carry identity only (sub and tenant_id from the dev issuer); authority comes from the
 // tenancy.TenantUserRoles rows seeded per test. A persona change taking effect on the next request,
 // with the same token, is proven here too.
+// Tenants and users are the fixed ones of tests/Shared/FixedTestData.cs: the matrix runs in Test Main with one fixed user per persona; the persona change
+// (the only test that alters a persona) runs in Test Settings, on its fixed Author, under FixedTestData.LockAsync.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -37,22 +39,21 @@ public sealed class RunOperationsPermissionTests : IClassFixture<AuthAndHealthIn
         _factory = factory;
     }
 
-    /// <summary>Seeds one tenant with one user per persona, plus a user with no persona.</summary>
+    /// <summary>Uses the fixed Test Main tenant with its fixed user per persona, plus the member with no persona.</summary>
+    /// <remarks>Steps: 1. Make sure the fixed data exists. 2. Map each persona to its fixed Test Main user and "None" to the No Access member.</remarks>
     public async Task InitializeAsync()
     {
-        var (tenantId, firstUser) = await TestSupport.CreateTestTenantAsync();
-        _tenantId = tenantId;
-        await TestSupport.GrantPersonaAsync(_tenantId, firstUser, "Admin");
-        _userByPersona["Admin"] = firstUser;
-        foreach (var persona in new[] { "Project Owner", "Author", "Approver", "Viewer" })
+        await FixedTestData.EnsureAsync();
+        _tenantId = FixedTestData.TestMain;
+        foreach (var persona in new[] { "Admin", "Project Owner", "Author", "Approver", "Viewer" })
         {
-            _userByPersona[persona] = await TestSupport.CreateUserWithPersonaAsync(_tenantId, persona);
+            _userByPersona[persona] = TestSupport.MainUserFor(persona);
         }
 
-        _userByPersona[None] = await TestSupport.CreateUserWithPersonaAsync(_tenantId, null);
+        _userByPersona[None] = FixedTestData.Users.MainNoAccess;
     }
 
-    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
+    /// <summary>Nothing to clean up: no row is created (the fixed users and tenant are shared).</summary>
     public Task DisposeAsync() => Task.CompletedTask;
 
     private static readonly string[] All = { "Admin", "Project Owner", "Author", "Approver", "Viewer" };
@@ -87,13 +88,19 @@ public sealed class RunOperationsPermissionTests : IClassFixture<AuthAndHealthIn
     }
 
     /// <summary>Builds a client carrying an identity-only token for the persona's user, or no token when <paramref name="persona"/> is null.</summary>
-    private async Task<HttpClient> ClientForAsync(string? persona)
+    private Task<HttpClient> ClientForAsync(string? persona) =>
+        persona is null ? ClientForAsync(null, _tenantId) : ClientForAsync(_userByPersona[persona], _tenantId);
+
+    /// <summary>Builds a client carrying an identity-only token for a user in a tenant, or no token when <paramref name="userId"/> is null.</summary>
+    /// <param name="userId">The user, or null for an anonymous client.</param>
+    /// <param name="tenantId">The tenant the token names.</param>
+    /// <returns>The client, which also sends a fresh Idempotency-Key.</returns>
+    private async Task<HttpClient> ClientForAsync(Guid? userId, Guid tenantId)
     {
         var client = _factory.CreateClient();
-        if (persona is not null)
+        if (userId is not null)
         {
-            var userId = _userByPersona[persona];
-            var tokenResponse = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(userId, _tenantId));
+            var tokenResponse = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(userId.Value, tenantId));
             tokenResponse.EnsureSuccessStatusCode();
             var token = (await tokenResponse.Content.ReadFromJsonAsync<DevTokenHttpResponse>())!.AccessToken;
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -181,15 +188,16 @@ public sealed class RunOperationsPermissionTests : IClassFixture<AuthAndHealthIn
     [Fact]
     public async Task PersonaChange_TakesEffectOnNextRequest_WithTheSameToken()
     {
-        using var client = await ClientForAsync("Author");
+        await using var settings = await FixedTestData.LockAsync(FixedTestData.TestSettings);
+        using var client = await ClientForAsync(FixedTestData.Users.SettingsAuthor, FixedTestData.TestSettings);
         var cancelPath = "/api/v1/runs/PLACEHOLDER/cancel";
 
         Assert.NotEqual(HttpStatusCode.Forbidden, await SendAsync(client, "POST", cancelPath));
 
-        await TestSupport.GrantPersonaAsync(_tenantId, _userByPersona["Author"], "Viewer");
+        await TestSupport.GrantPersonaAsync(FixedTestData.TestSettings, FixedTestData.Users.SettingsAuthor, "Viewer");
         Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(client, "POST", cancelPath));
 
-        await TestSupport.GrantPersonaAsync(_tenantId, _userByPersona["Author"], "Admin");
+        await TestSupport.GrantPersonaAsync(FixedTestData.TestSettings, FixedTestData.Users.SettingsAuthor, "Admin");
         Assert.NotEqual(HttpStatusCode.Forbidden, await SendAsync(client, "POST", cancelPath));
     }
 

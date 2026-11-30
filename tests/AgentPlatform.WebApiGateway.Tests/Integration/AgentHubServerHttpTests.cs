@@ -15,6 +15,9 @@
 // pins, applies its cap after project filtering and reports truncation; agent and tool reads withhold unreachable project names.
 // The persona matrix for the routes is in AgentCatalogRoutePermissionTests.
 // build-destination-simplification (deliverable 4): saving a secure text tool draft (a Credential asset) needs access to the tool's project, else the same 404.
+// Queue step 16: every test holds the fixed Test Settings tenant (and Test Isolation as the stranger tenant) through HeldTenants: the archive, usage and project-visibility checks read the
+// tenant's whole tool, agent and workflow state. Tool, agent and project names carry the "tst-" prefix (published versions are immutable and stay behind); draft agents and tools are removed
+// and the workflows are purged when the hold ends.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -38,7 +41,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) => await response.Content.ReadFromJsonAsync<JsonElement>();
 
     /// <summary>A unique name valid for every provider.</summary>
-    private static string UniqueName() => "hub_" + Guid.NewGuid().ToString("N")[..12];
+    private static string UniqueName() => FixedTestData.UniqueName("hub");
 
     /// <summary>Runs a parameterized non-query statement on the test database.</summary>
     private static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
@@ -82,7 +85,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     /// <summary>Creates an agent and a draft version (optionally pinning tool versions), returning agent and version ids.</summary>
     private static async Task<(Guid AgentId, Guid VersionId)> AgentWithDraftAsync(HttpClient client, params Guid[] toolVersions)
     {
-        var created = await client.PostAsJsonAsync("/api/v1/agents", new { name = "agent " + UniqueName() });
+        var created = await client.PostAsJsonAsync("/api/v1/agents", new { name = FixedTestData.UniqueName("agent") });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var agentId = (await JsonAsync(created)).GetProperty("agentId").GetGuid();
         var draft = await client.PutAsJsonAsync($"/api/v1/agents/{agentId}/draft", new
@@ -101,8 +104,9 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task ArchiveAndUnarchive_AdminOnly_Others403_ForeignIs404()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var stranger = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync(withOther: true);
+        var tenant = held.Tenant;
+        var stranger = held.Other!;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var toolId = await CreateToolAsync(admin);
@@ -140,8 +144,9 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task IncludeArchived_IsForArchivers_AndTheDefaultListHidesArchivedTools()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var stranger = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync(withOther: true);
+        var tenant = held.Tenant;
+        var stranger = held.Other!;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var activeId = await CreateToolAsync(admin);
@@ -149,7 +154,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         var foreignId = await CreateToolAsync(strangerAdmin);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{archivedId}/archive", null)).StatusCode);
 
-        var all = (await JsonAsync(await admin.GetAsync("/api/v1/tools?includeArchived=true"))).GetProperty("items");
+        var all = await HeldTenants.ListAllAsync(admin, "/api/v1/tools?includeArchived=true");
         Assert.True(HasId(all, "toolId", activeId));
         Assert.True(HasId(all, "toolId", archivedId));
         Assert.False(HasId(all, "toolId", foreignId));
@@ -162,27 +167,27 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         {
             using var client = await tenant.ClientAsync(_factory, persona);
             Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/tools?includeArchived=true")).StatusCode);
-            var normal = await client.GetAsync("/api/v1/tools");
-            Assert.Equal(HttpStatusCode.OK, normal.StatusCode);
-            Assert.False(HasId((await JsonAsync(normal)).GetProperty("items"), "toolId", archivedId));
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/tools")).StatusCode);
+            Assert.False(HasId(await HeldTenants.ListAllAsync(client, "/api/v1/tools"), "toolId", archivedId));
             var detail = await JsonAsync(await client.GetAsync($"/api/v1/tools/{archivedId}"));
             Assert.True(detail.GetProperty("tool").GetProperty("isArchived").GetBoolean());
         }
 
-        var defaultList = (await JsonAsync(await admin.GetAsync("/api/v1/tools"))).GetProperty("items");
+        var defaultList = await HeldTenants.ListAllAsync(admin, "/api/v1/tools");
         Assert.True(HasId(defaultList, "toolId", activeId));
         Assert.False(HasId(defaultList, "toolId", archivedId));
-        Assert.False(((await JsonAsync(await admin.GetAsync("/api/v1/tools?includeArchived=false"))).GetProperty("items")).EnumerateArray().Any(t => t.GetProperty("toolId").GetGuid() == archivedId));
+        Assert.False((await HeldTenants.ListAllAsync(admin, "/api/v1/tools?includeArchived=false")).EnumerateArray().Any(t => t.GetProperty("toolId").GetGuid() == archivedId));
     }
 
     /// <summary>An unarchived tool is usable again over HTTP: an agent can pin it, and it is back in the default list.</summary>
     [Fact]
     public async Task Unarchive_RestoresTheTool_ForAgentsAndLists()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var (toolId, versionId) = await PublishedToolAsync(admin);
-        var agent = await admin.PostAsJsonAsync("/api/v1/agents", new { name = "agent " + UniqueName() });
+        var agent = await admin.PostAsJsonAsync("/api/v1/agents", new { name = FixedTestData.UniqueName("agent") });
         var agentId = (await JsonAsync(agent)).GetProperty("agentId").GetGuid();
         object Body() => new { systemInstructions = "You help.", modelAlias = "standard", maxIterations = 5, maxContextTokens = 4000, toolVersionIds = new[] { versionId } };
 
@@ -192,7 +197,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/tools/{toolId}/unarchive", null)).StatusCode);
 
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/v1/agents/{agentId}/draft", Body())).StatusCode);
-        Assert.True(HasId((await JsonAsync(await admin.GetAsync("/api/v1/tools"))).GetProperty("items"), "toolId", toolId));
+        Assert.True(HasId(await HeldTenants.ListAllAsync(admin, "/api/v1/tools"), "toolId", toolId));
     }
 
     /// <summary>Where used for an agent honors project membership: hidden projects are omitted, no-project is visible, an Admin sees all, a decoy mention is not a hit.</summary>
@@ -206,8 +211,9 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task AgentUsage_OmitsWorkflowsInProjectsTheCallerCannotReach_AndIsTenantScoped()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var stranger = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync(withOther: true);
+        var tenant = held.Tenant;
+        var stranger = held.Other!;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var (agentId, agentVersionId) = await AgentWithDraftAsync(admin);
@@ -259,8 +265,9 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task ToolUsage_ListsPinningAgentVersions_ForeignIs404()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var stranger = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync(withOther: true);
+        var tenant = held.Tenant;
+        var stranger = held.Other!;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var strangerAdmin = await stranger.ClientAsync(_factory, "Admin");
         var (toolId, toolVersionId) = await PublishedToolAsync(admin);
@@ -285,10 +292,11 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task AgentReads_CarryHubFields_AndTheVersionDtoCarriesTheCaps_AndSettingsStayAdminOnly()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var projectId = await NewProjectAsync(tenant);
-        var created = await admin.PostAsJsonAsync("/api/v1/agents", new { name = "agent " + UniqueName(), projectId });
+        var created = await admin.PostAsJsonAsync("/api/v1/agents", new { name = FixedTestData.UniqueName("agent"), projectId });
         var agentId = (await JsonAsync(created)).GetProperty("agentId").GetGuid();
         var draft = await admin.PutAsJsonAsync($"/api/v1/agents/{agentId}/draft", new
         {
@@ -297,10 +305,10 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         });
         var versionId = (await JsonAsync(draft)).GetProperty("agentVersionId").GetGuid();
 
-        var list = (await JsonAsync(await admin.GetAsync("/api/v1/agents"))).GetProperty("items");
+        var list = await HeldTenants.ListAllAsync(admin, "/api/v1/agents");
         var row = list.EnumerateArray().Single(a => a.GetProperty("agentId").GetGuid() == agentId);
         Assert.Equal(projectId, row.GetProperty("projectId").GetGuid());
-        Assert.StartsWith("hubproj-", row.GetProperty("projectName").GetString());
+        Assert.StartsWith("tst-hubproj-", row.GetProperty("projectName").GetString());
         Assert.False(string.IsNullOrWhiteSpace(row.GetProperty("ownerDisplayName").GetString()));
         Assert.Equal(tenant.Users["Admin"], row.GetProperty("ownerUserId").GetGuid());
         Assert.False(row.GetProperty("isArchived").GetBoolean());
@@ -314,13 +322,26 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/api/v1/agents/settings")).StatusCode);
     }
 
+    /// <summary>Reads a project's stored name (the names are unique "tst-" names, so the test reads them back instead of rebuilding them).</summary>
+    /// <param name="projectId">The project id.</param>
+    /// <returns>The project name.</returns>
+    private static async Task<string> ProjectNameAsync(Guid projectId)
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT Name FROM projects.Projects WHERE ProjectId = @P;";
+        command.Parameters.AddWithValue("@P", projectId);
+        return (string)(await command.ExecuteScalarAsync())!;
+    }
+
     /// <summary>Inserts a project in the tenant named so the test can recognize it.</summary>
     private static async Task<Guid> NewProjectAsync(PersonaTenant tenant)
     {
         var id = Guid.NewGuid();
         await ExecAsync(
             "INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 1, @U, SYSUTCDATETIME());",
-            ("@P", id), ("@T", tenant.TenantId), ("@N", $"hubproj-{id:N}"), ("@U", tenant.Users["Admin"]));
+            ("@P", id), ("@T", tenant.TenantId), ("@N", FixedTestData.UniqueName("hubproj")), ("@U", tenant.Users["Admin"]));
         return id;
     }
 
@@ -359,7 +380,8 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task ProjectOwnerPersona_IsRefusedArchiveUnarchiveAndIncludeArchived_AdminSucceeds()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var owner = await tenant.ClientAsync(_factory, "Project Owner");
         var otherProject = await NewProjectAsync(tenant);
@@ -388,7 +410,8 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task IncludeArchived_MalformedBooleanIs400_AndWithoutToolsArchiveIs403()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var viewer = await tenant.ClientAsync(_factory, "Viewer");
         using var author = await tenant.ClientAsync(_factory, "Author");
@@ -414,7 +437,8 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task AgentUsage_OmitsSoftDeletedWorkflows_AndFindsNonCanonicalPins()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var (agentId, agentVersionId) = await AgentWithDraftAsync(admin);
         var live = await NewPinningWorkflowAsync(tenant, null, agentId, agentVersionId);
@@ -440,7 +464,8 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task AgentUsage_CapAppliesAfterProjectFiltering_AndTruncationIsVisible()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var author = await tenant.ClientAsync(_factory, "Author");
         var (agentId, agentVersionId) = await AgentWithDraftAsync(admin);
@@ -473,7 +498,8 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task AgentAndToolReads_WithholdTheProjectName_FromNonMembers()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var author = await tenant.ClientAsync(_factory, "Author");
         using var approver = await tenant.ClientAsync(_factory, "Approver");
@@ -481,15 +507,15 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
         await ExecAsync(
             "INSERT INTO projects.ProjectMembers (ProjectId, UserId, RoleId, AddedAt, TenantId) SELECT @P, @U, RoleId, SYSUTCDATETIME(), @T FROM tenancy.Roles WHERE Name = 'Approver';",
             ("@P", projectId), ("@U", tenant.Users["Approver"]), ("@T", tenant.TenantId));
-        var agent = await admin.PostAsJsonAsync("/api/v1/agents", new { name = "agent " + UniqueName(), projectId });
+        var agent = await admin.PostAsJsonAsync("/api/v1/agents", new { name = FixedTestData.UniqueName("agent"), projectId });
         var agentId = (await JsonAsync(agent)).GetProperty("agentId").GetGuid();
         var tool = await admin.PostAsJsonAsync("/api/v1/tools", new { name = UniqueName(), description = "d", projectId });
         var toolId = (await JsonAsync(tool)).GetProperty("toolId").GetGuid();
 
         async Task<(JsonElement AgentRow, JsonElement AgentRead, JsonElement ToolRow, JsonElement ToolRead)> ReadAllAsync(HttpClient client) => (
-            ((await JsonAsync(await client.GetAsync("/api/v1/agents"))).GetProperty("items")).EnumerateArray().Single(a => a.GetProperty("agentId").GetGuid() == agentId),
+            (await HeldTenants.ListAllAsync(client, "/api/v1/agents")).EnumerateArray().Single(a => a.GetProperty("agentId").GetGuid() == agentId),
             (await JsonAsync(await client.GetAsync($"/api/v1/agents/{agentId}"))).GetProperty("agent"),
-            ((await JsonAsync(await client.GetAsync("/api/v1/tools"))).GetProperty("items")).EnumerateArray().Single(t => t.GetProperty("toolId").GetGuid() == toolId),
+            (await HeldTenants.ListAllAsync(client, "/api/v1/tools")).EnumerateArray().Single(t => t.GetProperty("toolId").GetGuid() == toolId),
             (await JsonAsync(await client.GetAsync($"/api/v1/tools/{toolId}"))).GetProperty("tool"));
 
         var hidden = await ReadAllAsync(author);
@@ -504,7 +530,7 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
             var seen = await ReadAllAsync(client);
             foreach (var row in new[] { seen.AgentRow, seen.AgentRead, seen.ToolRow, seen.ToolRead })
             {
-                Assert.Equal($"hubproj-{projectId:N}", row.GetProperty("projectName").GetString());
+                Assert.Equal(await ProjectNameAsync(projectId), row.GetProperty("projectName").GetString());
             }
         }
     }
@@ -517,7 +543,8 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
     [Fact]
     public async Task SecureTextToolDraft_NeedsAccessToTheToolsProject()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var held = await HeldTenants.AcquireAsync();
+        var tenant = held.Tenant;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var author = await tenant.ClientAsync(_factory, "Author");
         var projectId = await NewProjectAsync(tenant);

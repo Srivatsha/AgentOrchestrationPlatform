@@ -24,14 +24,14 @@ public sealed class ProjectMemberStoreTenantIsolationIntegrationTests
     [Fact]
     public async Task UpsertAsync_CalledDirectly_AnotherTenantsRealProjectId_WritesNoRow()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantAId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT MemberTenantIsoA {Guid.NewGuid():N}");
         var ownerAId = await TestSupport.SeedUserAsync(connection, tenantAId, "Tenant A Owner");
         var projectOwnedByA = await TestSupport.SeedProjectAsync(connection, tenantAId, ownerAId, $"Tenant A Isolation Project {Guid.NewGuid():N}");
 
-        var tenantBId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT MemberTenantIsoB {Guid.NewGuid():N}");
+        var tenantBId = await TestSupport.SeedOtherTenantAsync(connection);
         var targetUserId = await TestSupport.SeedUserAsync(connection, tenantBId, "Tenant B Target User");
         var personaRoleId = await SeedRoleIdAsync(connection, "Viewer");
 

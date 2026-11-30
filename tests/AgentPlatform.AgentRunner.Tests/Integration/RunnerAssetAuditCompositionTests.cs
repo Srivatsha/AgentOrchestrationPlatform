@@ -23,8 +23,18 @@ using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 /// <summary>The Worker's composition of the asset source and its audit port; see this file's header.</summary>
-public sealed class RunnerAssetAuditCompositionTests
+public sealed class RunnerAssetAuditCompositionTests : IAsyncLifetime
 {
+    private readonly SqlTestSupport.RowSet _rows = new();
+
+    /// <summary>Nothing to prepare: the rows are made by each test and removed in <see cref="DisposeAsync"/> (xunit calls IAsyncLifetime, not IAsyncDisposable, on a test class).</summary>
+    /// <returns>A completed task.</returns>
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    /// <summary>Removes the asset this test seeded in the fixed Test Main tenant (queue step 16).</summary>
+    /// <returns>A task that completes when removal was attempted.</returns>
+    public async Task DisposeAsync() => await _rows.DisposeAsync();
+
     /// <summary>The configuration the composition reads (test database, a dedicated task hub, loopback Broker and Platform API addresses that are never called).</summary>
     /// <returns>The configuration.</returns>
     private static IConfiguration Configuration() =>
@@ -61,14 +71,15 @@ public sealed class RunnerAssetAuditCompositionTests
         return services.BuildServiceProvider();
     }
 
-    /// <summary>Seeds a tenant and a tenant-level secret Text asset.</summary>
+    /// <summary>Seeds a tenant-level secret Text asset (a name unique to the call) in the fixed Test Main tenant.</summary>
     /// <returns>The tenant, the asset id, the asset name and its value.</returns>
-    private static async Task<(Guid TenantId, Guid AssetId, string Name, string Value)> SeedAsync()
+    private async Task<(Guid TenantId, Guid AssetId, string Name, string Value)> SeedAsync()
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"asset-compose-{Guid.NewGuid():N}");
+        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, "Test Main");
         var assetId = Guid.NewGuid();
         var name = "ComposeTok" + Guid.NewGuid().ToString("N")[..6];
+        _rows.AddAssets(tenantId, name);
         var value = "tok-" + Guid.NewGuid().ToString("N");
         await using var command = connection.CreateCommand();
         command.CommandText = "INSERT INTO assets.Assets (AssetId, TenantId, ProjectId, Name, AssetTypeId, TextValue, IsSecret) VALUES (@A, @T, NULL, @N, 1, @V, 1);";

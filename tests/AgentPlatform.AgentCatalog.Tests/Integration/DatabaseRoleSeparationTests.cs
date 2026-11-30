@@ -26,7 +26,7 @@ public sealed class DatabaseRoleSeparationTests
     /// <remarks>Steps: (1) create a user without login; (2) add to roles; (3) run the body; (4) always drop the user (roles memberships go with it).</remarks>
     private static async Task WithUserAsync(string[] roles, Func<string, Task> body)
     {
-        var user = "t_cfw_" + Guid.NewGuid().ToString("N")[..12];
+        var user = FixedTestData.UniqueName("t_cfw");
         await ExecAsync($"CREATE USER [{user}] WITHOUT LOGIN;");
         try
         {

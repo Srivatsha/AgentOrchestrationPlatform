@@ -43,6 +43,7 @@ public sealed class RunLlmTelemetryTests : IAsyncLifetime
     private readonly List<(string Name, IReadOnlyDictionary<string, object?> Tags)> _measurements = new();
     private ServiceProvider _provider = null!;
     private MeterListener _meters = null!;
+    private SqlTestSupport.RowSet? _rows; // holds the Test Settings lock (the test sets the tenant's provider keys); queue step 16
 
     /// <summary>Replaces the network to the provider.</summary>
     private sealed class StubNetwork : HttpMessageHandler
@@ -105,11 +106,23 @@ public sealed class RunLlmTelemetryTests : IAsyncLifetime
     }
 
     /// <inheritdoc/>
-    public Task DisposeAsync()
+    public async Task DisposeAsync()
     {
         _meters.Dispose();
         _provider.Dispose();
-        return Task.CompletedTask;
+        if (_rows is not null)
+        {
+            await ClearKeysAsync(FixedTestData.TestSettings);
+            await _rows.DisposeAsync();
+        }
+    }
+
+    /// <summary>Removes every provider key the test stored for a tenant (they are not part of the fixed-tenant reset), project keys first.</summary>
+    /// <param name="tenantId">The locked fixed tenant.</param>
+    /// <returns>A task that completes when the keys are gone.</returns>
+    private static async Task ClearKeysAsync(Guid tenantId)
+    {
+        await ExecuteAsync("DELETE FROM llm.ProjectProviderKeys WHERE TenantId = @T; DELETE FROM llm.TenantProviderKeys WHERE TenantId = @T;", ("@T", tenantId));
     }
 
     /// <summary>
@@ -136,32 +149,34 @@ public sealed class RunLlmTelemetryTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// Seeds the tenant, quotas, project, workflow, version and run rows an LLM call needs, with fresh ids.
+    /// Seeds the project, workflow, version and run rows an LLM call needs in the fixed Test Settings tenant, with fresh ids.
     /// </summary>
     /// <remarks>
     /// Steps:
-    /// 1. Generate the ids.
-    /// 2. Insert the rows in dependency order in one statement batch.
+    /// 1. Take the Test Settings lock (reset to its fixed state) and generate the ids.
+    /// 2. Insert the project, workflow, version and run rows in dependency order in one statement batch (the tenant and its quota already exist).
     /// 3. Return the tenant, project and run ids.
     /// </remarks>
-    private static async Task<(Guid TenantId, Guid ProjectId, Guid RunId)> SeedAsync()
+    private async Task<(Guid TenantId, Guid ProjectId, Guid RunId)> SeedAsync()
     {
-        var tenantId = Guid.NewGuid();
+        _rows = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestSettings);
+        var tenantId = FixedTestData.TestSettings;
         var projectId = Guid.NewGuid();
         var workflowId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         var runId = Guid.NewGuid();
+        _rows.AddProject(projectId);
+        _rows.AddWorkflow(workflowId);
+        _rows.AddRun(runId);
         await ExecuteAsync(
-            @"INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion, CreatedAt) VALUES (@T, @N, 'us-dev', SYSUTCDATETIME());
-              INSERT INTO tenancy.TenantQuotas (TenantId, MaxActiveRuns, MaxTokensPerDay, MaxCredentialLeasesPerHour) VALUES (@T, 50, 50000000, 500);
-              INSERT INTO projects.Projects (ProjectId, TenantId, Name, Description, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @PN, 'otel', 1, @U, SYSUTCDATETIME());
+            @"INSERT INTO projects.Projects (ProjectId, TenantId, Name, Description, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @PN, 'otel', 1, @U, SYSUTCDATETIME());
               INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, Description, CreatedBy, CreatedAt, ProjectId)
               VALUES (@W, @T, @WN, 'otel', @U, SYSUTCDATETIME(), @P);
               INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId, CreatedAt)
               VALUES (@V, @W, 1, '{}', HASHBYTES('SHA2_256', '{}'), 'Draft', @U, SYSUTCDATETIME());
               INSERT INTO execution.RunHistory (RunId, TenantId, WorkflowVersionId, TriggerId, Status, DtfInstanceId, StartedAt, StartedByUserId)
               VALUES (@R, @T, @V, NULL, 'Running', @D, SYSUTCDATETIME(), @U);",
-            ("@T", tenantId), ("@N", $"OtelLlm {tenantId:N}"), ("@P", projectId), ("@PN", $"otel-{projectId:N}"), ("@U", DevUserId),
+            ("@T", tenantId), ("@P", projectId), ("@PN", $"otel-{projectId:N}"), ("@U", DevUserId),
             ("@W", workflowId), ("@WN", $"otel-wf-{workflowId:N}"), ("@V", versionId), ("@R", runId), ("@D", $"otel-{runId:N}"));
         return (tenantId, projectId, runId);
     }

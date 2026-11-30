@@ -72,13 +72,13 @@ public sealed class BrowserOpenRunnerTests
         var manifest = engine == "Browser" ? BrowserDefinitionRules.Manifest("Portal") : "{\"manifestVersion\":1}";
         var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(manifest))).ToLowerInvariant();
         await ExecAsync("INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, @E, @P, N'Portal', N'generic', @U);",
-            ("@D", definitionId), ("@T", world.TenantId), ("@K", "b" + definitionId.ToString("N")[..12]), ("@E", engine), ("@P", engine == "Browser" ? "playwright" : "generic"), ("@U", world.Author.UserId));
+            ("@D", definitionId), ("@T", world.TenantId), ("@K", FixedTestData.UniqueName("b")), ("@E", engine), ("@P", engine == "Browser" ? "playwright" : "generic"), ("@U", world.Author.UserId));
         await ExecAsync("INSERT INTO connectors.ConnectorDefinitionVersions (DefinitionVersionId, DefinitionId, TenantId, VersionNumber, Status, ManifestJson, AuthoredBy) VALUES (@V, @D, @T, 1, N'Draft', @M, @A);",
             ("@V", versionId), ("@D", definitionId), ("@T", world.TenantId), ("@M", manifest), ("@A", world.Author.UserId));
         await ExecAsync("UPDATE connectors.ConnectorDefinitionVersions SET Status = N'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME(), ManifestSha256 = @H, StatusChangedBy = @P, StatusChangedAt = SYSUTCDATETIME() WHERE DefinitionVersionId = @V;",
             ("@P", world.Approver.UserId), ("@H", sha), ("@V", versionId));
         await ExecAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
-            ("@C", connectionId), ("@T", world.TenantId), ("@D", definitionId), ("@N", "portal-" + connectionId.ToString("N")), ("@U", world.Author.UserId));
+            ("@C", connectionId), ("@T", world.TenantId), ("@D", definitionId), ("@N", FixedTestData.UniqueName("portal")), ("@U", world.Author.UserId));
         await InsertActiveRevisionAsync(world, connectionId, Guid.NewGuid(), 1, rig.Server.Origin + "/v1", null, null, 1000, null);
         return connectionId;
     }
@@ -104,7 +104,7 @@ public sealed class BrowserOpenRunnerTests
     public async Task Probe_GetsTheRevisionStartUrl_AndTheRowKeepsOnlyTheFixedResult()
     {
         var probe = new RecordingStartPageProbe();
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "x"), replace: Compose(probe, realAudit: true));
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "x"), replace: Compose(probe, realAudit: true), lockIsolation: true);
 
         var connection = await AddConnectionAsync(rig, "Browser");
         var testId = await RunAsync(rig, connection);
@@ -127,7 +127,7 @@ public sealed class BrowserOpenRunnerTests
     public async Task EveryProbeCode_IsAcceptedByTheMigratedConstraints()
     {
         var probe = new RecordingStartPageProbe();
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "x"), replace: Compose(probe, realAudit: false));
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "x"), replace: Compose(probe, realAudit: false), lockIsolation: true);
 
         var connection = await AddConnectionAsync(rig, "Browser");
         probe.Result = new BrowserStartPageResult("OK", 200, 90, false);
@@ -154,7 +154,7 @@ public sealed class BrowserOpenRunnerTests
     public async Task LowMemoryProbeCode_IsStored_AndABogusCodeStillViolatesTheConstraint()
     {
         var probe = new RecordingStartPageProbe { Result = new BrowserStartPageResult("BROWSER_LOW_MEMORY", null, 7, null) };
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "x"), replace: Compose(probe, realAudit: false));
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "x"), replace: Compose(probe, realAudit: false), lockIsolation: true);
 
         var testId = await RunAsync(rig, await AddConnectionAsync(rig, "Browser"));
 
@@ -168,7 +168,7 @@ public sealed class BrowserOpenRunnerTests
     [Fact]
     public async Task NoProbeComposed_CompletesBrowserUnavailable()
     {
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "x"), replace: Compose(null, realAudit: false));
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "x"), replace: Compose(null, realAudit: false), lockIsolation: true);
 
         var testId = await RunAsync(rig, await AddConnectionAsync(rig, "Browser"));
 
@@ -181,7 +181,7 @@ public sealed class BrowserOpenRunnerTests
     public async Task ADefinitionThatIsNotABrowserOne_NeverReachesTheProbe()
     {
         var probe = new RecordingStartPageProbe();
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "x"), replace: Compose(probe, realAudit: false));
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "x"), replace: Compose(probe, realAudit: false), lockIsolation: true);
 
         var testId = await RunAsync(rig, await AddConnectionAsync(rig, "HttpApi"));
 

@@ -9,6 +9,7 @@
 // scripted model that calls the tool, and assert the recorded call is refused with the catalog's code (OPERATION_NOT_AVAILABLE
 // while the connector still has another Available operation, CONNECTOR_NOT_AVAILABLE once it has none), the node ends Succeeded
 // (the model is told the call was refused and answers), and the recording connector, registry and session saw nothing.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -33,7 +34,7 @@ public sealed class ConnectorAvailabilityFlipRunTests
     private static async Task<NodeResult> RunAsync(AgentInvokeNodeExecutor executor, World world, Guid agentId, Guid agentVersionId)
     {
         var runId = await SeedRunAsync(world.TenantId);
-        var task = "Go.\nFAKE_TOOL_CALL: " + JsonSerializer.Serialize(new { name = ToolName, arguments = new { } });
+        var task = "Go.\nFAKE_TOOL_CALL: " + JsonSerializer.Serialize(new { name = world.ToolName(ToolName), arguments = new { } });
         return await executor.ExecuteAsync(Context(runId, world.TenantId, agentId, agentVersionId, task), CancellationToken.None);
     }
 
@@ -59,7 +60,7 @@ public sealed class ConnectorAvailabilityFlipRunTests
         var world = await CreateWorldAsync();
         var (_, toolVersion) = await CreateConnectorToolAsync(world, connector.Type, "fetch", ToolName);
         var (agentId, agentVersion) = await CreateAgentAsync(world, "You are a helper.", null, 5, 8000, new[] { toolVersion });
-        await using (var kit = new RegistryPromotionKit(world.TenantId))
+        await using (var kit = new RegistryPromotionKit(world.TenantId, world.Held))
         {
             var (workflowId, versionId) = await kit.SaveAgentWorkflowAsync(world.Author.UserId, agentId, agentVersion, "task");
             Assert.Empty((await kit.GetCheckAsync(workflowId, versionId)).Issues);

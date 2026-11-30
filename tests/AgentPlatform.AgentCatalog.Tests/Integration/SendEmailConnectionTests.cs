@@ -70,7 +70,7 @@ public sealed class SendEmailConnectionTests
     {
         var maker = Maker("imap");
         var checker = Checker("imap");
-        var name = "send-it-wiz-" + Guid.NewGuid().ToString("N")[..10];
+        var name = FixedTestData.UniqueName("send-it-wiz");
         var saved = await maker.Wizard.SaveDraftAsync(MailboxWizardSupport.Save(name, details: ImapWithSend(Smtp())), default);
         try
         {
@@ -135,7 +135,7 @@ public sealed class SendEmailConnectionTests
     public async Task WithoutSendDetails_StoresNone()
     {
         var maker = Maker("imap");
-        var saved = await maker.Wizard.SaveDraftAsync(MailboxWizardSupport.Save("send-it-plain-" + Guid.NewGuid().ToString("N")[..10]), default);
+        var saved = await maker.Wizard.SaveDraftAsync(MailboxWizardSupport.Save(FixedTestData.UniqueName("send-it-plain")), default);
         try
         {
             Assert.Equal("0|", await TextAsync("SELECT CONCAT(SendEnabled, N'|', SmtpServer) FROM connectors.MailboxConnectionDetails WHERE RevisionId = @R;", ("@R", saved.RevisionId)));

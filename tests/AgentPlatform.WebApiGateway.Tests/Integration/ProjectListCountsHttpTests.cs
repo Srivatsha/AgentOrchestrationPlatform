@@ -24,23 +24,30 @@ public sealed class ProjectListCountsHttpTests : IClassFixture<AuthAndHealthInte
     private Guid _p2;
     private Guid _p3Archived;
     private Guid _otherProject;
+    private TestSupport.IsolationLock _settingsLock = null!;
+    private TestSupport.IsolationLock _isolationLock = null!;
 
     /// <summary>Creates the class over the shared real host.</summary>
     /// <param name="factory">The real Gateway host.</param>
     public ProjectListCountsHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
-    /// <summary>Seeds both tenants, the projects, the memberships, the workflows and the runs.</summary>
+    /// <summary>
+    /// Locks the two fixed tenants whose whole project lists are counted (Test Isolation is the tenant under test, Test Settings the "other" tenant; always Settings
+    /// first), then seeds the projects, the memberships, the workflows and the runs.
+    /// </summary>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateAsync();
-        _other = await PersonaTenant.CreateAsync();
+        _settingsLock = await TestSupport.IsolationLock.AcquireAsync(FixedTestData.TestSettings);
+        _isolationLock = await TestSupport.IsolationLock.AcquireAsync();
+        _t = await PersonaTenant.CreateIsolationAsync();
+        _other = await PersonaTenant.CreateSettingsAsync();
         _p1 = await NewProjectAsync(_t, "P1", 1);
         _p2 = await NewProjectAsync(_t, "P2", 1);
         _p3Archived = await NewProjectAsync(_t, "P3", 2);
         _otherProject = await NewProjectAsync(_other, "O", 1);
 
         await AddMemberAsync(_t, _p1, _t.Users["Author"], "Author");
-        await AddMemberAsync(_t, _p1, _t.Users["Approver"], "Approver");
+        await AddMemberAsync(_t, _p1, _t.Users["Admin"], "Approver");
         await AddMemberAsync(_t, _p3Archived, _t.Users["Author"], "Author");
         await AddMemberAsync(_other, _otherProject, _other.Users["Author"], "Author");
 
@@ -56,8 +63,19 @@ public sealed class ProjectListCountsHttpTests : IClassFixture<AuthAndHealthInte
         await NewRunAsync(_other, otherWf, daysAgo: 0);
     }
 
-    /// <summary>Nothing to clean up (throwaway tenants).</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Removes the workflows and runs the test seeded and releases both locks (Isolation first); each lock's reset removes the projects and memberships.</summary>
+    /// <returns>A task that completes when both locks are released.</returns>
+    public async Task DisposeAsync()
+    {
+        try
+        {
+            await _isolationLock.DisposeAsync();
+        }
+        finally
+        {
+            await _settingsLock.DisposeAsync();
+        }
+    }
 
     /// <summary>A member sees only their projects, with correct counts, the status field, and the original fields still present.</summary>
     [Fact]
@@ -110,10 +128,13 @@ public sealed class ProjectListCountsHttpTests : IClassFixture<AuthAndHealthInte
         using var response = await client.GetAsync("/api/v1/projects");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var rows = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.EnumerateArray().ToList();
-        Assert.Single(rows);
-        Assert.Equal(_otherProject, rows[0].GetProperty("projectId").GetGuid());
-        Assert.Equal(1, rows[0].GetProperty("workflowCount").GetInt32());
-        Assert.Equal(1, rows[0].GetProperty("runs7d").GetInt32());
+        // Test Settings keeps projects that published rows of other test projects pin (an immutable published tool refuses the project's delete), so the list is read for this test's own project:
+        // it is there with its own counts, and none of the main tenant's projects is.
+        var own = Assert.Single(rows, r => r.GetProperty("projectId").GetGuid() == _otherProject);
+        Assert.Equal(1, own.GetProperty("workflowCount").GetInt32());
+        Assert.Equal(1, own.GetProperty("runs7d").GetInt32());
+        Assert.DoesNotContain(rows, r => new[] { _p1, _p2, _p3Archived }.Contains(r.GetProperty("projectId").GetGuid()));
+        Assert.All(rows, r => Assert.Equal(_other.TenantId, r.GetProperty("tenantId").GetGuid()));
     }
 
     /// <summary>GETs the list as a persona of the main tenant and keys the rows by project id.</summary>

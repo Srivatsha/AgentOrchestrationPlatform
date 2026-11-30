@@ -61,19 +61,13 @@ public sealed class WorkflowStudioChatSessionAccessTests : IAsyncLifetime
         public string Classify(IReadOnlyList<LlmMessage> messages) => "classification";
     }
 
-    /// <summary>Creates a second real user, so access rules can be tested between two people.</summary>
+    /// <summary>Returns the fixed Test Main Maker as the second person, so access rules can be tested between two people (no user is inserted).</summary>
+    /// <returns>The fixed Maker user id.</returns>
+    /// <remarks>Steps: 1. Make sure the fixed data exists. 2. Return the fixed Maker; the session ids each test makes keep its assertions independent of other tests.</remarks>
     private static async Task<Guid> CreateAdditionalUserAsync()
     {
-        var userId = Guid.NewGuid();
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync().ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@UserId, @Email, @Subject, 'ChatAccess Test User');";
-        command.Parameters.AddWithValue("@UserId", userId);
-        command.Parameters.AddWithValue("@Email", $"{userId:N}@chataccess.tests.local");
-        command.Parameters.AddWithValue("@Subject", $"chataccess-test-{userId:N}");
-        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-        return userId;
+        await FixedTestData.EnsureAsync().ConfigureAwait(false);
+        return FixedTestData.Users.MainMaker;
     }
 
     /// <summary>Inserts a real registry.WorkflowDefinitions row - studio.ChatSessions.WorkflowId is a real FK, so a session can only be scoped to a workflow that exists.</summary>

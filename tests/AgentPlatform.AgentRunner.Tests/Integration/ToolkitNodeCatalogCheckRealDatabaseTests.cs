@@ -13,6 +13,7 @@
 // The recording session provider and connector registry are observers that prove "nothing executed"; the catalog read, the
 // refusal rule and the Registry gate under test are the real ones. The end-to-end broker path for HttpApi is covered by
 // ToolkitActionNodeExecutorRealIntegrationTests and ToolkitInvokerAdapterRealIntegrationTests.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -306,7 +307,7 @@ public sealed class ToolkitNodeCatalogCheckRealDatabaseTests
     private static async Task<(RegistryPromotionKit Registry, World World)> KitAsync()
     {
         var world = await CreateWorldAsync();
-        return (new RegistryPromotionKit(world.TenantId), world);
+        return (new RegistryPromotionKit(world.TenantId, world.Held), world);
     }
 
     /// <summary>A workflow whose toolkit node uses a Planned connector is refused at promotion; the panel check and the enforced promote agree.</summary>

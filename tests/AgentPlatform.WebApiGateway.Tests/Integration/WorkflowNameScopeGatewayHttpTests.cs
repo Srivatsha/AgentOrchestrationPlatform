@@ -9,6 +9,8 @@
 //     for B's name), and a run in B answers with the same 404 as a missing run;
 //   * creating the same name in project A as a hidden project B holds succeeds, a collision inside A is the generic 409, and the
 //     collision answer is byte-identical whether or not B also holds the name (the cross-project existence oracle is gone).
+// Queue step 16: the tests work in the fixed Test Main tenant (shared, parallel): every project, workflow and name is unique to the test and carries the "tst-" prefix, and each assertion reads the
+// test's own runs, tasks and projects by id.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -34,16 +36,16 @@ public sealed class WorkflowNameScopeGatewayHttpTests : IClassFixture<AuthAndHea
     public WorkflowNameScopeGatewayHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
     /// <summary>
-    /// Seeds a tenant with projects A (Author and Approver are members) and B (nobody but the Admin reaches it), a workflow
+    /// Seeds the Test Main tenant with projects A (Author and Approver are members) and B (nobody but the Admin reaches it), a workflow
     /// with the identical name in each, two completed runs in A, one failed run in B, and a pending approval task on a run per project.
     /// </summary>
     public async Task InitializeAsync()
     {
         _t = await PersonaTenant.CreateAsync();
         var tag = Guid.NewGuid().ToString("N")[..10];
-        _sharedName = "Invoice-Approval-" + tag;
-        _projectAName = "Finance-" + tag;
-        _projectBName = "Legal-Secret-" + tag;
+        _sharedName = "tst-invoice-approval-" + tag;
+        _projectAName = "tst-finance-" + tag;
+        _projectBName = "tst-legal-secret-" + tag;
         _projectA = Guid.NewGuid();
         _projectB = Guid.NewGuid();
         await InsertProjectAsync(_projectA, _projectAName);
@@ -65,7 +67,7 @@ public sealed class WorkflowNameScopeGatewayHttpTests : IClassFixture<AuthAndHea
         _taskB = await InsertApprovalAsync(await InsertRunAsync(versionB, "Running"));
     }
 
-    /// <summary>Nothing to clean up (throwaway tenant).</summary>
+    /// <summary>Nothing to clean up: the rows are unique to this test and carry the "tst-" prefix; the shared tenant is cleaned by the sweep.</summary>
     public Task DisposeAsync() => Task.CompletedTask;
 
     /// <summary>An Admin sees every run; each of the same-named workflows' runs carries its own workflow id, project id and project name.</summary>
@@ -103,7 +105,8 @@ public sealed class WorkflowNameScopeGatewayHttpTests : IClassFixture<AuthAndHea
         Assert.DoesNotContain(_runB.ToString(), ids);
         Assert.DoesNotContain(_projectBName, reply.Body);
         Assert.DoesNotContain(_projectB.ToString(), reply.Body, StringComparison.OrdinalIgnoreCase);
-        Assert.All(items, r => Assert.Equal(_projectAName, r.GetProperty("projectName").GetString()));
+        // The shared tenant has other tests' runs too: the member sees this test's two same-named workflows only through project A.
+        Assert.All(items.Where(r => r.GetProperty("workflowId").GetGuid() == _wfA || r.GetProperty("workflowId").GetGuid() == _wfB), r => Assert.Equal(_projectAName, r.GetProperty("projectName").GetString()));
     }
 
     /// <summary>Run detail: a member gets A's run with its project name; B's run is the same 404 as a missing run; an Admin reads B's run with B's name.</summary>

@@ -18,9 +18,24 @@ using Xunit;
 
 /// <summary>Exercises the real <see cref="ToolkitInvokerAdapter"/> against the real Credential Broker + Agent Toolkit pipeline, over a real public HTTP target.</summary>
 [Collection(CredentialBrokerCollection.Name)]
-public sealed class ToolkitInvokerAdapterRealIntegrationTests
+public sealed class ToolkitInvokerAdapterRealIntegrationTests : IAsyncLifetime
 {
     private readonly CredentialBrokerProcessFixture _credentialBroker;
+    private SqlTestSupport.RowSet? _rows; // holds the Test Isolation lock for the test (see SeedAsync): scope "invoke" and Approver users must be tenant-exclusive
+
+    /// <summary>Nothing to prepare: the rows are made by each test and removed in <see cref="DisposeAsync"/> (xunit calls IAsyncLifetime, not IAsyncDisposable, on a test class).</summary>
+    /// <returns>A completed task.</returns>
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    /// <summary>Removes the workflow and run this test seeded in the fixed Test Isolation tenant and releases its lock (their Running run would otherwise count against its active-run quota).</summary>
+    /// <returns>A task that completes when removal was attempted.</returns>
+    public async Task DisposeAsync()
+    {
+        if (_rows is not null)
+        {
+            await _rows.DisposeAsync();
+        }
+    }
 
     /// <summary>Creates the test class with the collection-shared real Credential Broker process fixture this adapter's own real pipeline call needs.</summary>
     /// <param name="credentialBroker">The real, separately-started Credential Broker process this run's checkout is issued against.</param>
@@ -33,17 +48,18 @@ public sealed class ToolkitInvokerAdapterRealIntegrationTests
     [Fact]
     public async Task InvokeAsync_RealPipeline_SucceedsAgainstRealHttpTarget()
     {
+        _rows = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestIsolation);
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"agentrunner-it-{Guid.NewGuid():N}");
+        var tenantId = FixedTestData.TestIsolation;
         await SqlTestSupport.SeedTenantQuotaAsync(connection, tenantId);
         var graphJson = SqlTestSupport.BuildGraphDocumentJson(
             "Start",
             new[] { new SqlTestSupport.GraphNodeSeed("Start", "harness.turn", new Dictionary<string, string>()) },
             Array.Empty<SqlTestSupport.GraphEdgeSeed>());
-        var workflowVersionId = await SqlTestSupport.SeedWorkflowVersionAsync(connection, tenantId, $"agentrunner-it-workflow-{Guid.NewGuid():N}", graphJson);
+        var workflowVersionId = await SqlTestSupport.SeedWorkflowVersionAsync(connection, tenantId, $"agentrunner-it-workflow-{Guid.NewGuid():N}", graphJson, _rows);
         await SqlTestSupport.SeedCredentialScopeDeclarationAsync(connection, workflowVersionId, "HttpApi", "invoke");
         var runId = Guid.NewGuid();
-        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, workflowVersionId);
+        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, workflowVersionId, _rows);
 
         var configuration = AgentRunnerTestHostFactory.BuildConfiguration(
             taskHubName: $"agentrunner-it-{Guid.NewGuid():N}",

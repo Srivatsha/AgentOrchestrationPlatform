@@ -10,6 +10,7 @@
 // store in Pending/Running status - never Completed, since nothing claims and executes it. This
 // is the expected, documented state of this integration point per this chunk's own SKILL.md and
 // IWorkflowRunDispatcher.cs's file header, not a defect.
+// Tenants and users are the fixed ones of tests/Shared/FixedTestData.cs (Test Main, Acme Corp as the other tenant, Test Settings for the quota test).
 
 using AgentPlatform.WebApiGateway.Application.Dtos;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
@@ -40,11 +41,15 @@ public sealed class WorkflowRunServiceIntegrationTests : IAsyncLifetime
     }
 
     /// <summary>xUnit lifecycle hook: disposes the DI container after this class's tests finish.</summary>
-    public Task DisposeAsync()
+    /// <remarks>Steps: 1. Dispose the container. 2. Cancel the open runs of the workflows the tests seeded in Test Main (no worker serves the test host, so they would stay Running against its quota).</remarks>
+    public async Task DisposeAsync()
     {
         _root.Dispose();
-        return Task.CompletedTask;
+        await RunCleanup.CancelAsync();
     }
+
+    /// <summary>Tracks every workflow this class seeds (static: the seed helper is static; xUnit runs a class's tests one at a time).</summary>
+    private static readonly TestSupport.RunCleanup RunCleanup = new();
 
     /// <summary>
     /// Seeds a WorkflowDefinitions row (test fixture setup, via direct EF add against the real
@@ -54,7 +59,7 @@ public sealed class WorkflowRunServiceIntegrationTests : IAsyncLifetime
     /// </summary>
     private static async Task<(Guid WorkflowId, Guid PromotedVersionId)> SeedPromotedWorkflowAsync(IServiceProvider scoped, Guid tenantId, Guid authorUserId)
     {
-        var workflowId = Guid.NewGuid();
+        var workflowId = RunCleanup.Track(Guid.NewGuid()); // cancelled when the class ends; the stale-run janitor may also cancel this process's own runs
 
         var registryDb = scoped.GetRequiredService<WorkflowRegistryDbContext>();
         registryDb.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
@@ -78,18 +83,8 @@ public sealed class WorkflowRunServiceIntegrationTests : IAsyncLifetime
 
         var promotionService = scoped.GetRequiredService<IPromotionService>();
         // Promoted by a DIFFERENT user than the author - maker-checker, enforced by the real
-        // Registry, requires this; a second throwaway user stands in for a real second reviewer.
-        var approverUserId = Guid.NewGuid();
-        await using (var connection = new SqlConnection(TestSupport.ConnectionString))
-        {
-            await connection.OpenAsync();
-            await using var command = connection.CreateCommand();
-            command.CommandText = "INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@Id, @Email, @Sub, 'Test Approver');";
-            command.Parameters.AddWithValue("@Id", approverUserId);
-            command.Parameters.AddWithValue("@Email", $"{approverUserId:N}@webapigateway.tests.local");
-            command.Parameters.AddWithValue("@Sub", $"webapigateway-test-approver-{approverUserId:N}");
-            await command.ExecuteNonQueryAsync();
-        }
+        // Registry, requires this; the fixed Test Main Approver stands in for a real second reviewer.
+        var approverUserId = FixedTestData.Users.MainChecker;
 
         await promotionService.PromoteAsync(versionId, AgentPlatform.WorkflowRegistry.Domain.ValueObjects.EnvironmentName.Dev, new AgentPlatform.WorkflowRegistry.Domain.ValueObjects.UserId(approverUserId));
 
@@ -183,7 +178,7 @@ public sealed class WorkflowRunServiceIntegrationTests : IAsyncLifetime
             {
                 WorkflowId = unpromotedWorkflowId,
                 TenantId = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(tenantId),
-                Name = "Never promoted",
+                Name = $"Never promoted {unpromotedWorkflowId:N}",
                 CreatedBy = authorUserId,
                 CreatedAt = DateTime.UtcNow
             });
@@ -209,7 +204,7 @@ public sealed class WorkflowRunServiceIntegrationTests : IAsyncLifetime
     public async Task GetRunAsync_DifferentTenant_ReportsNotFound_NeverLeaksCrossTenantExistence()
     {
         var (ownerTenantId, authorUserId) = await TestSupport.CreateTestTenantAsync();
-        var (otherTenantId, _) = await TestSupport.CreateTestTenantAsync();
+        var (otherTenantId, _) = await TestSupport.CreateOtherTenantAsync();
         RunId capturedRunId = default;
 
         await TestSupport.RunAsTenantAsync(_root, ownerTenantId, async scoped =>
@@ -231,7 +226,10 @@ public sealed class WorkflowRunServiceIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task StartRunAsync_QuotaExhausted_ThrowsRunQuotaExceededException()
     {
-        var (tenantId, authorUserId) = await TestSupport.CreateTestTenantAsync();
+        // The quota is a tenant setting, so this runs in the fixed Test Settings tenant under its lock (reset at release).
+        await using var settings = await TestSupport.IsolationLock.AcquireAsync(FixedTestData.TestSettings);
+        var tenantId = FixedTestData.TestSettings;
+        var authorUserId = FixedTestData.Users.SettingsAuthor;
 
         // Set this tenant's quota to zero, so the very first run request is already at capacity.
         await using (var connection = new SqlConnection(TestSupport.ConnectionString))

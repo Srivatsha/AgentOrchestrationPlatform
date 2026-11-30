@@ -54,7 +54,7 @@ public interface IProjectMemberStore
     Task<ProjectMemberPage> ListPageAsync(Guid projectId, int page, int pageSize);
 
     /// <summary>
-    /// Whether the persona id is one a project member may carry (Project Owner, Author, Approver or Viewer, resolved by
+    /// Whether the persona id is one a project member may carry (Project Owner, Author, Approver, Viewer or Operator, resolved by
     /// name). Admin and unknown ids are not assignable.
     /// </summary>
     /// <param name="personaRoleId">The persona (role) id.</param>

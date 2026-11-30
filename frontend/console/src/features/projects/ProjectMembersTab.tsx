@@ -21,7 +21,7 @@ import type { DirectoryMember } from '@/shared/api/IAdminUsersClient';
 import type { ProjectMember } from '@/shared/api/IProjectClient';
 
 /** The personas a project member may hold; the server refuses Admin here, so the Console does not offer it. */
-export const MEMBER_PERSONA_NAMES: readonly string[] = ['Project Owner', 'Author', 'Approver', 'Viewer'];
+export const MEMBER_PERSONA_NAMES: readonly string[] = ['Project Owner', 'Author', 'Approver', 'Viewer', 'Operator'];
 
 /**
  * Turns a failed member change into a message a person can act on.

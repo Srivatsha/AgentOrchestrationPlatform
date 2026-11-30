@@ -26,6 +26,9 @@ internal sealed class RecordingWizardAudit : IConnectionWizardAudit
     /// <summary>True makes every required write throw (the audit store is "down").</summary>
     public bool FailRequired { get; set; }
 
+    /// <summary>The users of the actors built over this recorder (one recorder per test world), so a later actor can be a person nobody else of the world is.</summary>
+    public HashSet<Guid> UsedUsers { get; } = new();
+
     /// <inheritdoc/>
     public Task RecordAsync(WizardAuditEvent auditEvent, bool required, CancellationToken cancellationToken)
     {
@@ -86,6 +89,11 @@ internal static class ConnectionWizardSupport
     {
         var codeList = codes.ToArray();
         audit ??= new RecordingWizardAudit();
+        lock (audit.UsedUsers)
+        {
+            audit.UsedUsers.Add(userId);
+        }
+
         var guard = GuardFor(tenantId, userId, codeList);
         var connectionStore = new SqlConnectionStore(ConnectionString);
         var definitionStore = new SqlConnectorDefinitionStore(ConnectionString);
@@ -106,20 +114,31 @@ internal static class ConnectionWizardSupport
             toolActor, audit, testAudit);
     }
 
-    /// <summary>A fresh tenant with a maker and a checker sharing one audit recorder.</summary>
+    /// <summary>A fixed tenant (Test Main by default) with a maker and a checker (fixed users) sharing one audit recorder.</summary>
+    /// <param name="inTenant">The fixed tenant to use: null for Test Main, <see cref="FixedTestData.AcmeCorp"/> for a foreign tenant that only probes, or <see cref="FixedTestData.TestSettings"/> when the caller holds its lock and the tenant keeps durable rows.</param>
     /// <returns>The tenant id, the maker and the checker.</returns>
-    public static async Task<(Guid TenantId, WizardActor Maker, WizardActor Checker)> NewTenantAsync()
+    public static async Task<(Guid TenantId, WizardActor Maker, WizardActor Checker)> NewTenantAsync(Guid? inTenant = null)
     {
-        var tenant = await CreateTenantAsync();
+        var tenant = await TenantAsync(inTenant);
         var audit = new RecordingWizardAudit();
-        return (tenant, ActAsWizard(tenant, await CreateUserAsync(), MakerCodes, audit), ActAsWizard(tenant, await CreateUserAsync(), CheckerCodes, audit));
+        return (tenant, ActAsWizard(tenant, UserFor(tenant, 0), MakerCodes, audit), ActAsWizard(tenant, UserFor(tenant, 1), CheckerCodes, audit));
     }
 
-    /// <summary>Another person in the same tenant with the codes, sharing the audit recorder of <paramref name="like"/>.</summary>
+    /// <summary>Another person in the same tenant with the codes, sharing the audit recorder of <paramref name="like"/>: a fixed user no other actor of the world is.</summary>
     /// <param name="like">An existing actor of the tenant.</param>
     /// <param name="codes">The codes.</param>
     /// <returns>A new actor.</returns>
-    public static async Task<WizardActor> AnotherAsync(WizardActor like, IEnumerable<string> codes) => ActAsWizard(like.TenantId, await CreateUserAsync(), codes, like.Audit);
+    /// <remarks>Steps: 1. Take the first of the 25 fixed users that no actor over this recorder uses (identities only; the actor holds its codes directly). 2. Build the actor over it.</remarks>
+    public static Task<WizardActor> AnotherAsync(WizardActor like, IEnumerable<string> codes)
+    {
+        Guid userId;
+        lock (like.Audit.UsedUsers)
+        {
+            userId = UserPool(like.TenantId).First(u => !like.Audit.UsedUsers.Contains(u));
+        }
+
+        return Task.FromResult(ActAsWizard(like.TenantId, userId, codes, like.Audit));
+    }
 
     /// <summary>One read-only operation for the wizard.</summary>
     /// <param name="key">Operation key.</param>
@@ -138,7 +157,7 @@ internal static class ConnectionWizardSupport
     /// <param name="baseUrl">The base URL.</param>
     /// <returns>The request.</returns>
     public static WizardSaveRequest Save(string? name = null, Guid? connectionId = null, string? scope = null, IReadOnlyList<WizardOperation>? operations = null, string? baseUrl = null) =>
-        new(connectionId, RestConnectionTypeRegistration.TypeKey, name ?? "wiz-" + Guid.NewGuid().ToString("N")[..10], "Test connection", baseUrl ?? "https://" + AllowedHost + "/v1",
+        new(connectionId, RestConnectionTypeRegistration.TypeKey, name ?? FixedTestData.UniqueName("wiz"), "Test connection", baseUrl ?? "https://" + AllowedHost + "/v1",
             scope is null ? null : "HttpApi", scope, null, null, null, operations ?? new[] { Operation() }, null);
 
     /// <summary>The ids of the definition rows the wizard created for a tenant and a connection name, by plain SQL (a test oracle).</summary>

@@ -3,6 +3,7 @@
 // in Development it stores the PDF as an encrypted artifact of an existing run (tenant and project from the run's own records), reads it through the
 // document runtime and succeeds; it is refused outside Development, for a run that does not exist, for a file that is not a PDF, and when no Documents tool
 // exists; and what it logs holds counts and codes only, never page text or metadata values.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 using AgentPlatform.AgentRunner.Tests.TestSupport;
@@ -30,7 +31,7 @@ public sealed class DevDocumentReadCommandTests
         public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
     }
 
-    private static async Task<DefinitionRig> RigAsync(string environment, bool withConnectionString = true)
+    private static async Task<DefinitionRig> RigAsync(string environment, bool withConnectionString = true, AgentInvokeTestSupport.World? world = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(withConnectionString ? new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() } : new Dictionary<string, string?>()).Build();
         var rig = await DefinitionRig.CreateAsync(
@@ -39,7 +40,8 @@ public sealed class DevDocumentReadCommandTests
             {
                 services.AddSingleton<IHostEnvironment>(new FakeEnvironment(environment));
                 services.AddSingleton<IConfiguration>(configuration);
-            });
+            },
+            existingWorld: world);
         await ReadDocumentRuntimeTests.RegisterDocumentsCatalogAsync(rig.Provider);
         return rig;
     }
@@ -98,7 +100,9 @@ public sealed class DevDocumentReadCommandTests
             Assert.Equal(2, await DevDocumentReadCommand.RunAsync(development.Provider, new[] { DevDocumentReadCommand.FileSwitch + pdf, "--run=not-a-guid" }));
             Assert.Equal("0", await ScalarAsync("SELECT COUNT(*) FROM artifacts.Artifacts WHERE RunId = @R", ("@R", development.RunId)));
 
-            await using var noTool = await RigAsync("Development");
+            // "No Documents tool exists" is a whole-tenant fact, so this one runs in Test Isolation, which holds nothing else, under its lock.
+            await using var isolation = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestIsolation);
+            await using var noTool = await RigAsync("Development", world: await AgentInvokeTestSupport.CreateLockedWorldAsync(isolation));
             Assert.Equal(2, await DevDocumentReadCommand.RunAsync(noTool.Provider, new[] { DevDocumentReadCommand.FileSwitch + pdf, "--run=" + noTool.RunId }));
             Assert.Equal("0", await ScalarAsync("SELECT COUNT(*) FROM artifacts.Artifacts WHERE RunId = @R", ("@R", noTool.RunId)));
         }
