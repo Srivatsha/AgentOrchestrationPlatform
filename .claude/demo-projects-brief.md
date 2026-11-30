@@ -79,6 +79,13 @@ This is coordinator work at merge time, a few API calls and no builder chunk. If
 ## Port to master (end)
 When the owner says so, move all three projects to the main environment. The move is the test of migrating projects between installations. It needs an export and import of projects: workflows and versions, queues, connection links with re-approval, intakes, triggers, and asset names without values. That is a future chunk, tied to ADR 0006 (deployment stages, owner discussion pending). Its design is proposed when the move comes up.
 
+### 4. Exception Resolver (hero workflow, owner 2026-11-29)
+- Called by the Performer as a sub-workflow when an invoice does not match.
+- Pass 1: fork/join to gather PO lines, goods receipts and vendor; For Each three-way match per line (price variance over 2%, short quantity, closed PO); duplicate check over the work queue; exception classifier agent with a typed contract (low confidence goes to a person); routing: under 1,000 price-only auto-accept, up to 10,000 one approval, over 10,000 two approvals with SLA and escalation; reason codes and reporting fields.
+- Pass 2: vendor query loop (agent drafts, Send email sends once, item ends WAITING_ON_VENDOR, a reply re-queues it).
+- The Reporter groups by exception type (counts, value, average resolution time).
+- Agents only for classification and drafting. The Performer portal check is deterministic Run tool browser steps (owner, 2026-11-29); the agentic portal version belongs in Swyft Agents.
+
 ## Gap list
 Filled from the Swyft Demo build report (2026-11-29) and kept current.
 
