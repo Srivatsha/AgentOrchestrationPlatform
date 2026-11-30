@@ -51,7 +51,10 @@ SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
 -- 0. Preconditions ---------------------------------------------------------------------------------------------------------------------------------------------------
--- Steps: refuse any tenant but the three constants; refuse a negative age; refuse apply outside a caller transaction.
+-- Steps: refuse any database but AgentPlatformOwnerTest (the only database the .ps1 and the tests ever point this at; AgentPlatformDev and any other name, or an empty one,
+-- are refused); refuse any tenant but the three constants; refuse a negative age; refuse apply outside a caller transaction.
+IF ISNULL(DB_NAME(), N'') COLLATE Latin1_General_100_BIN2 <> N'AgentPlatformOwnerTest'
+    THROW 50900, 'dev-cleanup-tst-versions: this core runs only against the AgentPlatformOwnerTest database.', 1;
 IF @TenantId NOT IN (CONVERT(uniqueidentifier, '33333333-3333-3333-3333-000000000001'), CONVERT(uniqueidentifier, '33333333-3333-3333-3333-000000000002'), CONVERT(uniqueidentifier, '33333333-3333-3333-3333-000000000003'))
     THROW 50900, 'dev-cleanup-tst-versions: only the three fixed test tenants (33333333-3333-3333-3333-00000000000[1-3]) may be cleaned.', 1;
 IF @MinAgeMinutes < 0
