@@ -65,6 +65,17 @@ describe('calculateNodeType', () => {
     expect(issues[3]!.message).toContain("Line 5: 'd' is already defined");
   });
 
+  it('reports more than 64 different references on the first line that goes over, with its line number', () => {
+    const lines: string[] = [];
+    for (let i = 1; i <= 32; i++) lines.push(`v${i} = {{a${i}}} + {{b${i}}}`);
+    lines.push('over = {{a1}} + {{extra}}');
+    lines.push('fine = 1');
+    const issues = calculateNodeType.validate(calc(lines.join(String.fromCharCode(10))), { startNodeId: 'calc', nodes: [], edges: [] });
+    expect(issues).toHaveLength(1);
+    expect(issues[0]!.code).toBe('CALCULATE_EXPRESSION_INVALID');
+    expect(issues[0]!.message).toContain('Line 33: this step uses more than 64 different values from the run.');
+  });
+
   it('describes its output from the parsed lines, with types, so later steps can pick the names', () => {
     const node = calc('variance = 5 - 3\nok = variance > 1\nlabel = "x"\nbad = 1 +');
     expect(calculateNodeType.getOutputSchema!(node)).toEqual({

@@ -107,7 +107,7 @@ A **Calculate** step (under **Flow control**) works out named values from earlie
 - **Excel style:** `IF`, `ROUND`, `ABS`, `MIN`, `MAX`, `SUM`, in any letter case.
 - **LINQ style:** `rows.Sum(r => r.Price)`, `rows.Count()`, `rows.Average(r => r.Price)`, `rows.Any(r => r.Qty > 10)`, `rows.All(r => r.Qty > 0)`, and `rows[0].Field` for one row. The part after `=>` is one simple expression over the row's fields and constants.
 
-**Limits.** At most 50 lines, 2,000 characters per line, brackets and calls nested 32 deep, and 10,000 rows in a list.
+**Limits.** At most 50 lines, 2,000 characters per line, 64 different values from the run per step, brackets and calls nested 32 deep, and 10,000 rows in a list.
 
 **When a line fails.** A line that cannot be calculated (a value that has no value, text in a sum, a division by zero, an unknown name) fails the step with a plain message that names the line and the reason, such as `Calculate 'calc': Line 2: cannot divide by zero.` It never shows the values. **A failing line stops the step**: if the step has an **On error** line the run follows it, otherwise the run ends Failed. Studio and the promotion check refuse a line that could never work (a typing mistake, an unknown name or function, the wrong number of arguments), with the line number, but cannot know a value in advance.
 

@@ -274,7 +274,7 @@ export function CalculateEditor({ node, onPropertyChange, graph, registry, asset
       <p className="text-xs text-ink-muted" data-testid="calculate-failure-note">
         A failing line stops the step. To carry on when a calculation fails, add an On error line from this step.
       </p>
-      <p className="text-xs text-ink-muted">At most 50 lines, and 2,000 characters per line.</p>
+      <p className="text-xs text-ink-muted">At most 50 lines, 2,000 characters per line, and 64 different values from the run per step.</p>
     </div>
   );
 }

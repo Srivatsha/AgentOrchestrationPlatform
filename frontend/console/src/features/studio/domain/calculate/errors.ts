@@ -7,12 +7,13 @@ export type ReasonCode =
   | 'InvalidCharacter' | 'Syntax' | 'InvalidName' | 'DuplicateName' | 'UnknownName' | 'UnknownFunction' | 'UnknownMethod'
   | 'InvalidLambda' | 'InvalidFormat' | 'WrongArguments' | 'NumberOutOfRange' | 'InvalidDate' | 'InvalidArgument'
   | 'MissingValue' | 'IndexOutOfRange' | 'TypeMismatch' | 'DivisionByZero' | 'Overflow' | 'EmptyList' | 'ExpressionTooLong'
-  | 'TooManyLines' | 'TooDeep' | 'ListTooLarge' | 'TextTooLong' | 'TooMuchWork' | 'InvalidText' | 'TimedOut' | 'InternalError';
+  | 'TooManyLines' | 'TooManyReferences' | 'TooDeep' | 'ListTooLarge' | 'TextTooLong' | 'TooMuchWork' | 'InvalidText' | 'TimedOut' | 'InternalError';
 
 /** The size limits of the engine (GRAMMAR section 7). */
 export const LIMITS = {
   maxExpressionLength: 2000,
   maxLines: 50,
+  maxReferences: 64,
   maxDepth: 32,
   maxListRows: 10_000,
   maxNameLength: 64,
@@ -55,6 +56,7 @@ export function describeCode(code: string): string {
     case 'EmptyList': return 'cannot average a list with no rows';
     case 'ExpressionTooLong': return 'the expression is longer than the expression limit';
     case 'TooManyLines': return 'there are more lines than the limit allows';
+    case 'TooManyReferences': return 'the step uses more different values from the run than the limit allows';
     case 'TooDeep': return 'the expression is nested too deeply';
     case 'ListTooLarge': return 'the list has more rows than the limit allows';
     case 'TextTooLong': return 'the text is longer than the limit allows';

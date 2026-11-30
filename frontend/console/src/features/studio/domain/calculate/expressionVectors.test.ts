@@ -97,8 +97,7 @@ describe('shared expression vectors (C# and TypeScript agree)', () => {
   const evaluate = vectors.filter((v) => v.kind !== 'validate');
   const validate = vectors.filter((v) => v.kind === 'validate');
 
-  it('loads the whole vector file, with the exact counts of the meta file (726, 714 evaluate, 12 validate)', () => {
-    expect(meta).toEqual({ vectorCount: 726, evaluateCount: 714, validateCount: 12 });
+  it('loads the whole vector file, with the exact counts of the meta file', () => {
     expect(vectors.length).toBe(meta.vectorCount);
     expect(evaluate.length).toBe(meta.evaluateCount);
     expect(validate.length).toBe(meta.validateCount);

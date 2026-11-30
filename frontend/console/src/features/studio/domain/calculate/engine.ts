@@ -10,7 +10,7 @@ import { compareValues } from './compare';
 import { daysBetween, formatDateOnly, parseIsoDate } from './dates';
 import { ExprError, LIMITS, describeCode, isBlankChar, trimBlank } from './errors';
 import { formatNumber, parseFormat, toLowerAscii, toUpperAscii, trimAscii } from './formats';
-import { findBindings, tokenize } from './lexer';
+import { findBindings, tokenize, type Token } from './lexer';
 import { isReserved, parseTokens, type Node, type ParseScope } from './parser';
 import { boolV, canonical, dateV, numV, textV, type BindingValue, type ExprType, type NamedValue, type Row, type Scalar, type Value } from './values';
 
@@ -151,10 +151,30 @@ function collectReferences(lines: readonly string[]): string[] {
 }
 
 /**
+ * Counts a line's distinct binding references against the per-step limit (security review N1).
+ * @param tokens The line's tokens.
+ * @param distinct The distinct reference texts seen so far in this step (case-sensitive, as written); updated here.
+ * @param expressionOffset The 0-based column of the expression in the physical line.
+ * @remarks Steps: for each Binding token in text order, skip a reference already seen; otherwise, when 64 are already counted, throw TooManyReferences at that reference (column of its opening braces); else remember it. A reference past the limit is not remembered, so every later new reference fails the same way.
+ */
+function checkReferenceLimit(tokens: readonly Token[], distinct: Set<string>, expressionOffset: number): void {
+  for (const token of tokens) {
+    if (token.kind !== 'Binding' || distinct.has(token.text)) continue;
+    if (distinct.size >= LIMITS.maxReferences) {
+      throw new ExprError('TooManyReferences', {
+        body: `this step uses more than ${LIMITS.maxReferences} different values from the run`,
+        absoluteColumn: expressionOffset + token.pos + 1,
+      });
+    }
+    distinct.add(token.text);
+  }
+}
+
+/**
  * Parses and checks a step's lines.
  * @param input The step's text, or its physical lines.
  * @returns The per-line diagnostics and, when valid, the program.
- * @remarks Steps: collect the binding references (suggestion candidates); walk the lines skipping blank ones; the 51st non-blank line is TooManyLines and the walk stops; per line find the first =, check the name (InvalidName, DuplicateName), check the expression (empty is Syntax, over 2,000 characters ExpressionTooLong), tokenize it whole, then parse it against the names so far; a line with an error still defines its name (type any) so later lines do not cascade; with no error return the program.
+ * @remarks Steps: collect the binding references (suggestion candidates); walk the lines skipping blank ones; the 51st non-blank line is TooManyLines and the walk stops; per line find the first =, check the name (InvalidName, DuplicateName), check the expression (empty is Syntax, over 2,000 characters ExpressionTooLong), tokenize it whole, count its new distinct references against the limit of 64 (TooManyReferences), then parse it against the names so far; a line with an error still defines its name (type any) so later lines do not cascade; with no error return the program.
  */
 export function parseExpressions(input: string | null | undefined | readonly string[]): ParseResult {
   const lines = typeof input === 'string' || input === null || input === undefined ? splitLines(input) : input;
@@ -163,6 +183,7 @@ export function parseExpressions(input: string | null | undefined | readonly str
   const names = new Map<string, ExprType>();
   const nameOrder: string[] = [];
   const references = collectReferences(lines);
+  const distinctReferences = new Set<string>();
   let failed = false;
   let nonBlank = 0;
   for (let index = 0; index < lines.length; index++) {
@@ -204,7 +225,9 @@ export function parseExpressions(input: string | null | undefined | readonly str
         throw new ExprError('ExpressionTooLong', { body: 'the expression is longer than 2000 characters', absoluteColumn: expressionOffset + 1 });
       }
       const scope: ParseScope = { names, nameOrder, references };
-      const root = parseTokens(tokenize(expression), scope);
+      const tokens = tokenize(expression);
+      checkReferenceLimit(tokens, distinctReferences, expressionOffset);
+      const root = parseTokens(tokens, scope);
       names.set(name, root.type);
       nameOrder.push(name);
       programLines.push({ lineNumber, name, root, expressionOffset });
