@@ -112,8 +112,12 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
         (_tenantId, _userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
     }
 
-    /// <summary>Nothing to clean up here: every workflow, version and run is uniquely named or id-keyed inside the fixed tenant.</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Cancels the runs this class started through the Gateway (no worker serves the test host, so they would stay Running and count against the tenant's quota); rows are otherwise uniquely named or id-keyed inside the fixed tenant.</summary>
+    /// <remarks>Steps: 1. Mark the open runs of the workflows this class promoted as Cancelled through <see cref="TestSupport.RunCleanup"/>.</remarks>
+    public Task DisposeAsync() => _runCleanup.CancelAsync();
+
+    /// <summary>Tracks the workflows this class starts runs of, so DisposeAsync can cancel them.</summary>
+    private readonly TestSupport.RunCleanup _runCleanup = new();
 
     private static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
     {
@@ -147,7 +151,7 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
     /// <summary>Seeds a workflow (graph with an approval node) and one version, returning their ids.</summary>
     private async Task<Guid> SeedVersionAsync()
     {
-        var workflowId = Guid.NewGuid();
+        var workflowId = _runCleanup.Track(Guid.NewGuid());
         var versionId = Guid.NewGuid();
         const string graph = "{\"StartNodeId\":\"gate\",\"Nodes\":[{\"NodeId\":\"gate\",\"NodeType\":\"approval.human\",\"DisplayName\":\"Sign-off\"}]}";
         await ExecAsync(@"
@@ -374,7 +378,7 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
     /// <summary>Seeds a workflow with a promoted Dev version through the real Registry services, in this test's tenant.</summary>
     private async Task<Guid> SeedAndPromoteWorkflowAsync()
     {
-        var workflowId = Guid.NewGuid();
+        var workflowId = _runCleanup.Track(Guid.NewGuid());
         await TestSupport.RunAsTenantAsync(_factory.Services, _tenantId, async scoped =>
         {
             var registryDb = scoped.GetRequiredService<WorkflowRegistryDbContext>();

@@ -26,10 +26,20 @@ using Xunit;
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
 
 /// <summary>End-to-end HTTP tests against a real, running Web API Gateway host - see this file's own header.</summary>
-public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>
+public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>, IAsyncLifetime
 {
     /// <summary>The shared, real-host factory this test class's cases run against.</summary>
     private readonly GatewayFactory _factory;
+
+    /// <summary>Tracks the workflows this class starts runs of, so each test's runs are cancelled when it ends (no worker serves the test host).</summary>
+    private readonly TestSupport.RunCleanup _runCleanup = new();
+
+    /// <summary>Nothing to arrange before a test.</summary>
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    /// <summary>Cancels the runs the test just finished started, so they do not stay Running against Test Main's quota.</summary>
+    /// <remarks>Steps: 1. Cancel the open runs of the tracked workflows through <see cref="TestSupport.RunCleanup"/>.</remarks>
+    public Task DisposeAsync() => _runCleanup.CancelAsync();
 
     /// <summary>Creates the test class over the shared <see cref="GatewayFactory"/> xUnit provides once per test class.</summary>
     /// <param name="factory">The real, running host to send HTTP requests against.</param>
@@ -142,7 +152,7 @@ public sealed class AuthAndHealthIntegrationTests : IClassFixture<AuthAndHealthI
     /// <returns>The new workflow's id.</returns>
     private async Task<Guid> SeedAndPromoteWorkflowAsync(Guid tenantId, Guid authorUserId)
     {
-        var workflowId = Guid.NewGuid();
+        var workflowId = _runCleanup.Track(Guid.NewGuid());
 
         // Seeding + real promotion needs the ambient tenant populated (SaveDraftAsync/
         // GetPromotedGraphAsync's own tenant-filtered queries would otherwise throw

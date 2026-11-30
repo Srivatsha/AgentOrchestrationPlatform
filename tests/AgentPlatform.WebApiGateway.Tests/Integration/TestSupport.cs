@@ -60,6 +60,58 @@ public static class TestSupport
         return workflowId;
     }
 
+    /// <summary>
+    /// A per-test-class cleanup for runs a test starts through the Gateway (HTTP or service) in a shared tenant: the test host has no worker, so such runs never complete, and
+    /// they would otherwise stay Running (counting against Test Main's quota and cluttering run lists) after the class ends. A class creates one, calls <see cref="Track"/>
+    /// for each workflow it makes, and calls <see cref="CancelAsync"/> from its DisposeAsync.
+    /// </summary>
+    public sealed class RunCleanup
+    {
+        /// <summary>The workflow ids this class created.</summary>
+        private readonly System.Collections.Concurrent.ConcurrentBag<Guid> _workflows = new();
+
+        /// <summary>Remembers a workflow this class created (and registers it with the stale-run janitor too).</summary>
+        /// <param name="workflowId">The workflow id.</param>
+        /// <returns>The same id, so a call can wrap the creation expression.</returns>
+        /// <remarks>Steps: 1. Add the id to this class's bag. 2. Register it with <see cref="RegisterWorkflow"/>. 3. Return it.</remarks>
+        public Guid Track(Guid workflowId)
+        {
+            _workflows.Add(workflowId);
+            return RegisterWorkflow(workflowId);
+        }
+
+        /// <summary>Marks every non-terminal run of the tracked workflows as Cancelled, the same update the janitor makes but with no age cutoff.</summary>
+        /// <returns>A task that completes when the update ran; a SqlException is ignored (the janitor or the next sweep ends the runs later).</returns>
+        /// <remarks>Steps: 1. Return when nothing was tracked. 2. Update the open runs whose workflow version belongs to a tracked workflow (ids are Guid "D" text, safe to inline). 3. Swallow SqlException.</remarks>
+        public async Task CancelAsync()
+        {
+            var ids = _workflows.Distinct().ToArray();
+            if (ids.Length == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                await using var connection = new SqlConnection(ConnectionString);
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                var list = string.Join(", ", ids.Select(g => "'" + g.ToString("D") + "'"));
+                command.CommandText = $@"
+                    UPDATE r SET Status = 'Cancelled', CompletedAt = SYSUTCDATETIME()
+                    FROM execution.RunHistory r
+                    JOIN registry.WorkflowVersions v ON v.WorkflowVersionId = r.WorkflowVersionId
+                    WHERE v.WorkflowId IN ({list}) AND r.Status NOT IN ('Completed', 'Failed', 'Cancelled');";
+                command.CommandTimeout = 30;
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (SqlException)
+            {
+                // Left to the janitor / the next sweep.
+            }
+        }
+    }
+
     /// <summary>Starts <see cref="StaleRunJanitor"/> the first time any member of this class is used.</summary>
     /// <remarks>Steps: 1. Start a timer that runs the cleanup every 15 seconds on a thread-pool thread. 2. The timer lives for the test process.</remarks>
     static TestSupport()

@@ -229,6 +229,22 @@ public sealed class FixedTestDataTests
         Assert.Equal("Author", Assert.Single(roles));
     }
 
+    /// <summary>Test Main's run quota is seeded high (Gateway-started runs never complete in the test host); the two lockable tenants keep the defaults.</summary>
+    /// <remarks>Steps: 1. Ensure the seed ran (it updates an existing Main row). 2. Main allows 100000 active runs. 3. Settings and Isolation hold 50 / 5000000 / 500 / 5.</remarks>
+    [Fact]
+    public async Task Seed_GivesTestMainAHighRunQuota_AndTheLockableTenantsTheDefaults()
+    {
+        await FixedTestData.EnsureAsync();
+        var main = await QueryAsync("SELECT MaxActiveRuns FROM tenancy.TenantQuotas WHERE TenantId = @T;", ("@T", FixedTestData.TestMain));
+        Assert.Equal("100000", main[0]);
+        foreach (var tenant in new[] { FixedTestData.TestSettings, FixedTestData.TestIsolation })
+        {
+            await using var held = await FixedTestData.LockAsync(tenant); // no other test is mid-change while the values are read
+            var row = await QueryAsync("SELECT CONCAT(MaxActiveRuns, '/', MaxTokensPerDay, '/', MaxCredentialLeasesPerHour, '/', MaxQueueTriggerConcurrency) FROM tenancy.TenantQuotas WHERE TenantId = @T;", ("@T", tenant));
+            Assert.Equal("50/5000000/500/5", row[0]);
+        }
+    }
+
     /// <summary>Only Test Settings and Test Isolation can be locked.</summary>
     [Fact]
     public async Task LockAsync_RefusesOtherTenants()

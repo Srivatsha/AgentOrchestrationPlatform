@@ -125,7 +125,12 @@ WHEN NOT MATCHED THEN INSERT (TenantId, Name, DataResidencyRegion, CreatedAt) VA
 
 MERGE tenancy.TenantQuotas WITH (HOLDLOCK) AS q
 USING @Tenants s ON q.TenantId = s.TenantId
-WHEN NOT MATCHED THEN INSERT (TenantId, MaxActiveRuns, MaxTokensPerDay, MaxCredentialLeasesPerHour, MaxQueueTriggerConcurrency) VALUES (s.TenantId, 50, 5000000, 500, 5);
+WHEN MATCHED AND s.TenantId = '33333333-3333-3333-3333-000000000001' AND q.MaxActiveRuns <> 100000 THEN UPDATE SET MaxActiveRuns = 100000
+WHEN NOT MATCHED THEN INSERT (TenantId, MaxActiveRuns, MaxTokensPerDay, MaxCredentialLeasesPerHour, MaxQueueTriggerConcurrency)
+    VALUES (s.TenantId, CASE WHEN s.TenantId = '33333333-3333-3333-3333-000000000001' THEN 100000 ELSE 50 END, 5000000, 500, 5);
+-- Test Main's run quota is 100000, not 50: runs the Gateway starts in the test host never complete (no worker runs there), so they pile up in Test Main and a
+-- limit of 50 would make every run-start test fail once enough leftovers exist. Quota and limit tests run in Test Settings (and Isolation) under their lock, and
+-- the reset section below still restores those two tenants to 50 / 5000000 / 500 / 5.
 
 MERGE tenancy.Users WITH (HOLDLOCK) AS t
 USING @Users s ON t.UserId = s.UserId

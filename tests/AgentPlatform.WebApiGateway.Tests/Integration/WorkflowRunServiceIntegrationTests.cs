@@ -41,11 +41,15 @@ public sealed class WorkflowRunServiceIntegrationTests : IAsyncLifetime
     }
 
     /// <summary>xUnit lifecycle hook: disposes the DI container after this class's tests finish.</summary>
-    public Task DisposeAsync()
+    /// <remarks>Steps: 1. Dispose the container. 2. Cancel the open runs of the workflows the tests seeded in Test Main (no worker serves the test host, so they would stay Running against its quota).</remarks>
+    public async Task DisposeAsync()
     {
         _root.Dispose();
-        return Task.CompletedTask;
+        await RunCleanup.CancelAsync();
     }
+
+    /// <summary>Tracks every workflow this class seeds (static: the seed helper is static; xUnit runs a class's tests one at a time).</summary>
+    private static readonly TestSupport.RunCleanup RunCleanup = new();
 
     /// <summary>
     /// Seeds a WorkflowDefinitions row (test fixture setup, via direct EF add against the real
@@ -55,7 +59,7 @@ public sealed class WorkflowRunServiceIntegrationTests : IAsyncLifetime
     /// </summary>
     private static async Task<(Guid WorkflowId, Guid PromotedVersionId)> SeedPromotedWorkflowAsync(IServiceProvider scoped, Guid tenantId, Guid authorUserId)
     {
-        var workflowId = TestSupport.RegisterWorkflow(Guid.NewGuid()); // the stale-run janitor may cancel this process's own runs only
+        var workflowId = RunCleanup.Track(Guid.NewGuid()); // cancelled when the class ends; the stale-run janitor may also cancel this process's own runs
 
         var registryDb = scoped.GetRequiredService<WorkflowRegistryDbContext>();
         registryDb.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
