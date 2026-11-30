@@ -30,7 +30,8 @@ import { FlowFrame } from './FlowFrame';
 import { collapseFrames, computeFrameBounds, type FlowFrameData } from './frames';
 import { FlowNodeFrame, type FlowNodeRenderContext } from './FlowNodeFrame';
 import { computeContentSize, nodesInRect, rectFromPoints, translatePositions } from './geometry';
-import { ARROW_LENGTH, arrowheadFor, edgeLabelBox, findHops, routeEdge } from './routing';
+import { planLines } from './planLines';
+import { ARROW_LENGTH, arrowheadFor, findHops } from './routing';
 import { computeBoundaryPoint, computeOutPortOffset } from './shapes';
 import { clientToSvgPoint, nodeIdAtClientPoint } from './svgCoordinates';
 import type { LayoutDirection, NodePosition, Point, Rect, ShapeKind } from './types';
@@ -49,6 +50,11 @@ export interface FlowCanvasNode {
   readonly className?: string;
   /** Extra `data-*` attributes for the node group. */
   readonly attributes?: Readonly<Record<string, string | undefined>>;
+  /**
+   * Boxes outside the node's own box that carry its text (a terminal's caption, a status line), in node-local coordinates. Lines route
+   * around them, labels keep off them, and the canvas is sized to hold them.
+   */
+  readonly clearBoxes?: readonly Rect[];
 }
 
 /** A connect or reconnect gesture in progress, as `canDrop` sees it. */
@@ -181,31 +187,17 @@ export function FlowCanvas({
   const edges = view.edges;
   const frameBounds = useMemo(() => computeFrameBounds(view.frames, new Map(allNodes.map((n) => [n.id, n.position])), direction), [view.frames, allNodes, direction]);
   const nodesById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
-  // Line jumps: route every edge once, then give each horizontal segment a small hop where another line's vertical segment crosses it.
+  // Line jumps, bundles, obstacle routing and label placement: plan every line once (see `planLines`).
   const lineExtent = { width: 0, height: 0 };
+  const plan = planLines(nodes, edges, direction, edgeStyle);
   const hopsByEdge = (() => {
-    const routes = new Map<string, readonly Point[]>();
-    for (const edge of edges) {
-      const from = nodesById.get(edge.from);
-      const to = nodesById.get(edge.to);
-      if (!from || !to) continue;
-      const style = edgeStyle(edge);
-      const route = routeEdge({ from: { position: from.position, shape: from.shape }, to: { position: to.position, shape: to.shape }, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk, bypass: edge.bypass, loopClearance: edge.loopClearance, via: edge.via });
-      routes.set(edge.id, route.points);
-      // The canvas must be big enough to hold every line and label pill, so a lane or label past the last node is never cut off.
-      for (const p of route.points) {
-        lineExtent.width = Math.max(lineExtent.width, p.x + 24);
-        lineExtent.height = Math.max(lineExtent.height, p.y + 24);
-      }
-      if (style.label && style.labelPill) {
-        const box = edgeLabelBox(route, style.label, { atSource: style.labelPosition === 'source', side: style.labelSide });
-        lineExtent.width = Math.max(lineExtent.width, box.x + box.width + 24);
-        lineExtent.height = Math.max(lineExtent.height, box.y + box.height + 24);
-      }
+    for (const box of plan.extentBoxes) {
+      lineExtent.width = Math.max(lineExtent.width, box.x + box.width + 24);
+      lineExtent.height = Math.max(lineExtent.height, box.y + box.height + 24);
     }
     const result = new Map<string, Point[]>();
-    for (const [id, points] of routes) {
-      const others = [...routes].filter(([otherId]) => otherId !== id).map(([, p]) => p);
+    for (const [id, points] of plan.routes) {
+      const others = [...plan.routes].filter(([otherId]) => otherId !== id).map(([, p]) => p);
       const hops = findHops(points, others);
       if (hops.length > 0) result.set(id, hops);
     }
@@ -472,7 +464,9 @@ export function FlowCanvas({
         return (
           <FlowEdge
             key={edge.id}
-            edge={edge}
+            edge={plan.edges.get(edge.id) ?? edge}
+            obstacles={plan.obstaclesFor(edge.from, edge.to)}
+            labelRect={plan.labels.get(edge.id)}
             from={{ position: from.position, shape: from.shape }}
             to={{ position: to.position, shape: to.shape }}
             direction={direction}

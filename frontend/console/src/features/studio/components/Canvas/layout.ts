@@ -6,6 +6,7 @@
 // has no such field), so this is purely a rendering concern, kept out of domain/ entirely.
 
 import { NODE_HEIGHT, NODE_WIDTH, computeFrameBounds, rectsIntersect, type FlowFrameData, type LayoutDirection, type NodePosition } from '@flow-canvas';
+import { TERMINAL_TYPE_ID } from '../../domain/nodeTypes/terminalNodeType';
 import { deriveLoopMemberships } from '../../domain/loops/loopMembership';
 import type { WorkflowGraph } from '../../domain/types';
 
@@ -15,8 +16,10 @@ import type { WorkflowGraph } from '../../domain/types';
 export { NODE_HEIGHT, NODE_WIDTH };
 export type { LayoutDirection, NodePosition };
 
-const COLUMN_WIDTH = 240;
-const ROW_HEIGHT = 110;
+/** Across (vertical layout) or along (horizontal layout) the flow, between neighbouring nodes: 100 clear of the 200-wide box, room for a word such as "Approved" on the line between them (owner request, 2026-11-29; was 240). */
+const COLUMN_WIDTH = 300;
+/** Down (vertical layout) or across (horizontal layout) between rows: a 64-high box, a two-line end caption under or over it, and room for a line to turn (owner request, 2026-11-29; was 110). */
+const ROW_HEIGHT = 130;
 const LEFT_MARGIN = 40;
 /** Vertical layout leaves room on the left for loop-closing lines, which run down the left side, and their "retry loop" label (owner, 2026-11-25). */
 const VERTICAL_LEFT_MARGIN = 140;
@@ -83,6 +86,7 @@ export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection =
   }
 
   pushAfterLoopLayers(graph, adjacency, depthByNode);
+  deepenTerminals(graph, depthByNode);
 
   const maxDepth = Math.max(0, ...Array.from(depthByNode.values()));
   const unreachableColumn = maxDepth + 1;
@@ -159,6 +163,22 @@ function keepLoopLinesOnCanvas(graph: WorkflowGraph, positions: Map<string, Node
   const dx = direction === 'vertical' ? Math.max(0, LOOP_LEFT_ROOM - leftmostBody) : 0;
   if (dx === 0 && dy === 0) return positions;
   return new Map([...positions].map(([id, p]) => [id, { x: p.x + dx, y: p.y + dy }]));
+}
+
+/**
+ * Moves an end node that several steps feed to one layer past the last of them (owner request, 2026-11-29), so every line into it
+ * runs forward and several On error lines into one failed end can share one lane instead of some of them climbing back up.
+ * Steps: for every terminal node with a layer, take the deepest layer among the steps that have an edge into it and move the terminal one beyond that when it is not already. Terminals have no outgoing edges, so nothing else moves.
+ */
+function deepenTerminals(graph: WorkflowGraph, depthByNode: Map<string, number>): void {
+  const terminals = new Set(graph.nodes.filter((n) => n.nodeType === TERMINAL_TYPE_ID).map((n) => n.nodeId));
+  for (const id of terminals) {
+    const own = depthByNode.get(id);
+    if (own === undefined) continue;
+    const feeders = graph.edges.filter((e) => e.toNodeId === id && e.fromNodeId !== id && !terminals.has(e.fromNodeId)).map((e) => depthByNode.get(e.fromNodeId));
+    const deepest = Math.max(own - 1, ...feeders.filter((d): d is number => d !== undefined));
+    if (deepest + 1 > own) depthByNode.set(id, deepest + 1);
+  }
 }
 
 /**

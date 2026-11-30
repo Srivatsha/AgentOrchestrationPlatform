@@ -53,6 +53,8 @@ import type { LayoutDirection, NodePosition } from './layout';
 import { shapeKindOf } from './nodeBoundary';
 import { NodeShape } from './NodeShape';
 import { entryViaFor, exitLaneFor, loopBackClearanceFor } from './loopFrameGeometry';
+import { terminalCaptionLayout } from './nodeText';
+import { isTerminalDefinition } from '../../domain/nodeTypes/terminalNodeType';
 
 /** Props for the canvas. */
 export interface GraphCanvasProps {
@@ -206,10 +208,12 @@ export function GraphCanvas({
             ariaLabel: `${label} node (${definition?.displayName ?? node.nodeType})${startNote}${ruleNote}${joinNote}${runNote}`,
             className: overlay === 'not-reached' ? 'opacity-60' : undefined,
             attributes: { 'data-run-overlay': overlay },
+            // A terminal's caption sits outside its circle: lines route around it, words keep off it and the canvas is sized to hold it.
+            clearBoxes: isTerminalDefinition(definition) ? [terminalCaptionLayout(label, direction).box] : undefined,
           },
         ];
       }),
-    [graph, nodeTypes, positions, runOverlay],
+    [graph, nodeTypes, positions, runOverlay, direction],
   );
   const joinCaptions = useMemo(
     () => new Map(graph.nodes.filter((n) => n.nodeType === PARALLEL_JOIN_TYPE_ID).map((n) => [n.nodeId, joinCaption(graph, n.nodeId, runOverlay)] as const)),

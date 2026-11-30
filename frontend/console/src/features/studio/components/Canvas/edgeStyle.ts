@@ -194,6 +194,10 @@ export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['
     // next step past the hidden body), and the "n steps inside" caption sits to the left of it.
     labelPosition: isLoopClose || facts.loopRole ? 'middle' : 'source',
     labelPill: forEachWord ? true : undefined,
+    // Every other word (Yes, No, Approved, On error, retry loop) is placed by the canvas on a spot clear of nodes, captions and other words (labels.ts).
+    labelAuto: forEachWord ? undefined : true,
+    // Several "On error" lines into one target share a lane and enter it once (bundles.ts).
+    bundleKey: tone === 'error' && !isLoopClose && !facts.loopRole ? 'on-error' : undefined,
     dashed: tone === 'error' || facts.loopRole === 'loop-back',
     sourcePort: isLoopClose ? undefined : sourcePortFor(edge.conditionType, sourceTypeId, direction, facts.crossOffset, facts.yesInLine),
     targetPort: intoJoin ? (direction === 'horizontal' ? 'left' : 'top') : undefined,
