@@ -3,8 +3,8 @@
 // real JWT validation, the real permission handler, the real database personas, a real Local artifact backend, real envelope encryption and the real
 // artifact SQL rows. The artifacts themselves are written with the real Runner-side writer (the Platform API cannot write: C49). The key ring is random
 // per test process (an environment variable read by the host while it registers services): no key is committed.
-// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
-// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
+// Queue step 16: every test holds the fixed Test Settings tenant through HeldTenants (InitializeAsync and DisposeAsync): the tenant's artifact retention settings (one row per tenant), its artifacts and
+// its provider keys are changed and counted; the foreign tenant of the isolation probes is Acme Corp, whose Admin only reads.
 
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Net;
@@ -58,6 +58,7 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
     private static readonly string[] NotAdmin = { "Project Owner", "Author", "Approver", "Viewer", PersonaTenant.None };
 
     private readonly AuthAndHealthIntegrationTests.GatewayFactory _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _tenant = null!;
 
     static ArtifactRoutesHttpTests()
@@ -78,11 +79,16 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
     /// <param name="factory">The real, running Platform API host.</param>
     public ArtifactRoutesHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
-    /// <summary>Seeds the tenant with one user per persona.</summary>
-    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateLegacyAsync();
+    /// <summary>Holds the fixed Test Settings tenant with one user per persona (the tenant's artifact retention row and its artifacts are read and counted whole).</summary>
+    public async Task InitializeAsync()
+    {
+        _held = await HeldTenants.AcquireAsync();
+        _tenant = _held.Tenant;
+    }
 
-    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenant (artifacts, runs and workflows are purged and the tenant is reset).</summary>
+    /// <returns>A task that completes when the lock is released.</returns>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     /// <summary>Every artifact route: method, path ({RANDOM} tokens), personas admitted, personas refused (feeds the route-enumeration test).</summary>
     public static IEnumerable<object[]> Routes()
@@ -282,7 +288,7 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.Equal(HttpStatusCode.NotFound, random.Status);
         Assert.Equal(random, nonMember);
 
-        var tenantB = await PersonaTenant.CreateLegacyAsync();
+        var tenantB = await PersonaTenant.CreateOtherAsync(); // Acme Corp: only read by its Admin, nothing is written there
         using var adminB = await tenantB.ClientAsync(_factory, "Admin");
         Assert.Equal(random, await ProblemAsync(await adminB.GetAsync($"/api/v1/artifacts/{id}/content")));
         Assert.Equal(random, await ProblemAsync(await adminB.GetAsync($"/api/v1/artifacts/{id}")));
@@ -369,7 +375,7 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         var seeded = await SeedProjectAndRunAsync(_tenant);
         var shot = await WriteBinaryAsync(_tenant, seeded, seeded.ProjectId, ArtifactContentTypes.Png, PngBytes);
         using var author = await _tenant.ClientAsync(_factory, "Author");
-        var tenantB = await PersonaTenant.CreateLegacyAsync();
+        var tenantB = await PersonaTenant.CreateOtherAsync(); // Acme Corp: only read by its Admin, nothing is written there
         using var adminB = await tenantB.ClientAsync(_factory, "Admin");
 
         var random = await ProblemAsync(await author.GetAsync($"/api/v1/artifacts/{Guid.NewGuid()}/content"));
@@ -497,7 +503,7 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
                 c => c.PostAsJsonAsync($"/api/v1/projects/{seeded.ProjectId}/members", new { userId = target, personaRoleId = author }),
                 async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.ProjectMembers WHERE ProjectId = @P AND UserId = @U", ("@P", seeded.ProjectId), ("@U", target)))),
             ["GET api/v1/audit/events/export"] = (
-                c => c.GetAsync("/api/v1/audit/events/export"),
+                c => c.GetAsync("/api/v1/audit/events/export?from=" + Uri.EscapeDataString(DateTime.SpecifyKind(_held.AuditSince, DateTimeKind.Utc).ToString("o"))), // from the time of the hold: the held tenant keeps a long audit trail, and an unfiltered export of all of it outlasts the request
                 async r => Assert.DoesNotContain("Sequence", await r.Content.ReadAsStringAsync(), StringComparison.Ordinal)),
             ["GET api/v1/queues/{}/items/export"] = (
                 c => c.GetAsync($"/api/v1/queues/{exportQueue}/items/export"),

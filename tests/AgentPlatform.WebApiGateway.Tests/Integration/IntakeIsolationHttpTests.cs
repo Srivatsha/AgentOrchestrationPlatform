@@ -8,8 +8,8 @@
 //     are tenant-level (a connection belongs to no project), so a same-tenant user with the permission legitimately reaches them;
 //   * an A caller who may act (the Admin, and a member of P for the reads) gets 200 / 201 / 202 / 204;
 //   * creating an intake with tenant B's mailbox connection id is 400 CONNECTION_INVALID.
-// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
-// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
+// Queue step 16: every test holds the fixed Test Settings tenant (tenant A) and Test Isolation (tenant B) through HeldTenants (InitializeAsync and DisposeAsync): the tests count tenant A's intakes
+// and seed a mailbox connection, a link and a job in each tenant. Connection, definition, queue and intake names carry the "tst-" prefix (an active connection is immutable and stays behind).
 
 using System.Net;
 using System.Net.Http.Json;
@@ -25,6 +25,7 @@ namespace AgentPlatform.WebApiGateway.Tests.Integration;
 public sealed class IntakeIsolationHttpTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>, IAsyncLifetime
 {
     private readonly WebApplicationFactory<Program> _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _a = null!;
     private PersonaTenant _b = null!;
     private Seeded _seed = null!;
@@ -37,15 +38,27 @@ public sealed class IntakeIsolationHttpTests : IClassFixture<AuthAndHealthIntegr
     /// <inheritdoc/>
     public async Task InitializeAsync()
     {
-        _a = await PersonaTenant.CreateLegacyAsync();
-        _b = await PersonaTenant.CreateLegacyAsync();
+        _held = await HeldTenants.AcquireAsync(withOther: true);
+        _a = _held.Tenant;
+        _b = _held.Other!;
         _seed = await SeedAsync(_a);
         _foreign = await SeedAsync(_b);
         await ExecAsync("INSERT INTO projects.ProjectMembers (ProjectId, UserId, RoleId, TenantId) SELECT @P, @U, RoleId, @T FROM tenancy.Roles WHERE Name = N'Author';", ("@P", _seed.ProjectId), ("@U", _a.Users["Author"]), ("@T", _a.TenantId));
     }
 
-    /// <inheritdoc/>
-    public Task DisposeAsync() => ExecAsync("UPDATE intake.Intakes SET Status = N'Stopped', PausedReason = NULL WHERE TenantId IN (@A, @B);", ("@A", _a.TenantId), ("@B", _b.TenantId));
+    /// <summary>Stops the intakes the tests left running (a poller must not read the fake mailbox), then releases the held tenants (the intakes are deleted and both tenants are reset).</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync()
+    {
+        try
+        {
+            await ExecAsync("UPDATE intake.Intakes SET Status = N'Stopped', PausedReason = NULL WHERE TenantId IN (@A, @B);", ("@A", _a.TenantId), ("@B", _b.TenantId));
+        }
+        finally
+        {
+            await _held.DisposeAsync();
+        }
+    }
 
     /// <summary>QA-H2: every route, the foreign tenant's Admin with A's real ids, A's Admin with random ids and (reads) a non-member: the same 404 body; a caller who may act
     /// gets the success status.</summary>
@@ -119,7 +132,7 @@ public sealed class IntakeIsolationHttpTests : IClassFixture<AuthAndHealthIntegr
         var p = s.ProjectId;
         var i = s.IntakeId;
         yield return new Route("GET", $"/api/v1/projects/{p}/intakes", null, HttpStatusCode.OK, true);
-        yield return new Route("POST", $"/api/v1/projects/{p}/intakes", Body(s.ConnectionId, s.QueueId, "iso-" + Guid.NewGuid().ToString("N")[..8]), HttpStatusCode.Created, true);
+        yield return new Route("POST", $"/api/v1/projects/{p}/intakes", Body(s.ConnectionId, s.QueueId, "tst-iso-" + Guid.NewGuid().ToString("N")[..8]), HttpStatusCode.Created, true);
         yield return new Route("GET", $"/api/v1/projects/{p}/intakes/{i}", null, HttpStatusCode.OK, true);
         yield return new Route("PUT", $"/api/v1/projects/{p}/intakes/{i}", Body(s.ConnectionId, s.QueueId, s.IntakeName), HttpStatusCode.OK, true);
         yield return new Route("POST", $"/api/v1/projects/{p}/intakes/{i}/start", null, HttpStatusCode.OK, true);
@@ -169,13 +182,13 @@ public sealed class IntakeIsolationHttpTests : IClassFixture<AuthAndHealthIntegr
     /// <summary>Seeds a project, a queue, a mailbox connection (Active revision 1 and Draft revision 2 with details), two Stopped intakes and a Pending job.</summary>
     private static async Task<Seeded> SeedAsync(PersonaTenant tenant)
     {
-        var s = new Seeded(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "iso-main-" + Guid.NewGuid().ToString("N")[..8], Guid.NewGuid(), Guid.NewGuid());
+        var s = new Seeded(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "tst-iso-main-" + Guid.NewGuid().ToString("N")[..8], Guid.NewGuid(), Guid.NewGuid());
         var definition = Guid.NewGuid();
         await ExecAsync(@"
-INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, CONCAT(N'Isolation ', LEFT(CONVERT(NVARCHAR(36), @P), 8)), 1, @A);
-INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @T, @P, CONCAT(N'iso-', LEFT(CONVERT(NVARCHAR(36), @Q), 8)));
-INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, CONCAT(N'iso-', LOWER(LEFT(CONVERT(NVARCHAR(36), @D), 8))), N'Mailbox', N'imap', N'Mailbox', N'mailbox', @A);
-INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, CONCAT(N'iso-mbx-', LEFT(CONVERT(NVARCHAR(36), @C), 8)), @A);
+INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, CONCAT(N'tst-Isolation ', LEFT(CONVERT(NVARCHAR(36), @P), 8)), 1, @A);
+INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @T, @P, CONCAT(N'tst-iso-', LEFT(CONVERT(NVARCHAR(36), @Q), 8)));
+INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, CONCAT(N'tst-iso-', LOWER(LEFT(CONVERT(NVARCHAR(36), @D), 8))), N'Mailbox', N'imap', N'Mailbox', N'mailbox', @A);
+INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, CONCAT(N'tst-iso-mbx-', LEFT(CONVERT(NVARCHAR(36), @C), 8)), @A);
 INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy)
 VALUES (@R1, @C, @T, 1, N'Draft', N'imaps://imap.iso.example.test:993', N'Mailbox', N'mailbox-intake', @A);
 INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode) VALUES (@T, @C, @R1, N'imap', N'imap.iso.example.test', 993, N'implicitTls');
@@ -190,7 +203,7 @@ VALUES (@R2, @C, @T, 2, N'Draft', N'imaps://imap.iso.example.test:993', N'Mailbo
 INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode) VALUES (@T, @C, @R2, N'imap', N'imap.iso.example.test', 993, N'implicitTls');
 INSERT INTO intake.Intakes (IntakeId, TenantId, ProjectId, ConnectionId, Name, Status, Folder, ProcessedAction, TargetKind, TargetQueueId, CreatedBy)
 VALUES (@I, @T, @P, @C, @N, N'Stopped', N'INBOX', N'Keyword', N'Queue', @Q, @A),
-       (@I2, @T, @P, @C, CONCAT(N'iso-spare-', LEFT(CONVERT(NVARCHAR(36), @I2), 8)), N'Stopped', N'INBOX', N'Keyword', N'Queue', @Q, @A);
+       (@I2, @T, @P, @C, CONCAT(N'tst-iso-spare-', LEFT(CONVERT(NVARCHAR(36), @I2), 8)), N'Stopped', N'INBOX', N'Keyword', N'Queue', @Q, @A);
 INSERT INTO intake.MailboxJobs (JobId, TenantId, ConnectionId, RevisionId, Kind, RequestedBy, Protocol, ServerName, Port, SecurityMode)
 VALUES (@J, @T, @C, @R2, N'Test', @A, N'imap', N'imap.iso.example.test', 993, N'implicitTls');",
             ("@P", s.ProjectId), ("@T", tenant.TenantId), ("@A", tenant.Users["Admin"]), ("@B", tenant.Users["Approver"]), ("@Q", s.QueueId), ("@D", definition), ("@C", s.ConnectionId),
