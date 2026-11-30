@@ -78,6 +78,8 @@ export function CalculateEditor({ node, onPropertyChange, graph, registry, asset
   const textRef = useRef<HTMLTextAreaElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
+  /** Where the caret was last seen in the text area (null until the person has used it, then insertion goes to the end). */
+  const caretRef = useRef<{ start: number; end: number } | null>(null);
   const [trying, setTrying] = useState(false);
   const [samples, setSamples] = useState<Record<string, string>>({});
 
@@ -114,9 +116,8 @@ export function CalculateEditor({ node, onPropertyChange, graph, registry, asset
 
   /** Inserts a binding at the caret (or at the end when the text area has not been used). */
   const insertBinding = (binding: string) => {
-    const el = textRef.current;
-    const start = el?.selectionStart ?? text.length;
-    const end = el?.selectionEnd ?? text.length;
+    const start = Math.min(caretRef.current?.start ?? text.length, text.length);
+    const end = Math.min(caretRef.current?.end ?? text.length, text.length);
     onPropertyChange(VALUES_KEY, text.slice(0, start) + binding + text.slice(end));
   };
 
@@ -165,7 +166,13 @@ export function CalculateEditor({ node, onPropertyChange, graph, registry, asset
             aria-invalid={errors.length > 0}
             placeholder={'total = price * quantity\nwithinTolerance = abs(variance) <= 0.5'}
             className="relative block w-full resize-none overflow-auto whitespace-pre bg-transparent px-2 py-1 font-mono text-xs leading-5 text-transparent caret-ink outline-none placeholder:text-ink-muted"
-            onChange={(e: ChangeEvent<HTMLTextAreaElement>) => onPropertyChange(VALUES_KEY, e.target.value)}
+            onChange={(e: ChangeEvent<HTMLTextAreaElement>) => {
+              caretRef.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
+              onPropertyChange(VALUES_KEY, e.target.value);
+            }}
+            onSelect={(e) => {
+              caretRef.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd };
+            }}
             onScroll={syncScroll}
           />
         </div>
