@@ -438,6 +438,8 @@ public sealed class SpecImportByUrlTests
         await using var rig = await RigAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", Doc), scope: "invoke", auth: auth);
         var job = await InsertJobAsync(rig, rig.Server.Origin + "/openapi.json", connectionId: rig.ConnectionId);
 
+        // The tenant is a shared fixed one and already holds other tests' leases: compare the lease ids before and after the run.
+        var leasesBefore = (await RowsAsync("SELECT LeaseId FROM security.CredentialLeases WHERE TenantId = @T", ("@T", rig.World.TenantId))).ToHashSet();
         var result = await RunAsync(rig, job);
 
         Assert.Equal(("Completed", "OK"), (result.Status, result.Code));
@@ -448,7 +450,8 @@ public sealed class SpecImportByUrlTests
         }
 
         Assert.Empty(rig.Sessions.Opens);
-        Assert.Empty(await RowsAsync("SELECT LeaseId FROM security.CredentialLeases WHERE TenantId = @T", ("@T", rig.World.TenantId)));
+        var leasesAfter = await RowsAsync("SELECT LeaseId FROM security.CredentialLeases WHERE TenantId = @T", ("@T", rig.World.TenantId));
+        Assert.Empty(leasesAfter.Where(l => !leasesBefore.Contains(l)));
         Assert.DoesNotContain(typeof(SpecImportWorker).GetConstructors().Single().GetParameters(), p => p.ParameterType.Name.Contains("Broker", StringComparison.OrdinalIgnoreCase) || p.ParameterType.Name.Contains("Session", StringComparison.OrdinalIgnoreCase));
     }
 
