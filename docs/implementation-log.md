@@ -9,6 +9,10 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-30: Canvas readability merged (dc5dcf2a; branch fix/canvas-labels; Console only)
+- Owner request with screenshots of the Swyft Demo Performer and Exception Resolver. Step names wrap to two lines inside their box (full name on hover); decision titles stay inside the diamond; end-step captions sit outside the circle; Yes, No, Approved, On error and retry words are pills placed clear of steps, captions and each other; several lines into the same step with the same condition merge into one trunk (On error lines share one dashed lane); lines route around boxes; steps after a For Each are placed beyond its whole frame and its exit runs in its own lane outside the frame; a layout overlap rule keeps boxes, circles and captions apart; layering puts each step after its latest feeder (only loop-backs go up) and barycenter sweeps cut crossings (Exception Resolver: vertical 6 to 4, horizontal 7 to 3). Auto-layout spacing grows (columns 300, rows 130); hand-dragged positions are kept.
+- Owner checked it on the side port and approved. Tests: geometry and readability suites on fixtures modelled on the Performer and the real Exception Resolver graph; Console build clean; full vitest 3122/3122 run alone before merging master, Canvas, studio, runs and flow-canvas 1561/1561 and help 38/38 after.
+
 ## 2026-11-29: A decision's "No" shown as a normal answer (merged c33c817b; branch fix/decision-no-not-failed; G7; Gateway read model only)
 - The Runner records a decision's "No" as Status Failed with no error category. The Gateway's `RunHistoryParser.OnTaskCompleted` turned that into a Failed step, so the run page, timeline and Steps tab showed it as failed and listed a STEP_FAILED issue.
 - Now a decision with Status Failed and no category closes as Succeeded with its summary ("Decision 'x': no."); no issue is raised. A decision that errors (category set, or the activity threw) stays Failed with its issue. Other node types are unchanged.

@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-30T04:14:48.254Z",
+  "updated": "2026-11-30T05:32:27.799Z",
   "steps": [
     {
       "step": 1,
@@ -157,7 +157,7 @@
         "MERGED (aba3b850) loop lines: Each row, After all rows and Next row take separate routes with readable labels",
         "MERGED (1c51a6ea) G6: a failed step with an On error line takes only that line (FailureEdgeExclusive run flag)",
         "MERGED (c33c817b) G7: a decision's No shows as a completed step, not a failure",
-        "BUILT, awaiting owner check (fix/canvas-labels 3fd50ab6) canvas readability: names fit their box, labels clear of nodes, On error lines bundled, lines route around boxes",
+        "MERGED (dc5dcf2a) canvas readability: names fit their box, labels clear of steps, merged lines, routing around boxes, after-loop placement, fewer crossings",
         "IN BUILD (feat/approval-counts) Approvals tab counts and nav badge; tabs renamed Inbox and Completed"
       ],
       "note": "Found while building the Swyft Demo (.claude/demo-projects-brief.md, gaps G1-G23). G5 (read-only DemoLab project login) done as setup, no code. G2 (performer runs reading the adding run's files) awaits a design proposal."
