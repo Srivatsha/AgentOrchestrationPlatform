@@ -217,7 +217,7 @@ public sealed class CalculateDtfTests : IClassFixture<CalculateHostFixture>
 
         Assert.Equal("calc", outcome.Output!.FailedNodeId);
         Assert.Equal("Validation", outcome.Output.FailureCategory);
-        Assert.Contains("Line 2 (b) divides by zero", outcome.Output.FailureReason, StringComparison.Ordinal);
+        Assert.Contains("Line 2: cannot divide by zero.", outcome.Output.FailureReason, StringComparison.Ordinal);
         Assert.DoesNotContain("7777", outcome.Output.FailureReason, StringComparison.Ordinal);
         Assert.False(Ran(runId, "after"));
     }
@@ -238,6 +238,6 @@ public sealed class CalculateDtfTests : IClassFixture<CalculateHostFixture>
         var outcome = await RunAsync(runId, version);
 
         Assert.Equal("calc", outcome.Output!.FailedNodeId);
-        Assert.Contains("Line 2 (b) needs a value that is missing", outcome.Output.FailureReason, StringComparison.Ordinal);
+        Assert.Contains("Line 2: '{{nodes.prices.output.nothing}}' has no value.", outcome.Output.FailureReason, StringComparison.Ordinal);
     }
 }

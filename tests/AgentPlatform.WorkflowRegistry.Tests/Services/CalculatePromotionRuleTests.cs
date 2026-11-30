@@ -64,22 +64,40 @@ public sealed class CalculatePromotionRuleTests
 
     /// <summary>Each refused line is its own issue naming the node, the line number and the reason.</summary>
     [Theory]
-    [InlineData("a = 1 +", 1, "is not written correctly")]
-    [InlineData("a = 1\nb = nope + 1", 2, "uses a name that no earlier line defines")]
-    [InlineData("a = 1\n\nb = foo(1)", 3, "calls a function that does not exist")]
-    [InlineData("a = abs(1, 2)", 1, "gives a function the wrong arguments")]
-    [InlineData("a = 1\na = 2", 2, "uses a name that an earlier line already defines")]
-    [InlineData("a = 5 − 3", 1, "contains a character that is not allowed here")]
-    [InlineData("1a = 3", 1, "has a name that is not allowed")]
-    [InlineData("a = sum({{nodes.src.output.rows}}, 5)", 1, "gives a function the wrong arguments")]
+    [InlineData("a = 1 +", 1, "expected a value but found the end of the expression")]
+    [InlineData("a = 1\nb = nope + 1", 2, "unknown name 'nope'")]
+    [InlineData("a = 1\n\nb = foo(1)", 3, "unknown function 'foo'")]
+    [InlineData("a = abs(1, 2)", 1, "'abs' expects 1 argument but got 2")]
+    [InlineData("a = 1\na = 2", 2, "'a' is already defined on an earlier line")]
+    [InlineData("a = 5 − 3", 1, "character 'U+2212' is not allowed here")]
+    [InlineData("1a = 3", 1, "the name before '=' is not valid")]
+    [InlineData("a = sum({{nodes.src.output.rows}}, 5)", 1, "needs a text literal such as")]
     public void BadLines_AreRefused_WithLineNumberAndReason(string values, int line, string reason)
     {
         var issue = Assert.Single(Issues(Graph(values, FixedDecision)));
 
         Assert.Equal(CalculateRules.ExpressionInvalidCode, issue.Code);
         Assert.Equal("calc", issue.NodeId);
-        Assert.Contains($"Line {line} ", issue.Message, StringComparison.Ordinal);
+        Assert.Contains($"Line {line}: ", issue.Message, StringComparison.Ordinal);
         Assert.Contains(reason, issue.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The issue text carries the improved message: the line, the exact name and a "Did you mean" suggestion an assistant can act on.</summary>
+    [Fact]
+    public void BadName_IssueText_CarriesTheSuggestion()
+    {
+        var issue = Assert.Single(Issues(Graph("poPrice = 10\ntotal = poPrise * 2", FixedDecision)));
+
+        Assert.Equal(CalculateRules.ExpressionInvalidCode, issue.Code);
+        Assert.Contains("Line 2: unknown name 'poPrise'. Did you mean 'poPrice'?", issue.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The new syntax is accepted by promotion: aliases, ternary, row lambdas, indexing and text methods.</summary>
+    [Fact]
+    public void AliasAndLambdaSyntax_PassesPromotion()
+    {
+        var values = "tol = 0.5\nsum_ok = {{nodes.src.output.rows}}.Sum(r => r.UnitPrice * r.Qty) > tol && !({{nodes.src.output.rows}}.Count() == 0)\nfirst = {{nodes.src.output.rows}}[0].Name.ToUpper()\nlabel = sum_ok ? string.Join(\"-\", \"ok\", first) : \"bad\"";
+        Assert.Empty(Issues(Graph(values, FixedDecision)).Where(i => i.Code == CalculateRules.ExpressionInvalidCode));
     }
 
     /// <summary>Every bad line is reported, not only the first.</summary>
@@ -88,8 +106,8 @@ public sealed class CalculatePromotionRuleTests
     {
         var issues = Issues(Graph("a = (\nb = 1\nc = zz", FixedDecision)).Where(i => i.Code == CalculateRules.ExpressionInvalidCode).ToList();
         Assert.Equal(2, issues.Count);
-        Assert.Contains("Line 1 ", issues[0].Message, StringComparison.Ordinal);
-        Assert.Contains("Line 3 ", issues[1].Message, StringComparison.Ordinal);
+        Assert.Contains("Line 1: ", issues[0].Message, StringComparison.Ordinal);
+        Assert.Contains("Line 3: ", issues[1].Message, StringComparison.Ordinal);
     }
 
     /// <summary>The limits are promotion errors too: 51 lines, a nesting of 33.</summary>
@@ -97,9 +115,9 @@ public sealed class CalculatePromotionRuleTests
     public void Limits_AreRefused()
     {
         var tooManyLines = string.Join("\n", Enumerable.Range(1, 51).Select(i => $"v{i} = {i}"));
-        Assert.Contains(Issues(Graph(tooManyLines, FixedDecision)), i => i.Code == CalculateRules.ExpressionInvalidCode && i.Message.Contains("Line 51 ", StringComparison.Ordinal));
+        Assert.Contains(Issues(Graph(tooManyLines, FixedDecision)), i => i.Code == CalculateRules.ExpressionInvalidCode && i.Message.Contains("Line 51: ", StringComparison.Ordinal));
         var tooDeep = "a = " + new string('(', 33) + "1" + new string(')', 33);
-        Assert.Contains(Issues(Graph(tooDeep, FixedDecision)), i => i.Code == CalculateRules.ExpressionInvalidCode && i.Message.Contains("nested too deeply", StringComparison.Ordinal));
+        Assert.Contains(Issues(Graph(tooDeep, FixedDecision)), i => i.Code == CalculateRules.ExpressionInvalidCode && i.Message.Contains("nested more than 32 levels", StringComparison.Ordinal));
     }
 
     /// <summary>A runtime-only problem (divide by zero, text arithmetic) is not a promotion error, and braces inside text are not bindings.</summary>

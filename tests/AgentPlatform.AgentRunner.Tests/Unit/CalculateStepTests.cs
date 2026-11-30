@@ -137,13 +137,13 @@ public sealed class CalculateStepTests
 
     /// <summary>Every failure is a Validation failure (never retried) naming the line and the reason, and never a value.</summary>
     [Theory]
-    [InlineData("a = 1\nb = a / 0", "Line 2 (b) divides by zero")]
-    [InlineData("a = 1 +", "Line 1 (a) is not written correctly")]
-    [InlineData("a = nope + 1", "Line 1 (a) uses a name that no earlier line defines")]
-    [InlineData("a = foo(1)", "Line 1 (a) calls a function that does not exist")]
-    [InlineData("\n\nz = \"x\" + 1", "Line 3 (z) mixes values of types that cannot be combined")]
-    [InlineData("a = {{nodes.po.output.nothing}} + 1", "Line 1 (a) needs a value that is missing")]
-    [InlineData("a = {{nodes.po.output.name}} * 2", "Line 1 (a) mixes values of types that cannot be combined")]
+    [InlineData("a = 1\nb = a / 0", "Line 2: cannot divide by zero.")]
+    [InlineData("a = 1 +", "Line 1: expected a value but found the end of the expression.")]
+    [InlineData("a = nope + 1", "Line 1: unknown name 'nope'.")]
+    [InlineData("a = foo(1)", "Line 1: unknown function 'foo'.")]
+    [InlineData("\n\nz = \"x\" + 1", "Line 3: expected a number but found text.")]
+    [InlineData("a = {{nodes.po.output.nothing}} + 1", "Line 1: '{{nodes.po.output.nothing}}' has no value.")]
+    [InlineData("a = {{nodes.po.output.name}} * 2", "Line 1: expected a number but found text.")]
     public async Task Executor_Failures_AreValidation_NamingLineAndReason(string values, string expected)
     {
         var result = await RunAsync(values, Scope(("po", "{\"name\":\"SECRETTEXT\",\"price\":4321.98}")));
