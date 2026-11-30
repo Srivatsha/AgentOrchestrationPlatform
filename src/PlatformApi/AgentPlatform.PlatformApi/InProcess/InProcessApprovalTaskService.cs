@@ -28,6 +28,7 @@ using HitlApplication = AgentPlatform.ApprovalsHitl.Application.Interfaces;
 using HitlDecision = AgentPlatform.ApprovalsHitl.Domain.Enums.ApprovalDecision;
 using HitlExceptions = AgentPlatform.ApprovalsHitl.Domain.Exceptions;
 using HitlIds = AgentPlatform.ApprovalsHitl.Domain.ValueObjects;
+using HitlModels = AgentPlatform.ApprovalsHitl.Application.Models;
 
 /// <summary>Resolves and lists approval tasks by calling the Approvals Application services in process, as the validated caller.</summary>
 public sealed class InProcessApprovalTaskService : GatewayPort.IApprovalTaskService
@@ -116,22 +117,23 @@ public sealed class InProcessApprovalTaskService : GatewayPort.IApprovalTaskServ
     ///    Both pages are cut inside the Approvals query (project scope and assignee rule first, then count and page).
     /// 3. Return the page's ids and the total; the Gateway inbox enriches only those ids.
     /// </remarks>
-    public async Task<GatewayPort.ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(GatewayPort.ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default)
+    public async Task<GatewayPort.ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(GatewayPort.ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, GatewayPort.ApprovalListFilterSpec? filter = null)
     {
         var userId = new HitlIds.UserId(RequireUser());
+        var hitlFilter = filter is null ? null : new HitlModels.ApprovalListFilter(filter.ProjectId, (HitlModels.ApprovalSlaFilter)(int)filter.Sla, filter.DecidedSince);
         if (state == GatewayPort.ApprovalListState.PendingTeam)
         {
-            var team = await _query.GetPendingTeamPageAsync(userId, page, pageSize).ConfigureAwait(false);
+            var team = await _query.GetPendingTeamPageAsync(userId, page, pageSize, hitlFilter).ConfigureAwait(false);
             return new GatewayPort.ApprovalTaskIdPage(team.Items.Select(p => p.ApprovalTaskId.Value).ToList(), team.TotalCount);
         }
 
         if (state == GatewayPort.ApprovalListState.Pending)
         {
-            var pending = await _query.GetPendingForAssigneePageAsync(userId, page, pageSize).ConfigureAwait(false);
+            var pending = await _query.GetPendingForAssigneePageAsync(userId, page, pageSize, hitlFilter).ConfigureAwait(false);
             return new GatewayPort.ApprovalTaskIdPage(pending.Items.Select(p => p.ApprovalTaskId.Value).ToList(), pending.TotalCount);
         }
 
-        var closed = await _query.GetClosedVisibleToPageAsync(userId, page, pageSize).ConfigureAwait(false);
+        var closed = await _query.GetClosedVisibleToPageAsync(userId, page, pageSize, hitlFilter).ConfigureAwait(false);
         return new GatewayPort.ApprovalTaskIdPage(closed.Items.Select(c => c.ApprovalTaskId.Value).ToList(), closed.TotalCount);
     }
 

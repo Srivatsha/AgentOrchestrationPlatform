@@ -31,6 +31,25 @@ public enum ApprovalListState
     PendingTeam,
 }
 
+/// <summary>The SLA window an approval list or count is narrowed to.</summary>
+public enum ApprovalSlaWindow
+{
+    /// <summary>No SLA narrowing.</summary>
+    None = 0,
+
+    /// <summary>Pending tasks whose SLA deadline has passed.</summary>
+    Overdue = 1,
+
+    /// <summary>Pending tasks still within SLA whose deadline is within the next 24 hours.</summary>
+    DueSoon = 2,
+}
+
+/// <summary>Optional narrowing of an approval list or count: one project, an SLA window, and (closed list) a decided-since instant.</summary>
+/// <param name="ProjectId">Only tasks of workflows in this project; the caller's project access still applies.</param>
+/// <param name="Sla">SLA window for pending lists.</param>
+/// <param name="DecidedSince">For the closed list: only Resolved tasks decided at or after this UTC instant.</param>
+public sealed record ApprovalListFilterSpec(Guid? ProjectId = null, ApprovalSlaWindow Sla = ApprovalSlaWindow.None, DateTime? DecidedSince = null);
+
 /// <summary>One page of visible task ids plus the total the caller may see in that list (build-console-pagination).</summary>
 /// <param name="Ids">The ids of the requested page, in list order.</param>
 /// <param name="TotalCount">How many tasks the caller may see in this list across all pages.</param>
@@ -64,7 +83,8 @@ public interface IApprovalTaskService
     /// <param name="page">The 1-based page (already normalised).</param>
     /// <param name="pageSize">Rows per page (already normalised to 1..100).</param>
     /// <param name="cancellationToken">Cancellation.</param>
+    /// <param name="filter">Optional project, SLA and decided-since narrowing (the same filter the summary counts use).</param>
     /// <returns>The page's ids and the total the caller may see.</returns>
     /// <exception cref="Domain.Exceptions.ApprovalsServiceUnavailableException">The Approvals API could not be reached or failed.</exception>
-    Task<ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default);
+    Task<ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, ApprovalListFilterSpec? filter = null);
 }

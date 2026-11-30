@@ -164,21 +164,9 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     ///    whose AssigneeRule is one of those strings. All filtering happens before the count.
     /// 3. Count it, then take the page with ORDER BY CreatedAt DESC, id and Skip/Take (OFFSET/FETCH).
     /// </remarks>
-    public async Task<ApprovalTaskPage<ApprovalTaskSummary>> GetPendingForAssigneePageAsync(UserId userId, int page, int pageSize)
+    public async Task<ApprovalTaskPage<ApprovalTaskSummary>> GetPendingForAssigneePageAsync(UserId userId, int page, int pageSize, ApprovalListFilter? filter = null)
     {
-        var tenantId = _db.TenantContextAccessor.Current.Value;
-        var pendingCode = ApprovalTaskStatus.Pending.ToCode();
-        var scope = await _projectAccess.GetScopeAsync(tenantId, userId.Value, CancellationToken.None).ConfigureAwait(false);
-        var isOverride = await HoldsOverrideRoleAsync(tenantId, userId).ConfigureAwait(false);
-        var rules = isOverride ? new List<string>() : await RuleKeysAsync(tenantId, userId).ConfigureAwait(false);
-
-        var query = InScope(_db.ApprovalTasks, scope)
-            .Where(t => t.Status == pendingCode && _db.RunHistory.Any(rh => rh.RunId == t.RunId));
-        if (!isOverride)
-        {
-            query = query.Where(t => rules.Contains(t.AssigneeRule));
-        }
-
+        var query = await PendingForAssigneeQueryAsync(userId, filter).ConfigureAwait(false);
         var (skip, take) = Window(page, pageSize);
         var total = await query.CountAsync().ConfigureAwait(false);
         var records = await query
@@ -204,27 +192,9 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     ///    Tasks of unreachable projects are already excluded by the scope; project-less tasks need the assignee match.
     /// 3. Count it, then take the page with ORDER BY CreatedAt DESC, id and Skip/Take (OFFSET/FETCH).
     /// </remarks>
-    public async Task<ApprovalTaskPage<ApprovalTaskSummary>> GetPendingTeamPageAsync(UserId userId, int page, int pageSize)
+    public async Task<ApprovalTaskPage<ApprovalTaskSummary>> GetPendingTeamPageAsync(UserId userId, int page, int pageSize, ApprovalListFilter? filter = null)
     {
-        var tenantId = _db.TenantContextAccessor.Current.Value;
-        var pendingCode = ApprovalTaskStatus.Pending.ToCode();
-        var scope = await _projectAccess.GetScopeAsync(tenantId, userId.Value, CancellationToken.None).ConfigureAwait(false);
-        var isOverride = await HoldsOverrideRoleAsync(tenantId, userId).ConfigureAwait(false);
-        var rules = isOverride ? new List<string>() : await RuleKeysAsync(tenantId, userId).ConfigureAwait(false);
-        var unrestricted = scope.Unrestricted;
-        var allowed = scope.ProjectIds.ToList();
-
-        var query = InScope(_db.ApprovalTasks, scope)
-            .Where(t => t.Status == pendingCode && _db.RunHistory.Any(rh => rh.RunId == t.RunId));
-        if (!isOverride)
-        {
-            query = query.Where(t => rules.Contains(t.AssigneeRule)
-                || _db.RunHistory.Any(rh => rh.RunId == t.RunId
-                    && _db.WorkflowVersions.Any(v => v.WorkflowVersionId == rh.WorkflowVersionId
-                        && _db.WorkflowDefinitions.Any(d => d.WorkflowId == v.WorkflowId
-                            && d.ProjectId != null && (unrestricted || allowed.Contains(d.ProjectId.Value))))));
-        }
-
+        var query = await PendingTeamQueryAsync(userId, filter).ConfigureAwait(false);
         var (skip, take) = Window(page, pageSize);
         var total = await query.CountAsync().ConfigureAwait(false);
         var records = await query
@@ -249,22 +219,9 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     ///    administrator) resolved by the caller or assigned to a rule that names them.
     /// 3. Count it, then take the page with ORDER BY closed-time DESC, id and Skip/Take (OFFSET/FETCH).
     /// </remarks>
-    public async Task<ApprovalTaskPage<ApprovalTaskDetail>> GetClosedVisibleToPageAsync(UserId userId, int page, int pageSize)
+    public async Task<ApprovalTaskPage<ApprovalTaskDetail>> GetClosedVisibleToPageAsync(UserId userId, int page, int pageSize, ApprovalListFilter? filter = null)
     {
-        var tenantId = _db.TenantContextAccessor.Current.Value;
-        var pendingCode = ApprovalTaskStatus.Pending.ToCode();
-        var scope = await _projectAccess.GetScopeAsync(tenantId, userId.Value, CancellationToken.None).ConfigureAwait(false);
-        var isOverride = await HoldsOverrideRoleAsync(tenantId, userId).ConfigureAwait(false);
-        var rules = isOverride ? new List<string>() : await RuleKeysAsync(tenantId, userId).ConfigureAwait(false);
-        var caller = userId.Value;
-
-        var query = InScope(_db.ApprovalTasks, scope)
-            .Where(t => t.Status != pendingCode && _db.RunHistory.Any(rh => rh.RunId == t.RunId));
-        if (!isOverride)
-        {
-            query = query.Where(t => t.ResolvedBy == caller || rules.Contains(t.AssigneeRule));
-        }
-
+        var query = await ClosedVisibleQueryAsync(userId, filter).ConfigureAwait(false);
         var (skip, take) = Window(page, pageSize);
         var total = await query.CountAsync().ConfigureAwait(false);
         var records = await query
@@ -306,6 +263,174 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     {
         var take = Math.Clamp(pageSize, 1, 100);
         return ((int)Math.Min((long)(Math.Max(page, 1) - 1) * take, int.MaxValue), take);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Steps: build the very query the pending page uses (see <see cref="PendingForAssigneeQueryAsync"/>) and COUNT it; no rows are loaded.</remarks>
+    public async Task<int> CountPendingForAssigneeAsync(UserId userId, ApprovalListFilter? filter = null)
+    {
+        var query = await PendingForAssigneeQueryAsync(userId, filter).ConfigureAwait(false);
+        return await query.CountAsync().ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Steps: build the very query the team page uses (see <see cref="PendingTeamQueryAsync"/>) and COUNT it; no rows are loaded.</remarks>
+    public async Task<int> CountPendingTeamAsync(UserId userId, ApprovalListFilter? filter = null)
+    {
+        var query = await PendingTeamQueryAsync(userId, filter).ConfigureAwait(false);
+        return await query.CountAsync().ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Steps: require the window start (never scan all history); build the closed-list query narrowed to Resolved tasks decided since the filter's instant (see <see cref="ClosedVisibleQueryAsync"/>); COUNT it and take the mean of creation-to-decision seconds in the database (null when empty).</remarks>
+    public async Task<ApprovalDecisionStats> GetDecisionStatsAsync(UserId userId, ApprovalListFilter? filter)
+    {
+        if (filter?.DecidedSince is null)
+        {
+            // A full-history scan is never wanted here: the window start is required (the route validates and bounds it).
+            throw new ArgumentException("The decision stats need a window start (DecidedSince).", nameof(filter));
+        }
+
+        var query = await ClosedVisibleQueryAsync(userId, filter).ConfigureAwait(false);
+        var count = await query.CountAsync().ConfigureAwait(false);
+        if (count == 0)
+        {
+            return new ApprovalDecisionStats(0, null);
+        }
+
+        var average = await query.AverageAsync(t => (double?)EF.Functions.DateDiffSecond(t.CreatedAt, t.ResolvedAt!.Value)).ConfigureAwait(false);
+        return new ApprovalDecisionStats(count, average);
+    }
+
+    /// <summary>The ONE query behind the closed list and the decision stats: not Pending, in the tenant, inside the project scope, and (unless administrator) resolved by the caller or assigned by a rule that names them; narrowed by the filter.</summary>
+    /// <param name="userId">The caller.</param>
+    /// <param name="filter">Optional narrowing; DecidedSince keeps only Resolved tasks decided at or after it.</param>
+    /// <returns>The unordered, unpaged query.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the project scope, administrator status and the assignee-rule strings.
+    /// 2. Filter closed tasks of the tenant inside the scope; unless administrator keep those resolved by the caller or assigned by a rule that names them.
+    /// 3. Apply the project and decided-since narrowing.
+    /// </remarks>
+    private async Task<IQueryable<ApprovalTaskRecord>> ClosedVisibleQueryAsync(UserId userId, ApprovalListFilter? filter)
+    {
+        var tenantId = _db.TenantContextAccessor.Current.Value;
+        var pendingCode = ApprovalTaskStatus.Pending.ToCode();
+        var scope = await _projectAccess.GetScopeAsync(tenantId, userId.Value, CancellationToken.None).ConfigureAwait(false);
+        var isOverride = await HoldsOverrideRoleAsync(tenantId, userId).ConfigureAwait(false);
+        var rules = isOverride ? new List<string>() : await RuleKeysAsync(tenantId, userId).ConfigureAwait(false);
+        var caller = userId.Value;
+
+        var query = InScope(_db.ApprovalTasks, scope)
+            .Where(t => t.Status != pendingCode && _db.RunHistory.Any(rh => rh.RunId == t.RunId));
+        if (!isOverride)
+        {
+            query = query.Where(t => t.ResolvedBy == caller || rules.Contains(t.AssigneeRule));
+        }
+
+        return ApplyFilter(query, filter);
+    }
+
+    /// <summary>Applies the optional project, SLA and decided-since narrowing to a query (the same code for lists and counts).</summary>
+    /// <param name="query">The scoped query.</param>
+    /// <param name="filter">The filter, or null for none.</param>
+    /// <returns>The narrowed query.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Project: keep tasks whose run's workflow version belongs to a workflow of that project.
+    /// 2. SLA (pending lists): Overdue keeps deadlines before now; DueSoon keeps deadlines from now up to 24 hours ahead.
+    /// 3. DecidedSince (closed list): keep Resolved tasks with ResolvedAt at or after the instant.
+    /// </remarks>
+    private IQueryable<ApprovalTaskRecord> ApplyFilter(IQueryable<ApprovalTaskRecord> query, ApprovalListFilter? filter)
+    {
+        if (filter is null)
+        {
+            return query;
+        }
+
+        if (filter.ProjectId is { } projectId)
+        {
+            query = query.Where(t => _db.RunHistory.Any(rh => rh.RunId == t.RunId
+                && _db.WorkflowVersions.Any(v => v.WorkflowVersionId == rh.WorkflowVersionId
+                    && _db.WorkflowDefinitions.Any(d => d.WorkflowId == v.WorkflowId && d.ProjectId == projectId))));
+        }
+
+        var now = DateTime.UtcNow;
+        if (filter.Sla == ApprovalSlaFilter.Overdue)
+        {
+            query = query.Where(t => t.SlaDeadline < now);
+        }
+        else if (filter.Sla == ApprovalSlaFilter.DueSoon)
+        {
+            var horizon = now.AddHours(24);
+            query = query.Where(t => t.SlaDeadline >= now && t.SlaDeadline < horizon);
+        }
+
+        if (filter.DecidedSince is { } since)
+        {
+            var resolvedCode = ApprovalTaskStatus.Resolved.ToCode();
+            query = query.Where(t => t.Status == resolvedCode && t.ResolvedAt != null && t.ResolvedAt >= since);
+        }
+
+        return query;
+    }
+
+    /// <summary>The ONE query behind the caller's pending list and its count: Pending, in the tenant, inside the caller's project scope, and (unless administrator) assigned by a rule that names them.</summary>
+    /// <param name="userId">The caller.</param>
+    /// <returns>The unordered, unpaged query.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the project scope, administrator status and the assignee-rule strings.
+    /// 2. Filter Pending tasks of the tenant (RunHistory join) inside the scope; unless administrator, keep those whose AssigneeRule names the caller.
+    /// </remarks>
+    private async Task<IQueryable<ApprovalTaskRecord>> PendingForAssigneeQueryAsync(UserId userId, ApprovalListFilter? filter)
+    {
+        var tenantId = _db.TenantContextAccessor.Current.Value;
+        var pendingCode = ApprovalTaskStatus.Pending.ToCode();
+        var scope = await _projectAccess.GetScopeAsync(tenantId, userId.Value, CancellationToken.None).ConfigureAwait(false);
+        var isOverride = await HoldsOverrideRoleAsync(tenantId, userId).ConfigureAwait(false);
+        var rules = isOverride ? new List<string>() : await RuleKeysAsync(tenantId, userId).ConfigureAwait(false);
+
+        var query = InScope(_db.ApprovalTasks, scope)
+            .Where(t => t.Status == pendingCode && _db.RunHistory.Any(rh => rh.RunId == t.RunId));
+        if (!isOverride)
+        {
+            query = query.Where(t => rules.Contains(t.AssigneeRule));
+        }
+
+        return ApplyFilter(query, filter);
+    }
+
+    /// <summary>The ONE query behind the team pending list and its count: the caller's own plus every Pending task of a reachable project.</summary>
+    /// <param name="userId">The caller.</param>
+    /// <returns>The unordered, unpaged query.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the project scope, administrator status and the assignee-rule strings.
+    /// 2. Filter Pending tasks of the tenant inside the scope; unless administrator, keep those assignable to the caller or whose workflow has a non-null project the caller can reach.
+    /// </remarks>
+    private async Task<IQueryable<ApprovalTaskRecord>> PendingTeamQueryAsync(UserId userId, ApprovalListFilter? filter)
+    {
+        var tenantId = _db.TenantContextAccessor.Current.Value;
+        var pendingCode = ApprovalTaskStatus.Pending.ToCode();
+        var scope = await _projectAccess.GetScopeAsync(tenantId, userId.Value, CancellationToken.None).ConfigureAwait(false);
+        var isOverride = await HoldsOverrideRoleAsync(tenantId, userId).ConfigureAwait(false);
+        var rules = isOverride ? new List<string>() : await RuleKeysAsync(tenantId, userId).ConfigureAwait(false);
+        var unrestricted = scope.Unrestricted;
+        var allowed = scope.ProjectIds.ToList();
+
+        var query = InScope(_db.ApprovalTasks, scope)
+            .Where(t => t.Status == pendingCode && _db.RunHistory.Any(rh => rh.RunId == t.RunId));
+        if (!isOverride)
+        {
+            query = query.Where(t => rules.Contains(t.AssigneeRule)
+                || _db.RunHistory.Any(rh => rh.RunId == t.RunId
+                    && _db.WorkflowVersions.Any(v => v.WorkflowVersionId == rh.WorkflowVersionId
+                        && _db.WorkflowDefinitions.Any(d => d.WorkflowId == v.WorkflowId
+                            && d.ProjectId != null && (unrestricted || allowed.Contains(d.ProjectId.Value))))));
+        }
+
+        return ApplyFilter(query, filter);
     }
 
     /// <summary>

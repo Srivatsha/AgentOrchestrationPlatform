@@ -211,6 +211,19 @@ WHERE r.TenantId = @T";
     }
 
     /// <inheritdoc/>
+    /// <remarks>Steps: one tenant-filtered COUNT over the same rows the pending list reads (Pending revision of a live link), leaving out the requester's own.</remarks>
+    public async Task<int> CountPendingExcludingRequesterAsync(Guid tenantId, Guid excludeRequester, CancellationToken cancellationToken, Guid? projectId = null)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT COUNT(*) FROM connectors.ProjectConnectionLinkRevisions r INNER JOIN connectors.ProjectConnectionLinks l ON l.LinkId = r.LinkId
+              WHERE r.TenantId = @T AND r.Status = N'Pending' AND l.RemovedAt IS NULL AND (r.RequestedBy IS NULL OR r.RequestedBy <> @U) AND (@P IS NULL OR l.ProjectId = @P);",
+            ("@T", tenantId), ("@U", excludeRequester), ("@P", (object?)projectId ?? DBNull.Value));
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<LinkableConnectionRecord>> ListLinkableConnectionsAsync(Guid tenantId, Guid projectId, CancellationToken cancellationToken)
     {
         await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);

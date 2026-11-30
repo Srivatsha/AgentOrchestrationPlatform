@@ -214,6 +214,9 @@ public interface IProjectConnectionLinkStore
     /// <summary>Lists the tenant's Pending revisions of live links, newest first.</summary>
     Task<IReadOnlyList<LinkRevisionDetail>> ListPendingAsync(Guid tenantId, CancellationToken cancellationToken);
 
+    /// <summary>Counts the tenant's Pending revisions of live links that were not requested by <paramref name="excludeRequester"/> (the ones that person could decide).</summary>
+    Task<int> CountPendingExcludingRequesterAsync(Guid tenantId, Guid excludeRequester, CancellationToken cancellationToken, Guid? projectId = null);
+
     /// <summary>Lists the connections a project is not yet linked to: Active, not archived.</summary>
     Task<IReadOnlyList<LinkableConnectionRecord>> ListLinkableConnectionsAsync(Guid tenantId, Guid projectId, CancellationToken cancellationToken);
 

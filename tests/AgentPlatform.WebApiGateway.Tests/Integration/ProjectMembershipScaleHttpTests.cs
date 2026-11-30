@@ -70,7 +70,7 @@ public sealed class ProjectMembershipScaleHttpTests : IClassFixture<AuthAndHealt
             Task.FromResult<IReadOnlyList<Guid>>(state == ApprovalListState.Pending ? Pending.ToList() : Array.Empty<Guid>());
 
         /// <inheritdoc />
-        public Task<ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default)
+        public Task<ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, ApprovalListFilterSpec? filter = null)
         {
             var all = state == ApprovalListState.Pending ? Pending : new List<Guid>();
             return Task.FromResult(new ApprovalTaskIdPage(all.Skip((page - 1) * pageSize).Take(pageSize).ToList(), all.Count));

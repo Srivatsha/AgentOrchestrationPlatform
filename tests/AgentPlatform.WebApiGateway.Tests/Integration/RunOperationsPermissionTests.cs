@@ -77,6 +77,8 @@ public sealed class RunOperationsPermissionTests : IClassFixture<AuthAndHealthIn
         yield return new object[] { "POST", "/api/v1/runs/PLACEHOLDER/cancel", runWriters, notRunWriters };
         yield return new object[] { "POST", "/api/v1/runs/PLACEHOLDER/rerun", runWriters, notRunWriters };
         yield return new object[] { "GET", "/api/v1/approvals", approvers, notApprovers };
+        yield return new object[] { "GET", "/api/v1/approvals/counts", approvers, notApprovers };
+        yield return new object[] { "GET", "/api/v1/approvals/summary?since=2026-11-23T00:00:00Z", approvers, notApprovers };
         yield return new object[] { "GET", "/api/v1/approvals/PLACEHOLDER", approvers, notApprovers };
         yield return new object[] { "POST", "/api/v1/approvals/PLACEHOLDER/resolve", approvers, notApprovers };
         yield return new object[] { "GET", "/api/v1/connector-catalog", All, noneOnly };

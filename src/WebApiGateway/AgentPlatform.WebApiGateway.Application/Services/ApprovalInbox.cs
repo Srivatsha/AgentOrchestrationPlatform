@@ -57,9 +57,9 @@ public sealed class ApprovalInbox : IApprovalInbox
     ///    before the count and the page, so the total never counts a task the caller cannot see).
     /// 2. Enrich only that page's ids; rows the enrichment's project filter drops (defense in depth) also leave the total.
     /// </remarks>
-    public async Task<ApprovalTaskViewPage> ListPageAsync(TenantId tenantId, ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
+    public async Task<ApprovalTaskViewPage> ListPageAsync(TenantId tenantId, ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null, ApprovalListFilterSpec? filter = null)
     {
-        var ids = await _approvals.ListVisibleTaskIdsPageAsync(state, page, pageSize, cancellationToken).ConfigureAwait(false);
+        var ids = await _approvals.ListVisibleTaskIdsPageAsync(state, page, pageSize, cancellationToken, filter).ConfigureAwait(false);
         var items = ids.Ids.Count == 0 ? Array.Empty<ApprovalTaskView>() : await _reader.GetAsync(tenantId, ids.Ids, cancellationToken, accessibleProjectIds).ConfigureAwait(false);
         // Defense in depth: if the enrichment's own project filter dropped rows of this page (normally none, because the
         // Approvals query already filtered), take them off the total too so it never counts a task the caller cannot see.

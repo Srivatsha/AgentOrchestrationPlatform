@@ -185,6 +185,7 @@ builder.Services.AddWebApiGatewayApi();
 
 // The Gateway-to-Approvals hop is in process: the Gateway's port implemented over the Approvals Application services.
 builder.Services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IApprovalTaskService, InProcessApprovalTaskService>();
+builder.Services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IApprovalCountReader, InProcessApprovalCountReader>();
 
 // The Registry-to-Gateway hop is in process too: a fired trigger (the lease-guarded scheduler loop AND the shared-secret
 // webhook route) starts its run by calling the Gateway run-start service directly, as the trigger-scheduler SERVICE ACCOUNT
