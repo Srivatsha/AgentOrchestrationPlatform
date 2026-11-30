@@ -29,8 +29,39 @@ using Xunit;
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
 
 /// <summary>Link login check routes and the approval rule, over HTTP.</summary>
-public sealed class LinkLoginCheckHttpTests : IClassFixture<PrincipalKindHttpTests.PlatformFactory>, IDisposable
+public sealed class LinkLoginCheckHttpTests : IClassFixture<PrincipalKindHttpTests.PlatformFactory>, IDisposable, IAsyncLifetime
 {
+    private HeldTenants? _held;
+
+    /// <summary>Takes (once per test) the hold on Test Settings, and Test Isolation as the other tenant when asked; released in <see cref="DisposeAsync"/>.</summary>
+    /// <param name="withOther">True to hold Test Isolation too (it must be asked for by the first call of the test).</param>
+    /// <returns>The held tenants.</returns>
+    /// <exception cref="InvalidOperationException">The test asked for the other tenant after it took the hold without it.</exception>
+    private async Task<HeldTenants> HeldAsync(bool withOther = false)
+    {
+        _held ??= await HeldTenants.AcquireAsync(withOther);
+        if (withOther && _held.Other is null)
+        {
+            throw new InvalidOperationException("The test took the hold without the other tenant first; ask for it in the first call.");
+        }
+
+        return _held;
+    }
+
+    /// <summary>Nothing to arrange before a test: the hold is taken by the first call of <see cref="HeldAsync"/>.</summary>
+    /// <returns>A completed task.</returns>
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    /// <summary>Releases the hold the test took (the tenants are purged and reset), so a failing test still lets go of the locks.</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync()
+    {
+        if (_held is not null)
+        {
+            await _held.DisposeAsync();
+        }
+    }
+
     private const string Links = "/api/v1/connection-links";
     private const string Message = "This project's login can change data. Ask your DBA for a read-only login, then check the login again.";
     private const string Server = "sql-lab.example.test";
@@ -91,13 +122,14 @@ public sealed class LinkLoginCheckHttpTests : IClassFixture<PrincipalKindHttpTes
         return (response.StatusCode, body.RootElement.TryGetProperty("code", out var code) ? code.GetString()! : string.Empty);
     }
 
-    private static Task<List<AuditRow>> RowsAsync(Guid tenant, string like) => AuditRows.QueryAsync("TenantId = @t AND EventType LIKE @l", ("@t", tenant), ("@l", like));
+    private Task<List<AuditRow>> RowsAsync(Guid tenant, string like) => AuditRows.QueryAsync("TenantId = @t AND OccurredAtUtc >= @since AND EventType LIKE @l", ("@t", tenant), ("@l", like), ("@since", _held!.AuditSince));
 
     /// <summary>Creates the tenant, the SQL connection (Active, own login pair, details) and a Pending link request by the Project Owner.</summary>
     /// <param name="engine">Relational (default) or HttpApi.</param>
-    private async Task<Seed> SeedAsync(string engine = "Relational")
+    /// <param name="inOtherTenant">True to seed the held Test Isolation tenant (the test must have asked for it in its first call of HeldAsync).</param>
+    private async Task<Seed> SeedAsync(string engine = "Relational", bool inOtherTenant = false)
     {
-        var t = await PersonaTenant.CreateLegacyAsync();
+        var t = inOtherTenant ? _held!.Other! : (await HeldAsync()).Tenant;
         var project = Guid.NewGuid();
         await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U);", ("@P", project), ("@T", t.TenantId), ("@N", "Finance " + project.ToString("N")[..6]), ("@U", t.Users["Admin"]));
         foreach (var (persona, role) in new[] { ("Project Owner", "Project Owner"), ("Author", "Author") })
@@ -236,6 +268,7 @@ public sealed class LinkLoginCheckHttpTests : IClassFixture<PrincipalKindHttpTes
     [Fact]
     public async Task EveryRefusal_IsADeniedRow_WithItsFixedCode()
     {
+        await HeldAsync(withOther: true);
         var s = await SeedAsync();
         using var approver = await s.Tenant.ClientAsync(_factory, "Approver");
         Assert.Equal(HttpStatusCode.Accepted, (await approver.PostAsync($"{Links}/revisions/{s.LinkRevision}/login-checks", null)).StatusCode);
@@ -243,7 +276,7 @@ public sealed class LinkLoginCheckHttpTests : IClassFixture<PrincipalKindHttpTes
         Assert.Equal((HttpStatusCode.Conflict, "JOB_OPEN"), await CodeOfAsync(await approver.PostAsync($"{Links}/revisions/{s.LinkRevision}/login-checks", null)));
         Assert.Equal((HttpStatusCode.NotFound, "LINK_TARGET_NOT_FOUND"), await CodeOfAsync(await approver.PostAsync($"{Links}/revisions/{Guid.NewGuid()}/login-checks", null)));
 
-        var http = await SeedAsync("HttpApi");
+        var http = await SeedAsync("HttpApi", inOtherTenant: true);
         using var httpApprover = await http.Tenant.ClientAsync(_factory, "Approver");
         Assert.Equal((HttpStatusCode.Conflict, "NOT_RELATIONAL"), await CodeOfAsync(await httpApprover.PostAsync($"{Links}/revisions/{http.LinkRevision}/login-checks", null)));
         Assert.Equal((HttpStatusCode.NotFound, "LINK_TARGET_NOT_FOUND"), await CodeOfAsync(await httpApprover.PostAsync($"{Links}/revisions/{s.LinkRevision}/login-checks", null)));
@@ -260,7 +293,7 @@ public sealed class LinkLoginCheckHttpTests : IClassFixture<PrincipalKindHttpTes
         var denied = (await RowsAsync(s.Tenant.TenantId, "connectors.link-login.check-requested")).Where(r => r.Outcome == "Denied").Select(r => r.ReasonCode).ToArray();
         Assert.Contains("JOB_OPEN", denied);
         Assert.Contains("LINK_TARGET_NOT_FOUND", denied);
-        var removedDenied = (await RowsAsync(removed.Tenant.TenantId, "connectors.link-login.check-requested")).Single(r => r.Outcome == "Denied");
+        var removedDenied = (await RowsAsync(removed.Tenant.TenantId, "connectors.link-login.check-requested")).Single(r => r.Outcome == "Denied" && r.Attributes.Contains(removed.Link.ToString(), StringComparison.OrdinalIgnoreCase));
         Assert.Equal("LINK_LOGIN_NOT_AVAILABLE", removedDenied.ReasonCode);
         Assert.Equal(removed.Link, JsonDocument.Parse(removedDenied.Attributes).RootElement.GetProperty("linkId").GetGuid());
     }

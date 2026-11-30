@@ -158,7 +158,7 @@ COMMIT;
 -- @@SECTION reset
 -- Parameter: @TenantId (Test Settings or Test Isolation only; C# refuses any other tenant).
 -- Steps:
--- 1. Remove the projects (and their memberships) of the tenant that a test left behind, in their own transaction with TRY/CATCH: a project a guard trigger or a child
+-- 1. Remove the projects (and their memberships) of the tenant that a test left behind, each in its own transaction with TRY/CATCH: a project a guard trigger or a child
 --    row refuses stays (and the sweep or dev-cleanup-test-data.ps1 deals with it later), so one stuck project cannot wedge every serialized test.
 -- 2. Restore the quota row and the tenant name, remove the tenant's LLM tenant settings row, its tenant agent settings row (agents.TenantAgentSettings), its
 --    provider keys, its LLM routes and its connection test requests (no row means the defaults).
@@ -170,15 +170,26 @@ DELETE e FROM llm.RouteChainEntries e JOIN llm.Routes r ON r.RouteId = e.RouteId
 DELETE FROM llm.Routes WHERE TenantId = @TenantId;
 DELETE FROM connectors.ConnectionTests WHERE TenantId = @TenantId; -- the per-tenant limit is 10 test requests a minute, which back-to-back tests of a serialized tenant would otherwise reach
 SET XACT_ABORT OFF;
-BEGIN TRY
-    BEGIN TRAN;
-    DELETE pm FROM projects.ProjectMembers pm WHERE pm.TenantId = @TenantId;
-    DELETE p FROM projects.Projects p WHERE p.TenantId = @TenantId;
-    COMMIT;
-END TRY
-BEGIN CATCH
-    IF @@TRANCOUNT > 0 ROLLBACK;
-END CATCH;
+DECLARE @ResetProjectId UNIQUEIDENTIFIER;
+DECLARE ResetProjects CURSOR LOCAL FAST_FORWARD FOR SELECT ProjectId FROM projects.Projects WHERE TenantId = @TenantId;
+OPEN ResetProjects;
+FETCH NEXT FROM ResetProjects INTO @ResetProjectId;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    -- One project per transaction: a project that something immutable still refers to (a published tool or agent scoped to it) stays, and must not keep the others from going.
+    BEGIN TRY
+        BEGIN TRAN;
+        DELETE pm FROM projects.ProjectMembers pm WHERE pm.ProjectId = @ResetProjectId;
+        DELETE p FROM projects.Projects p WHERE p.ProjectId = @ResetProjectId;
+        COMMIT;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0 ROLLBACK;
+    END CATCH;
+    FETCH NEXT FROM ResetProjects INTO @ResetProjectId;
+END;
+CLOSE ResetProjects;
+DEALLOCATE ResetProjects;
 SET XACT_ABORT ON;
 BEGIN TRAN;
 

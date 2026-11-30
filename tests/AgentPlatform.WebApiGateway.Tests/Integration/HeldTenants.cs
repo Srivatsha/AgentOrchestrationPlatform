@@ -19,17 +19,24 @@ public sealed class HeldTenants : IAsyncDisposable
     private readonly TestTenantHold _hold;
     private readonly Queue<Guid> _spareSettingsUsers = new(new[] { FixedTestData.Users.SettingsMakerChecker, FixedTestData.Users.SettingsOperator });
 
-    private HeldTenants(TestTenantHold hold, PersonaTenant tenant, PersonaTenant? other)
+    private HeldTenants(TestTenantHold hold, PersonaTenant tenant, PersonaTenant? other, DateTime auditSince)
     {
         _hold = hold;
+        AuditSince = auditSince;
         Tenant = tenant;
         Other = other;
     }
 
+    /// <summary>
+    /// The database's UTC clock when the hold was taken. Audit events are append-only and survive the hold, so a test that reads the audit rows of a held tenant adds
+    /// <c>OccurredAtUtc &gt;= AuditSince</c> to see only what its own requests wrote (nothing else writes to a held tenant meanwhile).
+    /// </summary>
+    public DateTime AuditSince { get; }
+
     /// <summary>The held Test Settings tenant with one user per persona label ("Admin", "Project Owner", "Author", "Approver", "Viewer", "None").</summary>
     public PersonaTenant Tenant { get; }
 
-    /// <summary>The held Test Isolation tenant as "the other tenant" ("Admin", "Author" and "Project Owner" users), or null when it was not asked for.</summary>
+    /// <summary>The held Test Isolation tenant as "the other tenant" ("Admin", "Author", "Project Owner" and "Approver" labels; "Approver" is the Author user, who also holds the Approver persona there), or null when it was not asked for.</summary>
     public PersonaTenant? Other { get; }
 
     /// <summary>Takes the locks, arranges the persona users and builds the persona tenants.</summary>
@@ -76,6 +83,10 @@ public sealed class HeldTenants : IAsyncDisposable
                     await TestTenantHold.GrantAsync(connection, FixedTestData.TestIsolation, userId, persona);
                 }
 
+                // The other tenant has only three fixed users, so its "Approver" is the Author user, who is also given the Approver persona (a different person from its Admin and Project Owner).
+                await TestTenantHold.GrantAsync(connection, FixedTestData.TestIsolation, FixedTestData.Users.IsolationAuthor, "Approver");
+                otherUsers["Approver"] = FixedTestData.Users.IsolationAuthor;
+
                 other = PersonaTenant.ForUsers(FixedTestData.TestIsolation, otherUsers);
             }
 
@@ -85,7 +96,14 @@ public sealed class HeldTenants : IAsyncDisposable
                 await CleanDraftCatalogAsync(FixedTestData.TestIsolation);
             }
 
-            return new HeldTenants(hold, PersonaTenant.ForUsers(FixedTestData.TestSettings, users), other);
+            DateTime since;
+            await using (var clock = connection.CreateCommand())
+            {
+                clock.CommandText = "SELECT SYSUTCDATETIME();";
+                since = (DateTime)(await clock.ExecuteScalarAsync())!;
+            }
+
+            return new HeldTenants(hold, PersonaTenant.ForUsers(FixedTestData.TestSettings, users), other, since);
         }
         catch
         {
@@ -163,6 +181,13 @@ public sealed class HeldTenants : IAsyncDisposable
 
     private static readonly string[] DraftCatalogStatements =
     {
+        "DELETE p FROM connectors.RelationalQueryTestPayloads p WHERE p.TenantId = @T;",
+        "DELETE FROM connectors.RelationalIntrospectionJobs WHERE TenantId = @T;",
+        "DELETE FROM connectors.SpecImportJobs WHERE TenantId = @T;",
+        "DELETE FROM connectors.ConnectionTests WHERE TenantId = @T;",
+        "DELETE FROM security.CredentialPresenceChecks WHERE TenantId = @T;",
+        "DELETE FROM security.TenantCredentialScopes WHERE TenantId = @T;",
+        "DELETE FROM intake.Intakes WHERE TenantId = @T;",
         "DELETE l FROM agents.AgentVersionTools l JOIN agents.AgentVersions v ON v.AgentVersionId = l.AgentVersionId JOIN agents.Agents a ON a.AgentId = v.AgentId WHERE a.TenantId = @T AND NOT EXISTS (SELECT 1 FROM agents.AgentVersions p WHERE p.AgentId = a.AgentId AND p.Status <> N'Draft');",
         "DELETE v FROM agents.AgentVersions v JOIN agents.Agents a ON a.AgentId = v.AgentId WHERE a.TenantId = @T AND NOT EXISTS (SELECT 1 FROM agents.AgentVersions p WHERE p.AgentId = a.AgentId AND p.Status <> N'Draft');",
         "DELETE t FROM agents.AgentTemplateTools t JOIN agents.Agents a ON a.AgentId = t.AgentId WHERE a.TenantId = @T AND NOT EXISTS (SELECT 1 FROM agents.AgentVersions p WHERE p.AgentId = a.AgentId);",
@@ -172,7 +197,7 @@ public sealed class HeldTenants : IAsyncDisposable
         "DELETE x FROM agents.Tools x WHERE x.TenantId = @T AND NOT EXISTS (SELECT 1 FROM agents.ToolVersions p WHERE p.ToolId = x.ToolId);",
     };
 
-    /// <summary>Deletes the agents and tools of a held tenant that have no published version (drafts a test created), one statement at a time.</summary>
+    /// <summary>Deletes the limit rows (connection test requests, import and relational jobs, credential scopes and vault checks, e-mail intakes) and the agents and tools of a held tenant that have no published version (drafts a test created), one statement at a time.</summary>
     /// <param name="tenantId">A tenant this hold owns (Test Settings or Test Isolation).</param>
     /// <returns>A task that completes when every statement ran or was refused.</returns>
     /// <remarks>
