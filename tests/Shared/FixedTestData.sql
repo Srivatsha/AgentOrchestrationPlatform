@@ -170,13 +170,27 @@ DELETE e FROM llm.RouteChainEntries e JOIN llm.Routes r ON r.RouteId = e.RouteId
 DELETE FROM llm.Routes WHERE TenantId = @TenantId;
 DELETE FROM connectors.ConnectionTests WHERE TenantId = @TenantId; -- the per-tenant limit is 10 test requests a minute, which back-to-back tests of a serialized tenant would otherwise reach
 SET XACT_ABORT OFF;
+-- Fast path first: one set-based delete of the projects no published tool or agent is scoped to (a test may have made thousands of them, and a transaction per project would take minutes).
+DECLARE @ResetPinned TABLE (ProjectId UNIQUEIDENTIFIER NOT NULL PRIMARY KEY);
+INSERT @ResetPinned SELECT DISTINCT ProjectId FROM agents.Tools WHERE ProjectId IS NOT NULL AND TenantId = @TenantId;
+INSERT @ResetPinned SELECT DISTINCT a.ProjectId FROM agents.Agents a WHERE a.ProjectId IS NOT NULL AND a.TenantId = @TenantId AND NOT EXISTS (SELECT 1 FROM @ResetPinned x WHERE x.ProjectId = a.ProjectId);
+BEGIN TRY
+    BEGIN TRAN;
+    DELETE pm FROM projects.ProjectMembers pm WHERE pm.TenantId = @TenantId AND pm.ProjectId NOT IN (SELECT ProjectId FROM @ResetPinned);
+    DELETE p FROM projects.Projects p WHERE p.TenantId = @TenantId AND p.ProjectId NOT IN (SELECT ProjectId FROM @ResetPinned);
+    COMMIT;
+END TRY
+BEGIN CATCH
+    IF @@TRANCOUNT > 0 ROLLBACK;
+END CATCH;
+-- Then what is left, one project per transaction, so one project that something still refers to cannot keep the others from going.
 DECLARE @ResetProjectId UNIQUEIDENTIFIER;
 DECLARE ResetProjects CURSOR LOCAL FAST_FORWARD FOR SELECT ProjectId FROM projects.Projects WHERE TenantId = @TenantId;
 OPEN ResetProjects;
 FETCH NEXT FROM ResetProjects INTO @ResetProjectId;
 WHILE @@FETCH_STATUS = 0
 BEGIN
-    -- One project per transaction: a project that something immutable still refers to (a published tool or agent scoped to it) stays, and must not keep the others from going.
+    -- A project that something immutable still refers to (a published tool or agent scoped to it, or another row the fast path refused) stays.
     BEGIN TRY
         BEGIN TRAN;
         DELETE pm FROM projects.ProjectMembers pm WHERE pm.ProjectId = @ResetProjectId;

@@ -124,7 +124,7 @@ public sealed class ProjectMembershipScaleHttpTests : IClassFixture<AuthAndHealt
     /// <remarks>
     /// Steps:
     /// 1. Delete the cost ledger, recorded sessions, approval rows, queues, chat sessions and runs of the tenant.
-    /// 2. Delete the workflow versions and definitions, then the member rows and the projects in batches of 500 (a single statement over thousands of rows escalates to a table lock that stalls the other test classes running in parallel).
+    /// 2. Delete the workflow versions and definitions, then the member rows and the projects (except those a published tool or agent of another test is scoped to: an immutable version keeps them) in batches of 500 (a single statement over thousands of rows escalates to a table lock that stalls the other test classes running in parallel).
     /// </remarks>
     public async Task DisposeAsync()
     {
@@ -153,8 +153,11 @@ public sealed class ProjectMembershipScaleHttpTests : IClassFixture<AuthAndHealt
               DELETE FROM execution.RunHistory WHERE TenantId = @T;
               DELETE FROM registry.WorkflowVersions WHERE WorkflowId IN (SELECT WorkflowId FROM registry.WorkflowDefinitions WHERE TenantId = @T);
               DELETE FROM registry.WorkflowDefinitions WHERE TenantId = @T;
-              WHILE 1 = 1 BEGIN DELETE TOP (500) FROM projects.ProjectMembers WHERE TenantId = @T; IF @@ROWCOUNT = 0 BREAK; END;
-              WHILE 1 = 1 BEGIN DELETE TOP (500) FROM projects.Projects WHERE TenantId = @T; IF @@ROWCOUNT = 0 BREAK; END;",
+              DECLARE @Pinned TABLE (ProjectId UNIQUEIDENTIFIER NOT NULL PRIMARY KEY);
+              INSERT @Pinned SELECT DISTINCT ProjectId FROM agents.Tools WHERE TenantId = @T AND ProjectId IS NOT NULL;
+              INSERT @Pinned SELECT DISTINCT a.ProjectId FROM agents.Agents a WHERE a.TenantId = @T AND a.ProjectId IS NOT NULL AND NOT EXISTS (SELECT 1 FROM @Pinned x WHERE x.ProjectId = a.ProjectId);
+              WHILE 1 = 1 BEGIN DELETE TOP (500) FROM projects.ProjectMembers WHERE TenantId = @T AND ProjectId NOT IN (SELECT ProjectId FROM @Pinned); IF @@ROWCOUNT = 0 BREAK; END;
+              WHILE 1 = 1 BEGIN DELETE TOP (500) FROM projects.Projects WHERE TenantId = @T AND ProjectId NOT IN (SELECT ProjectId FROM @Pinned); IF @@ROWCOUNT = 0 BREAK; END;",
             ("@T", _t.TenantId));
 
     /// <summary>The project list (EfProjectReader) returns all 2,300 member projects and not the non-member one.</summary>

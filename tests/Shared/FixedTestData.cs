@@ -349,7 +349,7 @@ internal static class FixedTestData
     /// <summary>Takes the cross-process lock of one mutable fixed tenant and resets it to its fixed state.</summary>
     /// <param name="tenantId"><see cref="TestSettings"/> or <see cref="TestIsolation"/>.</param>
     /// <param name="cancellationToken">Cancels the wait.</param>
-    /// <param name="timeout">How long to wait for another holder (default 5 minutes).</param>
+    /// <param name="timeout">How long to wait for another holder (default 30 minutes: a whole test project queues behind the others that hold the same fixed tenant).</param>
     /// <returns>The held lock; dispose it (await using) to reset the tenant again and release.</returns>
     /// <exception cref="ArgumentException">The tenant is not one of the two lockable tenants.</exception>
     /// <exception cref="TimeoutException">Another holder kept the lock past the timeout.</exception>
@@ -376,7 +376,7 @@ internal static class FixedTestData
                 command.CommandText = "DECLARE @r INT; EXEC @r = sp_getapplock @Resource = @Resource, @LockMode = N'Exclusive', @LockOwner = N'Session', @LockTimeout = @Timeout; SELECT @r;";
                 command.CommandTimeout = 0;
                 command.Parameters.AddWithValue("@Resource", LockName(tenantId));
-                command.Parameters.AddWithValue("@Timeout", (int)(timeout ?? TimeSpan.FromMinutes(5)).TotalMilliseconds);
+                command.Parameters.AddWithValue("@Timeout", (int)(timeout ?? TimeSpan.FromMinutes(30)).TotalMilliseconds);
                 var result = (int)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
                 if (result < 0)
                 {

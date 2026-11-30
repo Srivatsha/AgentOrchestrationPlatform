@@ -188,8 +188,8 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         Assert.Equal((toolId, toolName), (tool.GetProperty("toolId").GetGuid(), tool.GetProperty("name").GetString()));
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentVersionId = @V AND Status = 'Published';", ("@V", draftId)));
         Assert.Equal(1, await PersonaTenant.ScalarAsync(
-            "SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = N'catalog.agent.published' AND Outcome = N'Denied' AND ReasonCode = N'TOOLS_NOT_PUBLISHED';",
-            ("@T", tenant.TenantId)));
+            "SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND OccurredAtUtc >= @S AND EventType = N'catalog.agent.published' AND Outcome = N'Denied' AND ReasonCode = N'TOOLS_NOT_PUBLISHED';",
+            ("@T", tenant.TenantId), ("@S", held.AuditSince)));
 
         // The detail read carries the intended tool for the editor.
         var detail = await JsonAsync(await author.GetAsync($"/api/v1/agents/{body.GetProperty("agentId").GetGuid()}"));

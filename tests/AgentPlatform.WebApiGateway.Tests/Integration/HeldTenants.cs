@@ -6,6 +6,10 @@
 // PersonaTenant objects the other Gateway tests use, so a migrated test changes only the line that built its throwaway tenant. Nothing is inserted into tenancy.Tenants,
 // tenancy.Users or tenancy.ServiceAccounts; the lock's reset restores every grant when the test ends. xunit never calls IAsyncDisposable on a test class, so a test class
 // holds one in InitializeAsync/DisposeAsync (IAsyncLifetime), and a test method that holds it uses `await using`.
+// What a held tenant is NOT: it is not empty. Published agents, tools, definitions and connections are immutable (a guard trigger refuses their delete) and stay behind with their
+// "tst-" names, and so do projects such rows pin; the hold deletes everything it can (drafts, limit rows, credential scopes and vault checks, intakes, jobs) at acquire and release, hands
+// out the audit time floor (AuditSince, AuditFromQuery) because the audit trail is append-only, and offers ListAllAsync to read every page of a list. Tests therefore look for
+// their own rows by id or unique name, and compare counts before and after.
 
 using System.Text.Json;
 using System.Net.Http.Json;

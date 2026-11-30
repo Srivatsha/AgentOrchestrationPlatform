@@ -52,7 +52,8 @@ public sealed class PagingHttpTests : IClassFixture<AuthAndHealthIntegrationTest
 
     /// <summary>Removes the rows the tests seeded in the Isolation tenant (assets, agents, tools, the mass users) and releases the lock, which resets the tenant again.</summary>
     /// <remarks>
-    /// Steps: 1. Delete the tenant's assets, agents and tools (the tenant is kept empty, so all of them are this class's). 2. Delete the seeded mass users
+    /// Steps: 1. Delete the tenant's assets (the lock purges them anyway) and only the agents and tools this class seeded (named with its tag): other test projects leave published agents and tools in the
+    /// Isolation tenant that an immutable version keeps from being deleted, so the tenant is not empty and a whole-tenant delete would be refused. 2. Delete the seeded mass users
     /// (display names "PagingUser n" and "Member n") with their tenant links and project memberships. 3. Release the lock (its reset removes the projects).
     /// </remarks>
     public async Task DisposeAsync()
@@ -61,8 +62,8 @@ public sealed class PagingHttpTests : IClassFixture<AuthAndHealthIntegrationTest
         {
             await ExecAsync(@"
                 DELETE FROM assets.Assets WHERE TenantId = @T;
-                DELETE FROM agents.Agents WHERE TenantId = @T;
-                DELETE FROM agents.Tools WHERE TenantId = @T;
+                DELETE FROM agents.Agents WHERE TenantId = @T AND Name LIKE 'tst-%-' + @Tag + '-%' AND NOT EXISTS (SELECT 1 FROM agents.AgentVersions v WHERE v.AgentId = agents.Agents.AgentId);
+                DELETE FROM agents.Tools WHERE TenantId = @T AND Name LIKE 'tst-%-' + @Tag + '-%' AND NOT EXISTS (SELECT 1 FROM agents.ToolVersions v WHERE v.ToolId = agents.Tools.ToolId);
                 DELETE FROM projects.ProjectMembers WHERE TenantId = @T AND UserId IN (SELECT UserId FROM tenancy.Users WHERE Email LIKE 'paging-' + @Tag + '-%@example.com');
                 DELETE FROM tenancy.TenantUsers WHERE TenantId = @T AND UserId IN (SELECT UserId FROM tenancy.Users WHERE Email LIKE 'paging-' + @Tag + '-%@example.com');
                 DELETE FROM tenancy.Users WHERE Email LIKE 'paging-' + @Tag + '-%@example.com';",
@@ -78,13 +79,14 @@ public sealed class PagingHttpTests : IClassFixture<AuthAndHealthIntegrationTest
     [Fact]
     public async Task Users_Paging_Page2Of25_Total150_SearchFiltersBeforeCount()
     {
-        await SeedUsersAsync(150 - _t.Users.Count, "PagingUser");
+        var existing = await TenantUserCountAsync(); // the fixed Isolation users (three since the second Project Owner), counted and not assumed
+        await SeedUsersAsync(150 - existing, "PagingUser");
         using var admin = await _t.ClientAsync(_factory, "Admin");
 
         await AssertPagingAsync(admin, "/api/v1/admin/users", 150);
 
         var searched = await GetPageAsync(admin, "/api/v1/admin/users?search=PagingUser&page=1&pageSize=25");
-        Assert.Equal(150 - _t.Users.Count, searched.GetProperty("totalCount").GetInt32());
+        Assert.Equal(150 - existing, searched.GetProperty("totalCount").GetInt32());
         Assert.Equal(25, searched.GetProperty("items").GetArrayLength());
     }
 
@@ -134,15 +136,18 @@ public sealed class PagingHttpTests : IClassFixture<AuthAndHealthIntegrationTest
     [Fact]
     public async Task Agents_Paging_Page2Of25_Total150_FiltersBeforeCount()
     {
-        await SeedCatalogAsync("agents.Agents", "AgentId", 150, null, archived: false, prefix: "agent-w");
-        await SeedCatalogAsync("agents.Agents", "AgentId", 20, _projectB, archived: false, prefix: "agent-b");
-        await SeedCatalogAsync("agents.Agents", "AgentId", 10, null, archived: true, prefix: "agent-x");
+        // The Isolation tenant keeps agents other test projects published (immutable), so the totals are the baseline taken before seeding plus what this test seeds.
+        var visibleBefore = await CountRowsAsync("agents.Agents", "ArchivedAt IS NULL");
+        var tenantWideBefore = await CountRowsAsync("agents.Agents", "ArchivedAt IS NULL AND ProjectId IS NULL");
+        await SeedCatalogAsync("agents.Agents", "AgentId", 150, null, archived: false, prefix: $"tst-agent-w-{_tag}");
+        await SeedCatalogAsync("agents.Agents", "AgentId", 20, _projectB, archived: false, prefix: $"tst-agent-b-{_tag}");
+        await SeedCatalogAsync("agents.Agents", "AgentId", 10, null, archived: true, prefix: $"tst-agent-x-{_tag}");
         using var admin = await _t.ClientAsync(_factory, "Admin");
 
-        await AssertPagingAsync(admin, "/api/v1/agents", 170);
+        await AssertPagingAsync(admin, "/api/v1/agents", visibleBefore + 170);
 
         var forA = await GetPageAsync(admin, $"/api/v1/agents?projectId={_projectA}&page=1&pageSize=25");
-        Assert.Equal(150, forA.GetProperty("totalCount").GetInt32());
+        Assert.Equal(tenantWideBefore + 150, forA.GetProperty("totalCount").GetInt32());
         var second = await GetPageAsync(admin, $"/api/v1/agents?projectId={_projectA}&page=2&pageSize=25");
         Assert.Equal(25, second.GetProperty("items").GetArrayLength());
     }
@@ -151,31 +156,36 @@ public sealed class PagingHttpTests : IClassFixture<AuthAndHealthIntegrationTest
     [Fact]
     public async Task Tools_Paging_Page2Of25_Total150_FiltersBeforeCount()
     {
-        await SeedCatalogAsync("agents.Tools", "ToolId", 150, null, archived: false, prefix: "tool-w");
-        await SeedCatalogAsync("agents.Tools", "ToolId", 20, _projectB, archived: false, prefix: "tool-b");
-        await SeedCatalogAsync("agents.Tools", "ToolId", 10, null, archived: true, prefix: "tool-x");
+        // The Isolation tenant keeps tools other test projects published (immutable), so the totals are the baseline taken before seeding plus what this test seeds.
+        var visibleBefore = await CountRowsAsync("agents.Tools", "ArchivedAt IS NULL");
+        var tenantWideBefore = await CountRowsAsync("agents.Tools", "ArchivedAt IS NULL AND ProjectId IS NULL");
+        var everythingBefore = await CountRowsAsync("agents.Tools", "1 = 1");
+        await SeedCatalogAsync("agents.Tools", "ToolId", 150, null, archived: false, prefix: $"tst-tool-w-{_tag}");
+        await SeedCatalogAsync("agents.Tools", "ToolId", 20, _projectB, archived: false, prefix: $"tst-tool-b-{_tag}");
+        await SeedCatalogAsync("agents.Tools", "ToolId", 10, null, archived: true, prefix: $"tst-tool-x-{_tag}");
         using var admin = await _t.ClientAsync(_factory, "Admin");
 
-        await AssertPagingAsync(admin, "/api/v1/tools", 170);
+        await AssertPagingAsync(admin, "/api/v1/tools", visibleBefore + 170);
 
         var forA = await GetPageAsync(admin, $"/api/v1/tools?projectId={_projectA}&page=2&pageSize=25");
-        Assert.Equal(150, forA.GetProperty("totalCount").GetInt32());
+        Assert.Equal(tenantWideBefore + 150, forA.GetProperty("totalCount").GetInt32());
         Assert.Equal(25, forA.GetProperty("items").GetArrayLength());
         var withArchived = await GetPageAsync(admin, "/api/v1/tools?includeArchived=true&page=1&pageSize=25");
-        Assert.Equal(180, withArchived.GetProperty("totalCount").GetInt32());
+        Assert.Equal(everythingBefore + 180, withArchived.GetProperty("totalCount").GetInt32());
     }
 
     /// <summary>With no page parameters the first page at the default size (25) comes back in the envelope.</summary>
     [Fact]
     public async Task NoPageParameters_ReturnsFirstPageAtDefaultSize()
     {
+        var existing = await TenantUserCountAsync();
         await SeedUsersAsync(40, "PagingUser");
         using var admin = await _t.ClientAsync(_factory, "Admin");
         var body = JsonDocument.Parse(await admin.GetStringAsync("/api/v1/admin/users")).RootElement;
         Assert.Equal(1, body.GetProperty("page").GetInt32());
         Assert.Equal(25, body.GetProperty("pageSize").GetInt32());
         Assert.Equal(25, body.GetProperty("items").GetArrayLength());
-        Assert.Equal(_t.Users.Count + 40, body.GetProperty("totalCount").GetInt32());
+        Assert.Equal(existing + 40, body.GetProperty("totalCount").GetInt32());
     }
 
     /// <summary>The shared paging assertions for one route holding <paramref name="expectedTotal"/> visible rows.</summary>
@@ -259,6 +269,17 @@ public sealed class PagingHttpTests : IClassFixture<AuthAndHealthIntegrationTest
             SELECT NEWID(), @T, @P, CONCAT(@Prefix, '-', n), N'd'{ownerValue}, SYSUTCDATETIME(), CASE WHEN @Archived = 1 THEN SYSUTCDATETIME() END FROM {NumbersSql};",
             ("@Count", count), ("@T", _t.TenantId), ("@P", projectId), ("@Prefix", prefix), ("@Archived", archived ? 1 : 0), ("@U", _t.Users["Admin"]));
     }
+
+    /// <summary>Counts the tenant's rows of a table that match a condition (the baseline a test takes BEFORE it seeds, because the Isolation tenant keeps rows of other test projects).</summary>
+    /// <param name="table">The table.</param>
+    /// <param name="condition">A SQL condition on the table's columns.</param>
+    /// <returns>The row count.</returns>
+    private async Task<int> CountRowsAsync(string table, string condition) =>
+        (int)await PersonaTenant.ScalarAsync($"SELECT COUNT(*) FROM {table} WHERE TenantId = @T AND {condition};", ("@T", _t.TenantId));
+
+    /// <summary>Counts the members of the Isolation tenant (its fixed users, plus any rows other tests left).</summary>
+    /// <returns>The member count.</returns>
+    private async Task<int> TenantUserCountAsync() => (int)await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM tenancy.TenantUsers WHERE TenantId = @T;", ("@T", _t.TenantId));
 
     /// <summary>Executes a parameterized statement against the test database.</summary>
     /// <param name="sql">The statement.</param>

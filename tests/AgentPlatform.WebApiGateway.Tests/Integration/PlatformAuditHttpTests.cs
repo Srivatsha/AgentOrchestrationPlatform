@@ -359,7 +359,9 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
         {
             var marker = Marker();
             using var client = await ClientAsync(_factory, "Admin", marker);
-            using var request = new HttpRequestMessage(new HttpMethod(route.Method), route.SamplePath);
+            // The audit read and export routes scan the tenant's whole (append-only) trail; the held tenant has a long one, so they are read from the time of the hold.
+            var path = route.SamplePath.StartsWith("/api/v1/audit/events", StringComparison.Ordinal) ? route.SamplePath + (route.SamplePath.Contains('?') ? "&" : "?") + _held.AuditFromQuery : route.SamplePath;
+            using var request = new HttpRequestMessage(new HttpMethod(route.Method), path);
             if (route.Method is "POST" or "PUT" or "PATCH")
             {
                 request.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");
