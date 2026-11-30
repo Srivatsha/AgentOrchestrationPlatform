@@ -15,8 +15,8 @@
 // family; a fresh tenant returns zeroes and null rates; the service source holds no write statements
 // (the section 19 DIP exception guard); and the controller requires runs.view and 404s a foreign or
 // unknown project.
-// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
-// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
+// Queue step 16: the tests that count whole-tenant rows hold the fixed Test Isolation tenant (and Test Settings as the second tenant where two tenants are compared) through TenantPair and
+// TestSupport.IsolationLock, which purge the runs, queues, approvals, cost ledger and sessions the test seeds; the one HTTP test that counts nothing works in Test Main.
 
 using System.Data;
 using System.Net;
@@ -75,6 +75,14 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     /// <summary>The ids and clock of one seeded tenant. See <see cref="SeedFullMixAsync"/> for the hand-computed contents.</summary>
     private sealed record Seeded(Guid TenantId, Guid UserId, Guid ProjectOne, Guid ProjectTwo, Guid AnyRunId, DateTimeOffset WindowStart);
 
+    /// <summary>Seeds the full mix into the Test Isolation tenant (the caller holds its lock).</summary>
+    /// <returns>The seeded ids.</returns>
+    private static async Task<Seeded> SeedIsolationMixAsync()
+    {
+        var isolated = await PersonaTenant.CreateIsolationAsync();
+        return await SeedFullMixAsync(isolated.TenantId, isolated.Users["Admin"]);
+    }
+
     /// <summary>Creates the real service under test.</summary>
     private static EfPlatformMetricsService Service() => new(TestSupport.ConnectionString);
 
@@ -107,10 +115,10 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
         await ExecAsync(
             "INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) " +
             "SELECT @P, @T, @N, StatusId, @U FROM ref.ProjectStatusCodes WHERE Code = 'Active';",
-            ("@P", projectId), ("@T", tenantId), ("@N", $"dash-{projectId:N}"), ("@U", userId));
+            ("@P", projectId), ("@T", tenantId), ("@N", FixedTestData.UniqueName("dash")), ("@U", userId));
         await ExecAsync(
             "INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, CreatedBy, ProjectId) VALUES (@W, @T, @N, @U, @P);",
-            ("@W", workflowId), ("@T", tenantId), ("@N", $"dash-wf-{workflowId:N}"), ("@U", userId), ("@P", projectId));
+            ("@W", workflowId), ("@T", tenantId), ("@N", FixedTestData.UniqueName("dash-wf")), ("@U", userId), ("@P", projectId));
         await ExecAsync(
             "INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId) " +
             "VALUES (@V, @W, 1, '{}', @H, 'Draft', @U);",
@@ -140,7 +148,7 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
         var queueId = Guid.NewGuid();
         await ExecAsync(
             "INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @T, @P, @N);",
-            ("@Q", queueId), ("@T", tenantId), ("@P", projectId), ("@N", $"dash-q-{queueId:N}"));
+            ("@Q", queueId), ("@T", tenantId), ("@P", projectId), ("@N", FixedTestData.UniqueName("dash-q")));
         return queueId;
     }
 
@@ -185,9 +193,10 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     /// Sessions: active started 30d ago (counts as active, not in window), active started in window, two ended
     ///   in window, one ended old.
     /// </summary>
-    private static async Task<Seeded> SeedFullMixAsync()
+    /// <param name="tenantId">The held fixed tenant to seed (Test Isolation, or Test Settings as the second tenant); the caller holds its lock, so the mix is the only data in it.</param>
+    /// <param name="userId">An Admin user of that tenant (the creator of the rows).</param>
+    private static async Task<Seeded> SeedFullMixAsync(Guid tenantId, Guid userId)
     {
-        var (tenantId, userId) = await TestSupport.CreateLegacyTenantAsync();
         var now = DateTime.UtcNow;
         var windowStart = new DateTimeOffset(now.AddDays(-7), TimeSpan.Zero);
         var inWindow = now.AddDays(-1);
@@ -289,7 +298,8 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     [Fact]
     public async Task Runs_CurrentAndWindowedCounts_MatchHandComputedMix()
     {
-        var seed = await SeedFullMixAsync();
+        await using var isolation = await TestSupport.IsolationLock.AcquireAsync();
+        var seed = await SeedIsolationMixAsync();
 
         var summary = await Service().GetDashboardSummaryAsync(seed.TenantId, null, seed.WindowStart);
 
@@ -300,7 +310,8 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     [Fact]
     public async Task OtherFamilies_MatchHandComputedConstants()
     {
-        var seed = await SeedFullMixAsync();
+        await using var isolation = await TestSupport.IsolationLock.AcquireAsync();
+        var seed = await SeedIsolationMixAsync();
 
         var summary = await Service().GetDashboardSummaryAsync(seed.TenantId, null, seed.WindowStart);
 
@@ -311,7 +322,8 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     [Fact]
     public async Task ProjectScope_RunsOnly_NoLeakage()
     {
-        var seed = await SeedFullMixAsync();
+        await using var isolation = await TestSupport.IsolationLock.AcquireAsync();
+        var seed = await SeedIsolationMixAsync();
 
         var one = await Service().GetDashboardSummaryAsync(seed.TenantId, seed.ProjectOne, seed.WindowStart);
         var two = await Service().GetDashboardSummaryAsync(seed.TenantId, seed.ProjectTwo, seed.WindowStart);
@@ -328,8 +340,9 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     [Fact]
     public async Task ProjectScope_ForeignProjectId_CountsNothing()
     {
-        var mine = await SeedFullMixAsync();
-        var other = await SeedFullMixAsync();
+        await using var pair = await TenantPair.AcquireAsync(withOther: true);
+        var mine = await SeedFullMixAsync(pair.Tenant.TenantId, pair.Tenant.Users["Admin"]);
+        var other = await SeedFullMixAsync(pair.Other!.TenantId, pair.Other.Users["Admin"]);
 
         var summary = await Service().GetDashboardSummaryAsync(mine.TenantId, other.ProjectOne, mine.WindowStart);
 
@@ -340,8 +353,9 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     [Fact]
     public async Task TwoTenants_EachFamilyExcludesTheOtherTenant()
     {
-        var a = await SeedFullMixAsync();
-        var b = await SeedFullMixAsync();
+        await using var pair = await TenantPair.AcquireAsync(withOther: true);
+        var a = await SeedFullMixAsync(pair.Tenant.TenantId, pair.Tenant.Users["Admin"]);
+        var b = await SeedFullMixAsync(pair.Other!.TenantId, pair.Other.Users["Admin"]);
 
         foreach (var seed in new[] { a, b })
         {
@@ -355,7 +369,8 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     [Fact]
     public async Task ProjectMetrics_AllTime_UsesProjectScopeAndNewQueueFields()
     {
-        var seed = await SeedFullMixAsync();
+        await using var isolation = await TestSupport.IsolationLock.AcquireAsync();
+        var seed = await SeedIsolationMixAsync();
 
         var metrics = await Service().GetProjectMetricsAsync(seed.TenantId, seed.ProjectOne);
 
@@ -375,7 +390,9 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     [Fact]
     public async Task FreshTenant_ReturnsZeroesAndNulls()
     {
-        var (tenantId, userId) = await TestSupport.CreateLegacyTenantAsync();
+        await using var isolation = await TestSupport.IsolationLock.AcquireAsync();
+        var isolated = await PersonaTenant.CreateIsolationAsync();
+        var (tenantId, userId) = (isolated.TenantId, isolated.Users["Admin"]);
         var (projectId, _) = await SeedProjectWorkflowAsync(tenantId, userId);
 
         var summary = await Service().GetDashboardSummaryAsync(tenantId, null, DateTimeOffset.UtcNow.AddDays(-7));
@@ -416,7 +433,7 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     [Fact]
     public async Task Http_Summary_RequiresRunsView()
     {
-        var tenant = await PersonaTenant.CreateLegacyAsync();
+        var tenant = await PersonaTenant.CreateAsync(); // no state is counted here: the Test Main tenant serves
 
         var denied = await (await tenant.ClientAsync(_factory, PersonaTenant.None)).GetAsync("/api/v1/dashboard/summary");
         var allowed = await (await tenant.ClientAsync(_factory, "Admin")).GetAsync("/api/v1/dashboard/summary");
@@ -429,14 +446,15 @@ public sealed class EfPlatformMetricsServiceTests : IClassFixture<EfPlatformMetr
     [Fact]
     public async Task Http_Summary_ProjectIdValidatedAndScoped()
     {
-        var tenant = await PersonaTenant.CreateLegacyAsync();
+        await using var pair = await TenantPair.AcquireAsync(withOther: true);
+        var tenant = pair.Tenant;
         var admin = tenant.Users["Admin"];
         var (projectId, versionId) = await SeedProjectWorkflowAsync(tenant.TenantId, admin);
         var (_, otherVersion) = await SeedProjectWorkflowAsync(tenant.TenantId, admin);
         var completedAt = DateTime.UtcNow.AddDays(-1);
         await AddRunAsync(tenant.TenantId, versionId, "Completed", completedAt.AddHours(-1), completedAt);
         for (var i = 0; i < 2; i++) { await AddRunAsync(tenant.TenantId, otherVersion, "Failed", completedAt.AddHours(-1), completedAt); }
-        var foreign = await SeedFullMixAsync();
+        var foreign = await SeedFullMixAsync(pair.Other!.TenantId, pair.Other.Users["Admin"]);
         var client = await tenant.ClientAsync(_factory, "Admin");
 
         var foreignResponse = await client.GetAsync($"/api/v1/dashboard/summary?projectId={foreign.ProjectOne}");

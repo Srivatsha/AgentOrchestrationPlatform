@@ -1,5 +1,5 @@
 // File: LockedTenantPurge.cs
-// Removes the workflow, run, approval, relational job, project connection link and asset rows a test left in a LOCKED fixed tenant (Test Settings or Test Isolation), so the tenant is empty again for the next
+// Removes the e-mail intake and message, workflow, run, approval, relational job, project connection link and asset rows a test left in a LOCKED fixed tenant (Test Settings or Test Isolation), so the tenant is empty again for the next
 // holder (queue step 16, owner 2026-11-29). FixedTestData.LockAsync resets a tenant's projects, memberships, quotas, settings and persona grants, but not these rows
 // (an immutable published version cannot be deleted by anybody, so the lock cannot promise to remove everything); a test that holds the lock and creates drafts, runs
 // and approval tasks calls PurgeAsync at the end (and at the start, to clear what a crashed holder left). Each statement runs on its own and a refusal (a guard
@@ -15,6 +15,8 @@ internal static class LockedTenantPurge
     private static readonly string[] Statements =
     {
         "DELETE FROM observability.CostLedger WHERE TenantId = @T;",
+        "DELETE FROM intake.Messages WHERE TenantId = @T;",
+        "DELETE FROM intake.Intakes WHERE TenantId = @T;", // an intake refers to its queue, so it goes before the queues (its cycles, mailbox state, attachments and grants cascade)
         "DELETE r FROM queues.QueueItemRuns r JOIN queues.QueueItems i ON i.ItemId = r.ItemId JOIN queues.WorkQueues q ON q.QueueId = i.QueueId WHERE q.TenantId = @T;",
         "DELETE i FROM queues.QueueItems i JOIN queues.WorkQueues q ON q.QueueId = i.QueueId WHERE q.TenantId = @T;",
         "DELETE FROM queues.WorkQueues WHERE TenantId = @T;",

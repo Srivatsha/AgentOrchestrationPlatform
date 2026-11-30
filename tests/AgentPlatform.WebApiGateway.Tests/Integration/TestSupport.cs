@@ -405,26 +405,12 @@ public static class TestSupport
     }
 
     /// <summary>
-    /// Holds the Test Isolation (or Test Settings) lock for a test that counts whole-tenant rows, and removes the workflow, run and asset rows the test left in the
+    /// Holds the Test Isolation (or Test Settings) lock for a test that counts whole-tenant rows, and removes the workflow, run, approval, queue and asset rows the test left in the
     /// tenant when it is disposed (the tenant must stay empty for the next holder; the lock's own reset removes projects, memberships, quotas and settings).
     /// When a test holds both locks it takes Settings first, then Isolation, and releases them in the opposite order.
     /// </summary>
     public sealed class IsolationLock : IAsyncDisposable
     {
-        private static readonly string[] PurgeStatements =
-        {
-            "DELETE FROM observability.CostLedger WHERE TenantId = @T;",
-            "DELETE ri FROM execution.RunInputs ri JOIN execution.RunHistory r ON r.RunId = ri.RunId WHERE r.TenantId = @T;",
-            "DELETE ro FROM execution.RunOutputs ro JOIN execution.RunHistory r ON r.RunId = ro.RunId WHERE r.TenantId = @T;",
-            "DELETE rc FROM execution.RunCancellationRequests rc JOIN execution.RunHistory r ON r.RunId = rc.RunId WHERE r.TenantId = @T;",
-            "DELETE FROM execution.RunHistory WHERE TenantId = @T;",
-            "DELETE ph FROM registry.PromotionHistory ph JOIN registry.WorkflowDefinitions w ON w.WorkflowId = ph.WorkflowId WHERE w.TenantId = @T;",
-            "DELETE wp FROM registry.WorkflowPromotions wp JOIN registry.WorkflowDefinitions w ON w.WorkflowId = wp.WorkflowId WHERE w.TenantId = @T;",
-            "DELETE v FROM registry.WorkflowVersions v JOIN registry.WorkflowDefinitions w ON w.WorkflowId = v.WorkflowId WHERE w.TenantId = @T;",
-            "DELETE FROM registry.WorkflowDefinitions WHERE TenantId = @T;",
-            "DELETE FROM assets.Assets WHERE TenantId = @T;",
-        };
-
         private readonly FixedTestData.LockScope _lock;
 
         private IsolationLock(FixedTestData.LockScope scope) => _lock = scope;
@@ -458,29 +444,11 @@ public static class TestSupport
             }
         }
 
-        /// <summary>Runs each purge statement on its own against the locked tenant.</summary>
+        /// <summary>Removes the rows a test left in the locked tenant (workflows, runs, approvals, queues, artifacts, cost ledger, assets and the rest of <see cref="LockedTenantPurge"/>).</summary>
         /// <param name="tenantId">The locked tenant.</param>
-        /// <returns>A task that completes when every statement ran or was refused.</returns>
-        /// <remarks>Steps: 1. Open one connection. 2. Run each statement; a SqlException is traced as a warning, never thrown, so the test's own result is not hidden.</remarks>
-        private static async Task PurgeAsync(Guid tenantId)
-        {
-            await using var connection = new SqlConnection(ConnectionString);
-            await connection.OpenAsync().ConfigureAwait(false);
-            foreach (var statement in PurgeStatements)
-            {
-                try
-                {
-                    await using var command = connection.CreateCommand();
-                    command.CommandText = statement;
-                    command.Parameters.AddWithValue("@T", tenantId);
-                    await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-                }
-                catch (SqlException ex)
-                {
-                    System.Diagnostics.Trace.TraceWarning($"Locked-tenant purge statement refused (SQL error {ex.Number}): {ex.Message}");
-                }
-            }
-        }
+        /// <returns>A task that completes when every purge statement ran or was refused.</returns>
+        /// <remarks>Steps: 1. Delegate to the shared LockedTenantPurge, which runs each statement on its own and traces a refusal as a warning, never throwing.</remarks>
+        private static Task PurgeAsync(Guid tenantId) => LockedTenantPurge.PurgeAsync(tenantId);
     }
 
     /// <summary>Test-only fallback <see cref="ITenantResolutionStrategy"/> - see this file's own header.</summary>

@@ -10,8 +10,8 @@
 // index and part; 400 for bad paging and filters; a secret asset value masked in the paged route and BOTH payload
 // routes (and in the issue text); and a payload over 16,000 characters cut in the paged route but returned whole
 // (no 8,000 or 16,000 cut) by the payload route.
-// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
-// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
+// Queue step 16: the tests work in the fixed Test Main tenant (shared, parallel) with Acme Corp as the foreign tenant (only its Admin calls the routes; nothing is written there): every project, workflow
+// and asset name is unique to the test and carries the "tst-" prefix, the secret asset of the masking test removes itself, and each assertion reads the test's own run by id.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -56,14 +56,14 @@ public sealed class RunReadabilityIntegrationTests : IClassFixture<AuthAndHealth
     /// <param name="factory">The real Gateway host.</param>
     public RunReadabilityIntegrationTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
-    /// <summary>Seeds two throwaway tenants, each with an Admin user.</summary>
+    /// <summary>Uses the fixed Test Main tenant and its Admin, and Acme Corp (read through its Admin only) as the foreign tenant.</summary>
     public async Task InitializeAsync()
     {
-        (_tenantId, _userId) = await TestSupport.CreateLegacyTenantWithPersonaAsync("Admin");
-        (_otherTenantId, _otherUserId) = await TestSupport.CreateLegacyTenantWithPersonaAsync("Admin");
+        (_tenantId, _userId) = await TestSupport.CreateTestTenantAsync();
+        (_otherTenantId, _otherUserId) = await TestSupport.CreateOtherTenantAsync();
     }
 
-    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
+    /// <summary>Nothing to clean up: the rows are unique to each test and carry the "tst-" prefix; the secret asset of the masking test removes itself.</summary>
     public Task DisposeAsync() => Task.CompletedTask;
 
     private static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
@@ -91,7 +91,7 @@ public sealed class RunReadabilityIntegrationTests : IClassFixture<AuthAndHealth
             VALUES (@V, @W, 1, '{}', HASHBYTES('SHA2_256', '{}'), 'Draft', @U, SYSUTCDATETIME());
             INSERT INTO execution.RunHistory (RunId, TenantId, WorkflowVersionId, TriggerId, Status, DtfInstanceId, StartedAt, CompletedAt)
             VALUES (@R, @T, @V, NULL, 'Running', @Rs, SYSUTCDATETIME(), NULL);",
-            ("@W", workflowId), ("@T", _tenantId), ("@N", $"Readability {workflowId:N}"), ("@U", _userId), ("@V", versionId), ("@R", runId), ("@Rs", runId.ToString()), ("@P", projectId));
+            ("@W", workflowId), ("@T", _tenantId), ("@N", FixedTestData.UniqueName("readability")), ("@U", _userId), ("@V", versionId), ("@R", runId), ("@Rs", runId.ToString()), ("@P", projectId));
         return runId;
     }
 
@@ -236,9 +236,9 @@ public sealed class RunReadabilityIntegrationTests : IClassFixture<AuthAndHealth
 
         var projectId = Guid.NewGuid();
         await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 1, @U, SYSUTCDATETIME());",
-            ("@P", projectId), ("@T", _tenantId), ("@N", $"P-{projectId:N}"), ("@U", _userId));
+            ("@P", projectId), ("@T", _tenantId), ("@N", FixedTestData.UniqueName("p")), ("@U", _userId));
         var hiddenRun = await SeedRunAsync(projectId);
-        var author = await TestSupport.CreateLegacyUserWithPersonaAsync(_tenantId, "Author");
+        var author = await TestSupport.CreateUserWithPersonaAsync(_tenantId, "Author");
 
         var history = SimpleHistory();
         using var owner = await ClientAsync(history);
@@ -321,13 +321,29 @@ public sealed class RunReadabilityIntegrationTests : IClassFixture<AuthAndHealth
     [Fact]
     public async Task SecretValue_IsMasked_InThePagedRoute_AndBothPayloadRoutes()
     {
-        await SeedAssetAsync(_tenantId, "ApiKey", Secret);
+        var assetName = FixedTestData.UniqueName("apikey");
+        await SeedAssetAsync(_tenantId, assetName, Secret);
+        try
+        {
+            await SecretValueIsMaskedAsync(assetName);
+        }
+        finally
+        {
+            await ExecAsync("DELETE FROM assets.Assets WHERE TenantId = @T AND Name = @N;", ("@T", _tenantId), ("@N", assetName));
+        }
+    }
+
+    /// <summary>The body of the masking test: the secret asset exists under <paramref name="assetName"/> while it runs.</summary>
+    /// <param name="assetName">The unique name of the secret asset the test seeded.</param>
+    /// <returns>A task that completes when every assertion has run.</returns>
+    private async Task SecretValueIsMaskedAsync(string assetName)
+    {
         var runId = await SeedRunAsync();
         var output = AgentOutput(
             ("login", "succeeded", $"{{\"password\":\"{Secret}\",\"note\":\"use {Secret} please\"}}", $"{{\"echo\":\"saw {Secret}\"}}"),
             ("open_page", "refused", "{}", $"{{\"error\":{{\"code\":\"BLOCKED\",\"message\":\"token {Secret} rejected\"}}}}"));
         var history = History(
-            LookupScheduled(), LookupCompleted("ApiKey", Secret),
+            LookupScheduled(), LookupCompleted(assetName, Secret),
             NodeScheduled("agent1", 1, "2026-11-10T10:00:00Z", "agent.invoke", new Dictionary<string, string> { ["Key"] = Secret }, previous: $"{{\"up\":\"{Secret}\"}}"),
             NodeDone(1, "2026-11-10T10:00:05Z", output));
         using var client = await ClientAsync(history);
