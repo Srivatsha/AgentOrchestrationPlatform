@@ -19,6 +19,12 @@ using Xunit;
 /// <summary>Tests of the tst- published-versions cleanup (dry-run script and rolled-back SQL core).</summary>
 public sealed class CleanupTstVersionsScriptTests
 {
+    /// <summary>
+    /// Command timeout in seconds for the statements that touch the guarded tables. Test Main now holds tens of thousands of projects and thousands of workflows and runs,
+    /// so the SQL core's scans and set-based deletes run well past the 30 s ADO.NET default.
+    /// </summary>
+    private const int CoreCommandTimeoutSeconds = 900;
+
     /// <summary>The three fixed test tenants as the script reports them.</summary>
     private static readonly string[] TestTenantIds =
     {
@@ -50,13 +56,16 @@ public sealed class CleanupTstVersionsScriptTests
 
     /// <summary>Counts the rows the script's dry run would delete (old tst- roots in the three tenants and the version rows under them), as one string.</summary>
     /// <param name="connection">An open connection.</param>
+    /// <param name="cutoff">The age cutoff (UTC): only rows created before it count. The caller uses the same value for the before and after counts, so rows that merely
+    /// grow older than an hour while the script runs (other tests keep creating tst- rows) do not change the result.</param>
     /// <returns>A "|" joined list of counts.</returns>
-    /// <remarks>Steps: 1. One SELECT of counts over the guarded tables, restricted to the three tenants, tst- names and rows older than an hour. 2. Return them joined.</remarks>
-    private static async Task<string> CandidateCountsAsync(SqlConnection connection)
+    /// <remarks>Steps: 1. One SELECT of counts over the guarded tables, restricted to the three tenants, tst- names and rows created before the cutoff. 2. Return them joined.</remarks>
+    private static async Task<string> CandidateCountsAsync(SqlConnection connection, DateTime cutoff)
     {
         await using var command = connection.CreateCommand();
+        command.CommandTimeout = CoreCommandTimeoutSeconds;
+        command.Parameters.Add(new SqlParameter("@c", System.Data.SqlDbType.DateTime2) { Value = cutoff });
         command.CommandText = @"
-            DECLARE @c datetime2 = DATEADD(HOUR, -1, SYSUTCDATETIME());
             SELECT CONCAT(
               (SELECT COUNT(*) FROM agents.Agents a WHERE a.TenantId LIKE '33333333-3333-3333-3333-%' AND a.Name LIKE 'tst-%' AND a.CreatedAt < @c), '|',
               (SELECT COUNT(*) FROM agents.AgentVersions v JOIN agents.Agents a ON a.AgentId = v.AgentId WHERE a.TenantId LIKE '33333333-3333-3333-3333-%' AND a.Name LIKE 'tst-%' AND a.CreatedAt < @c), '|',
@@ -86,7 +95,8 @@ public sealed class CleanupTstVersionsScriptTests
         await FixedTestData.EnsureAsync();
         await using var connection = new SqlConnection(TestDatabase.ConnectionString());
         await connection.OpenAsync();
-        var before = await CandidateCountsAsync(connection);
+        var cutoff = DateTime.UtcNow.AddHours(-1);
+        var before = await CandidateCountsAsync(connection, cutoff);
 
         var info = new ProcessStartInfo("powershell.exe")
         {
@@ -123,7 +133,7 @@ public sealed class CleanupTstVersionsScriptTests
         Assert.DoesNotContain("11111111-1111-1111-1111-", string.Join('\n', tenantLines));
         Assert.DoesNotContain("APPLY", output.Split('\n').First(l => l.StartsWith("dev-cleanup-test-data:", StringComparison.Ordinal)));
 
-        var after = await CandidateCountsAsync(connection);
+        var after = await CandidateCountsAsync(connection, cutoff);
         Assert.Equal(before, after);
     }
 
@@ -184,6 +194,7 @@ public sealed class CleanupTstVersionsScriptTests
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = sql;
+        command.CommandTimeout = CoreCommandTimeoutSeconds;
         foreach (var (name, value) in parameters)
         {
             command.Parameters.AddWithValue(name, value);
@@ -251,6 +262,7 @@ public sealed class CleanupTstVersionsScriptTests
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = sql;
+        command.CommandTimeout = CoreCommandTimeoutSeconds;
         command.Parameters.AddWithValue("@TenantId", tenant);
         command.Parameters.AddWithValue("@Apply", apply);
         command.Parameters.AddWithValue("@MinAgeMinutes", minAge);
