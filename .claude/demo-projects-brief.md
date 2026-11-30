@@ -80,7 +80,7 @@ This is coordinator work at merge time, a few API calls and no builder chunk. If
 When the owner says so, move all three projects to the main environment. The move is the test of migrating projects between installations. It needs an export and import of projects: workflows and versions, queues, connection links with re-approval, intakes, triggers, and asset names without values. That is a future chunk, tied to ADR 0006 (deployment stages, owner discussion pending). Its design is proposed when the move comes up.
 
 ### 4. Exception Resolver (hero workflow, owner 2026-11-29)
-- Called by the Performer as a sub-workflow when an invoice does not match.
+- Runs from its own Queue trigger on the "Swyft Demo exceptions" work queue; the Performer adds every invoice there (sub-workflows cannot hold tools, agents or approvals yet: G18).
 - Pass 1: fork/join to gather PO lines, goods receipts and vendor; For Each three-way match per line (price variance over 2%, short quantity, closed PO); duplicate check over the work queue; exception classifier agent with a typed contract (low confidence goes to a person); routing: under 1,000 price-only auto-accept, up to 10,000 one approval, over 10,000 two approvals with SLA and escalation; reason codes and reporting fields.
 - Pass 2: vendor query loop (agent drafts, Send email sends once, item ends WAITING_ON_VENDOR, a reply re-queues it).
 - The Reporter groups by exception type (counts, value, average resolution time).
@@ -97,8 +97,8 @@ Filled from the Swyft Demo build report (2026-11-29) and kept current.
 | G3 | The demo portal is read-only, so "update ERP" has no target | Portal step reads and verifies with a screenshot | A portal or mock-ERP "mark matched" action with a REST connection |
 | G4 | No TLS SMTP in the dev lab; plain SMTP is allowed only on port 25 and nothing listens there | Reporter send not exercised | Publish GreenMail SMTP on a TLS port with a dev pin in `email-test-server.ps1` |
 | G5 | The shared DemoLab login can write, so project links that run queries are refused (by design) | DB step not linked | A read-only project login for DemoLab backed by `demolab_reader` |
-| G6 | Possible bug: a failing step with both an Always line and an On error line took both lines (help says Always never carries past a failure) | Normal lines use OnSuccess where On error exists | Investigate in the run-failure rules; fix or correct the help |
-| G7 | A decision that answers No shows as a failed step with a STEP_FAILED issue | none | Show a No answer as a normal outcome, not an issue |
+| G6 | FIXED (merged 1c51a6ea):  a failing step with both an Always line and an On error line took both lines (help says Always never carries past a failure) | Normal lines use OnSuccess where On error exists | Investigate in the run-failure rules; fix or correct the help |
+| G7 | FIXED (merged c33c817b): a decision that answers No shows as a failed step with a STEP_FAILED issue | none | Show a No answer as a normal outcome, not an issue |
 | G8 | tool.run arguments cannot hold arrays | data.transform builds the value and the step binds its output | Allow array arguments |
 
 Environment items (not gaps): vault logins for `mailbox/greenmail-intake` and `browser/portal-login`, and an Anthropic key for the Swyft Demo project, must be set before the demo runs end to end.
@@ -112,4 +112,10 @@ Environment items (not gaps): vault logins for `mailbox/greenmail-intake` and `b
 
 | G16 | No calculation step, and a decision compares a field only to a fixed value (ExpectedValue is not bindable), so price variance and short quantity cannot be computed in the graph | Bounds precomputed in the CSV and queue item content; tool queries with low/high filters | A Calculate step (arithmetic and comparisons over bindings), or a Decision that compares two bindings |
 | G17 | Partial receipts cannot be summed across several goods receipt lines | The quantity check approximates with one line | An aggregate (sum, count) option on a read tool step or the Calculate step |
+| G18 | Sub-workflows are limited to data and flow-control steps (no tools, agents, approvals or data.transform) because child runs have no run identity of their own | The Performer hands exceptions to a second work queue (Swyft Demo exceptions); the Resolver runs from its own Queue trigger | Give sub-workflow runs their own run identity (permissions, replay and audit design; a real chunk) |
+| G19 | A sub-workflow result reaches the caller as one string, so reason codes cannot be read | Results land on the exceptions queue item | Return a typed result object from workflow.call |
+| G20 | No ESCALATED or REJECTED outcome: approvals have no escalation property and a rejection ends the run Cancelled | none | Escalation outcome and an optional rejected path on approvals (owner decision: reject ends Cancelled today) |
+| G21 | A Queue trigger counts runs waiting at an approval against maxConcurrency, so two waiting exceptions block the queue | Raise maxConcurrency for the exceptions queue | Count only running work toward the trigger limit (ADR 0005: a waiting run releases its slot) |
+| G22 | Reporting fields on exceptions-queue items could not be read back through the item detail route (not confirmed stored) | Check in Runs > Queues | Verify; fix the read if they are stored |
+| G23 | Missing reporting fields varianceAmount, approver, resolutionMinutes | none | Calculate step (G16) for variance and minutes; approver from the approval step output |
 Environment: the demo portal grid is empty for supplier1 (no invoices dropped); `scripts\demo-lab-portal-drop.ps1` loads them.

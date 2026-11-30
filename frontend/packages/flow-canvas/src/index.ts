@@ -47,6 +47,15 @@ export {
   trunkCoordinate,
 } from './routing';
 export type { Arrowhead, EdgeRoute, RouteEnd, RouteOptions } from './routing';
+export { planLines } from './planLines';
+export type { LinePlan, PlanNode } from './planLines';
+export { BUNDLE_LANE_GAP_HORIZONTAL, BUNDLE_LANE_GAP_VERTICAL, planBundles } from './bundles';
+export type { BundleCandidate, BundleSlot } from './bundles';
+export { labelCandidates, pillSize, placeLabels } from './labels';
+export type { LabelRequest } from './labels';
+export { SMALL_CHAR_WIDTH, TITLE_CHAR_WIDTH, estimateWidth, fitLines } from './textFit';
+export type { FittedText, LineWidths } from './textFit';
+export { segmentHitsRect } from './routing';
 export { computeBoundaryPoint, computeOutPortOffset, nodeCenter, portPoint } from './shapes';
 export type { NodeShapeKind } from './shapes';
 export {

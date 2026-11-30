@@ -71,9 +71,9 @@ public sealed class RunFailureStatusDtfTests : IClassFixture<CancellationHostFix
     }
 
     /// <summary>Starts a flagged run, waits for it and returns its outcome.</summary>
-    private async Task<RunOutcome> RunFlaggedAsync(Guid runId, Guid ver, string input = "{}")
+    private async Task<RunOutcome> RunFlaggedAsync(Guid runId, Guid ver, string input = "{}", bool edgeExclusive = true)
     {
-        await _fx.Host.StartAsync(runId, ver, input, failureStopsRun: true);
+        await _fx.Host.StartAsync(runId, ver, input, failureStopsRun: true, failureEdgeExclusive: edgeExclusive);
         return await _fx.Host.WaitAsync(runId, RunTimeout);
     }
 
@@ -178,6 +178,63 @@ public sealed class RunFailureStatusDtfTests : IClassFixture<CancellationHostFix
 
         Assert.True(Ran(runId, "handler"));
         Assert.False(Ran(runId, "other"));
+    }
+
+    /// <summary>The fix/always-onerror case: the Always edge is declared BEFORE the OnFailure edge, the step fails, and only the OnFailure branch runs.</summary>
+    [Fact]
+    public async Task StepFails_AlwaysDeclaredBeforeOnFailure_TakesOnlyTheOnFailureEdge()
+    {
+        var (runId, _, ver) = await SeedAsync("work",
+            new[] { N("work", "test.fail"), N("handler", "test.echo"), N("other", "test.echo"), N("end", "terminal") },
+            new[] { E("work", "other", "Always"), E("work", "handler", "OnFailure"), E("handler", "end"), E("other", "end") });
+
+        var outcome = await RunFlaggedAsync(runId, ver);
+
+        Assert.True(Ran(runId, "handler"));
+        Assert.False(Ran(runId, "other"));
+        Assert.Null(outcome.Output!.FailedNodeId);
+    }
+
+    /// <summary>Replay gate: a run started without FailureEdgeExclusive keeps declaration order (the Always edge declared first wins).</summary>
+    [Fact]
+    public async Task StepFails_AlwaysDeclaredBeforeOnFailure_FlagOff_KeepsDeclarationOrder()
+    {
+        var (runId, _, ver) = await SeedAsync("work",
+            new[] { N("work", "test.fail"), N("handler", "test.echo"), N("other", "test.echo"), N("end", "terminal") },
+            new[] { E("work", "other", "Always"), E("work", "handler", "OnFailure"), E("handler", "end"), E("other", "end") });
+
+        await RunFlaggedAsync(runId, ver, edgeExclusive: false);
+
+        Assert.True(Ran(runId, "other"));
+        Assert.False(Ran(runId, "handler"));
+    }
+
+    /// <summary>ContinueOnFailure with both an Always and an OnFailure edge: the OnFailure edge alone is taken.</summary>
+    [Fact]
+    public async Task ContinueOnFailure_AlwaysAndOnFailure_TakesOnlyOnFailure()
+    {
+        var (runId, _, ver) = await SeedAsync("work",
+            new[] { N("work", "test.fail", ("ContinueOnFailure", "true")), N("handler", "test.echo"), N("other", "test.echo"), N("end", "terminal") },
+            new[] { E("work", "other", "Always"), E("work", "handler", "OnFailure"), E("handler", "end"), E("other", "end") });
+
+        await RunFlaggedAsync(runId, ver);
+
+        Assert.True(Ran(runId, "handler"));
+        Assert.False(Ran(runId, "other"));
+    }
+
+    /// <summary>A success with both an Always and an OnFailure edge still takes the Always edge (the OnFailure edge never matches a success).</summary>
+    [Fact]
+    public async Task StepSucceeds_AlwaysAndOnFailure_TakesAlways()
+    {
+        var (runId, _, ver) = await SeedAsync("work",
+            new[] { N("work", "test.echo"), N("handler", "test.echo"), N("other", "test.echo"), N("end", "terminal") },
+            new[] { E("work", "other", "Always"), E("work", "handler", "OnFailure"), E("handler", "end"), E("other", "end") });
+
+        await RunFlaggedAsync(runId, ver);
+
+        Assert.True(Ran(runId, "other"));
+        Assert.False(Ran(runId, "handler"));
     }
 
     /// <summary>ContinueOnFailure: the failing step is logged as failed, the walk continues along its Always edge, and the run is Completed.</summary>

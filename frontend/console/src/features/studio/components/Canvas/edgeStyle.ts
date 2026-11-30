@@ -93,6 +93,24 @@ export interface StudioEdgeFacts {
   readonly loopRole?: LoopRole;
   /** The words to use with `loopRole`. */
   readonly loopWords?: LoopEdgeWords;
+  /** Another forward line into the same target has the same condition: they merge into one trunk above the target (see `sharedInputEdgeIds`). */
+  readonly sharedInput?: boolean;
+}
+
+/**
+ * The edges that share a target and a condition with at least one other edge, so they can merge into one trunk above the target.
+ * @param edges Every edge with its id, target, condition and whether it closes a loop.
+ * @returns The ids of the edges that merge.
+ * @remarks Steps: skip loop-closing edges; group the rest by target and condition; every edge of a group of two or more merges.
+ */
+export function sharedInputEdgeIds(edges: readonly { readonly id: string; readonly to: string; readonly conditionType: string; readonly loopClose: boolean }[]): Set<string> {
+  const groups = new Map<string, string[]>();
+  for (const e of edges) {
+    if (e.loopClose) continue;
+    const key = `${e.to}|${e.conditionType}`;
+    groups.set(key, [...(groups.get(key) ?? []), e.id]);
+  }
+  return new Set([...groups.values()].filter((g) => g.length > 1).flat());
 }
 
 /**
@@ -194,10 +212,15 @@ export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['
     // next step past the hidden body), and the "n steps inside" caption sits to the left of it.
     labelPosition: isLoopClose || facts.loopRole ? 'middle' : 'source',
     labelPill: forEachWord ? true : undefined,
+    // Every other word (Yes, No, Approved, On error, retry loop) is placed by the canvas on a spot clear of nodes, captions and other words (labels.ts).
+    labelAuto: forEachWord ? undefined : true,
+    // Several "On error" lines into one target share a lane and enter it once (bundles.ts).
+    bundleKey: tone === 'error' && !isLoopClose && !facts.loopRole ? 'on-error' : undefined,
     dashed: tone === 'error' || facts.loopRole === 'loop-back',
     sourcePort: isLoopClose ? undefined : sourcePortFor(edge.conditionType, sourceTypeId, direction, facts.crossOffset, facts.yesInLine),
     targetPort: intoJoin ? (direction === 'horizontal' ? 'left' : 'top') : undefined,
-    trunk: isLoopClose ? undefined : fan,
+    // Lines that share a target and a condition (two approvals into one end) merge into one trunk just above it, with one arrowhead (2026-11-29).
+    trunk: isLoopClose ? undefined : (fan ?? (facts.sharedInput ? 'in' : undefined)),
     ariaLabel: `Edge ${edge.edgeId}${label ? `, ${label}` : ''}, condition ${edge.conditionType}${facts.loopRole === 'loop-back' ? ', loop-back to the For Each, next repetition' : isLoopClose ? ', loop-back retry edge' : ''}`,
   };
 }
