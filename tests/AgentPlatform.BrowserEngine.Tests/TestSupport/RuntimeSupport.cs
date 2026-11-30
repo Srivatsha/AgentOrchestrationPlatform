@@ -168,6 +168,12 @@ public sealed class FakeBrowserSession : IBrowserSession
     /// <summary>True after CloseAsync.</summary>
     public bool Closed { get; private set; }
 
+    /// <inheritdoc/>
+    public event Action? Lost;
+
+    /// <summary>Raises <see cref="Lost"/> the way the real session does when its browser process exits or crashes.</summary>
+    public void RaiseLost() => Lost?.Invoke();
+
     /// <summary>The page URL the session reports (null means unknown, so the runtime skips the pre-lease host check).</summary>
     public string? CurrentUrl { get; set; }
 

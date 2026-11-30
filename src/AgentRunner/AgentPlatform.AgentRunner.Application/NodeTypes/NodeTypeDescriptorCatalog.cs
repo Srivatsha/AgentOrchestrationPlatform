@@ -2,7 +2,7 @@
 // The one server source of truth for what node types exist and how they behave: a static, deterministic list
 // of descriptors, one per node type the Runner can execute. Two kinds of type are covered:
 //   * Activity types: an INodeExecutor registered in AgentRunnerInfrastructureServiceCollectionExtensions runs them
-//     (toolkit.http, harness.turn, agent.invoke, tool.run, file.read_table, notify.webhook, decision, approval.human, terminal).
+//     (toolkit.http, harness.turn, agent.invoke, tool.run, file.read_table, email.send, notify.webhook, decision, approval.human, terminal).
 //   * Orchestration types: ControlNodeTypes lists them; the orchestrator interprets them inline because they need
 //     durable timers, fan-out or a sub-orchestration (wait.timer, parallel.fork, parallel.join, loop.foreach,
 //     workflow.call, transform.set).
@@ -34,7 +34,7 @@ public static class NodeTypeDescriptorCatalog
     /// </summary>
     private static readonly HashSet<string> ContinueOnFailureNodeTypes = new(StringComparer.Ordinal)
     {
-        "toolkit.http", "harness.turn", "agent.invoke", "tool.run", "file.read_table", "notify.webhook", "workflow.call",
+        "toolkit.http", "harness.turn", "agent.invoke", "tool.run", "file.read_table", "email.send", "notify.webhook", "workflow.call",
     };
 
     private const string ContinueOnFailureDescription =
@@ -151,6 +151,7 @@ public static class NodeTypeDescriptorCatalog
                 new NodePropertyDescriptor("AgentId", "string", true, false, "config", "The agent to run (a GUID). Pinned configuration, never bindable."),
                 new NodePropertyDescriptor("AgentVersionId", "string", true, false, "config", "The exact Published agent version to run (a GUID). Pinned configuration, never bindable."),
                 new NodePropertyDescriptor("TaskInput", "string", false, true, "input", "What the agent is asked to work on. When empty, the previous node's output is used. May contain bindings."),
+                new NodePropertyDescriptor(AgentPlatform.AgentRunner.Application.Models.BrowserCrashPolicy.RetryAfterBrowserCrashKey, "enum", false, false, "config", "Retry after a browser crash, even after a click. Only matters when Max attempts is above 1. A browser crash is retried by the step's retry settings, but a step that already clicked, sent keys, uploaded, handled a dialog, ticked a box or picked an item is not retried unless this is true; sign-in clicks count as submitting.", "false", new[] { "true", "false" }),
                 new NodePropertyDescriptor("InputBindings", "string", false, true, "input", "For an agent version that declares an input schema: a JSON object of the input's field names to a binding expression or a literal, for example {\"vendor\": \"{{nodes.extract.output.result.vendorName}}\", \"currency\": \"USD\"}. A value that is exactly one binding keeps its JSON type. Wrap a value as {\"$optional\": \"{{...}}\"} to omit the field when the path is missing or null. The bound input is validated against the version's input schema before the model is called; a mismatch fails the node with Validation. Not used for an agent without an input schema."),
             },
             new[]
@@ -165,7 +166,7 @@ public static class NodeTypeDescriptorCatalog
                 new NodeOutputDescriptor("confidence", "number", "The model's own confidence from 0 to 1. Model-reported, not calibrated, and present only when the agent gave one."),
                 new NodeOutputDescriptor("text", "string", "For an agent without an output schema: the answer text, the same as result.text."),
             },
-            new NodeBehaviourDescriptor(true, RetryKeysNote + " An agent run that used up its iteration ceiling is reported as a ToolFailure and is not retried.",
+            new NodeBehaviourDescriptor(true, RetryKeysNote + " An agent run that used up its iteration ceiling is reported as a ToolFailure and is not retried. A browser that crashes or is lost mid-step is Transient, so the retry keys above apply and each retry opens a fresh browser and signs in again; but when the attempt had already clicked, sent keys, uploaded, handled a dialog, ticked a box or picked an item (it may have submitted), it is not retried unless the optional RetryAfterBrowserCrash (true or false, default false) is true; it never adds attempts by itself.",
                 "A version that is missing, not Published, archived or pinning an archived tool fails with Validation. A model failure is Unknown. Exceeding the run's token budget is Transient. A tool whose connector operation is Planned is refused at run time with the code OPERATION_NOT_AVAILABLE and executes nothing. Typed contracts: an input that does not match the input schema fails with Validation before any model call; a result that still does not match the output schema after one repair attempt fails with Validation and is not retried; an agent that reports status failed fails with ToolFailure. " + FailureRouteNote),
             new[]
             {
@@ -261,6 +262,46 @@ public static class NodeTypeDescriptorCatalog
                 ["Sheet"] = "Invoices",
                 ["HeaderRow"] = "1",
                 ["ColumnTypes"] = "Amount = number\nInvoiceDate = date",
+            })),
+
+        new NodeTypeDescriptor(
+            "email.send", "Send email", "action", "Actions",
+            "Sends one email, plain text or HTML, with an optional file from this run attached, through a mailbox connection that is approved for sending and that this project is linked to with the Send email permission. The message is sent with the sign-in of the project's link, issued by the Credential Broker for this one send and only for the SMTP server the connection was approved for; the workflow never holds a login. The step is never retried, so no email is sent twice: a failed send fails the step, unless it is set to continue and record the error. To, Cc and Bcc together may hold at most 100 addresses (a technical bound, not a policy limit); there is no recipient list, domain list or daily limit.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("ConnectionId", "string", true, false, "config", "The mailbox connection to send from (Send from), saved as the connection's id and picked by name. Only a connection approved for sending and linked to this project with the Send email permission can be used. Never bindable."),
+                new NodePropertyDescriptor("To", "string", true, true, "input", "One or more email addresses separated by ';', or bindings that bring them, for example ap-team@demo.local; {{input.requesterEmail}}. Each item must be one plain address; a line break or other control character is refused. May contain bindings."),
+                new NodePropertyDescriptor("Subject", "string", true, true, "input", "The subject, at most 998 characters after binding, with no line break. May contain bindings."),
+                new NodePropertyDescriptor("Body", "string", false, true, "input", "The message. For Format plain it is sent as text. For Format html it is cleaned first: only a small set of formatting tags and http, https and mailto links are kept (no script, event handler, iframe, form, style or javascript: link), and a plain-text version is always added. A value inserted by a binding into an HTML message is HTML-encoded. May contain bindings."),
+                new NodePropertyDescriptor("Attachment", "string", false, true, "input", "Optional: the id of one file that belongs to this run, usually a binding such as {{nodes.report.output.artifacts[0].ref}}, at most 10 MB. A file that is not this run's own is reported as not found. May contain bindings."),
+                new NodePropertyDescriptor("Cc", "string", false, true, "input", "Optional Cc addresses separated by ';'. Counted in the 100-address bound. May contain bindings."),
+                new NodePropertyDescriptor("Bcc", "string", false, true, "input", "Optional Bcc addresses separated by ';'. Counted in the 100-address bound; never written into the message. May contain bindings."),
+                new NodePropertyDescriptor("ReplyTo", "string", false, true, "input", "Optional: one address replies should go to. May contain bindings."),
+                new NodePropertyDescriptor("Format", "enum", false, false, "config", "plain sends the message as text; html sends cleaned HTML together with a plain-text version.", "plain", new[] { "plain", "html" }),
+            },
+            new[]
+            {
+                new NodeOutputDescriptor("sent", "boolean", "True when the mail server accepted the message; false when the send failed and the step was set to continue."),
+                new NodeOutputDescriptor("messageId", "string", "The Message-Id of the sent message; empty when it was not sent."),
+                new NodeOutputDescriptor("recipientCount", "number", "How many addresses in To, Cc and Bcc the message went to."),
+                new NodeOutputDescriptor("error", "string", "A plain sentence saying why it was not sent; empty when it was sent. It never holds an address, a subject or a secret."),
+            },
+            new NodeBehaviourDescriptor(false, "Not retried, ever: a repeated send could deliver the same email twice, so the node offers no retry keys, ignores them if a hand-edited graph carries them, and a re-run of the step after a crash returns the recorded result instead of sending again.",
+                "A bad option or message (an address that is not one plain mailbox, a line break in a header, more than 100 addresses, a subject over 998 characters, an attachment over 10 MB or not this run's file) fails with Validation and sends nothing. A project that is not linked to the connection or whose link has no Send email permission fails with \"This project is not allowed to send from <connection name>\". A login that cannot be issued is CredentialFailure. A refusal or failure at the mail server is ToolFailure. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Recipients", "100 addresses in total", "To, Cc and Bcc together; a technical sanity bound only. There is no recipient list, domain list or daily limit."),
+                new NodeLimitDescriptor("Subject", "998 characters", "After bindings are inserted."),
+                new NodeLimitDescriptor("Attachment", "10 MB", "One file that belongs to this run."),
+            },
+            new NodeExampleDescriptor("Tell the AP team and the requester that a report is ready", new Dictionary<string, string>
+            {
+                ["ConnectionId"] = "00000000-0000-0000-0000-000000000000",
+                ["To"] = "ap-team@demo.local; {{input.requesterEmail}}",
+                ["Subject"] = "Invoice exceptions for {{input.period}}",
+                ["Body"] = "The exception report for {{input.period}} is attached.",
+                ["Format"] = "plain",
             })),
 
         new NodeTypeDescriptor(

@@ -216,11 +216,13 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
         }
 
         var (asset, scope, keys) = await ValidateContentAsync(tenantId, connection, command.ProjectId, command.CredentialAssetId, command.DataScope, command.Operations, cancellationToken).ConfigureAwait(false);
+        var allowSend = command.AllowSend ?? false;
+        RequireSendable(connection, allowSend);
         var linkId = Guid.NewGuid();
         var revisionId = Guid.NewGuid();
         _audit.Describe(Facts(linkId, revisionId, connection.ConnectionId, command.ProjectId, asset, scope, keys.Count, ProjectLinkRules.ChangeCreate));
         await _audit.RequireAsync(cancellationToken).ConfigureAwait(false);
-        await _store.CreateLinkAsync(new NewLinkRequest(tenantId, linkId, revisionId, connection.ConnectionId, command.ProjectId, userId, asset, scope, keys), cancellationToken).ConfigureAwait(false);
+        await _store.CreateLinkAsync(new NewLinkRequest(tenantId, linkId, revisionId, connection.ConnectionId, command.ProjectId, userId, asset, scope, keys, allowSend), cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Project link requested: link {LinkId}, revision {RevisionId}, connection {ConnectionId}, tenant {TenantId}, user {UserId}.", linkId, revisionId, connection.ConnectionId, tenantId, userId);
         return new LinkRequestedView(linkId, revisionId, "WaitingForApproval");
     }
@@ -256,13 +258,15 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
         var (asset, scope, keys) = await ValidateContentAsync(tenantId, connection, link.ProjectId, command.CredentialAssetId, command.DataScope, command.Operations, cancellationToken).ConfigureAwait(false);
         var approvedKeys = (await _store.FindRevisionAsync(tenantId, approved.RevisionId, cancellationToken).ConfigureAwait(false))?.Operations ?? Array.Empty<string>();
         var loginChanged = asset?.AssetId != approved.AssetId;
-        var dataChanged = scope != approved.DataScope || (scope == ProjectLinkRules.DataScopeSelected && !approvedKeys.ToHashSet(StringComparer.Ordinal).SetEquals(keys));
+        var allowSend = command.AllowSend ?? approved.AllowSend;
+        RequireSendable(connection, allowSend && !approved.AllowSend);
+        var dataChanged = scope != approved.DataScope || (scope == ProjectLinkRules.DataScopeSelected && !approvedKeys.ToHashSet(StringComparer.Ordinal).SetEquals(keys)) || allowSend != approved.AllowSend;
         var kind = ProjectLinkRules.ChangeKindFor(loginChanged, dataChanged)
             ?? throw new ProjectConnectionLinkException("NO_CHANGE", 400, "Nothing is different from what is approved now.");
         var revisionId = Guid.NewGuid();
         _audit.Describe(Facts(linkId, revisionId, link.ConnectionId, link.ProjectId, asset, scope, keys.Count, kind));
         await _audit.RequireAsync(cancellationToken).ConfigureAwait(false);
-        await _store.AddRevisionAsync(new NewRevisionRequest(tenantId, linkId, revisionId, userId, kind, link.ApprovedRevisionId, asset, scope, keys), cancellationToken).ConfigureAwait(false);
+        await _store.AddRevisionAsync(new NewRevisionRequest(tenantId, linkId, revisionId, userId, kind, link.ApprovedRevisionId, asset, scope, keys, allowSend), cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Project link change requested: link {LinkId}, revision {RevisionId}, kind {ChangeKind}, tenant {TenantId}, user {UserId}.", linkId, revisionId, kind, tenantId, userId);
         return new LinkRequestedView(linkId, revisionId, "WaitingForApproval");
     }
@@ -312,7 +316,7 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
             alsoReaches.Select(a => new LinkAlsoReachesView(a.ConnectionName, a.ProjectName, a.Via)).ToList(),
             new LinkPersonView(revision.RequestedBy is { } id && names.TryGetValue(id, out var display) ? display : UnknownUser), revision.RequestedAt,
             pending && !own, !pending ? "This request was already decided." : own ? "You cannot approve your own request." : null,
-            loginCheck, blocked, blocked ? LinkLoginRule.RefusalCode : null, blocked ? LinkLoginRule.RefusalMessage : null);
+            loginCheck, blocked, blocked ? LinkLoginRule.RefusalCode : null, blocked ? LinkLoginRule.RefusalMessage : null, revision.AllowSend, previous?.AllowSend);
     }
 
     /// <inheritdoc/>
@@ -628,6 +632,11 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
             }
         }
 
+        if (revision.AllowSend && !connection.MailboxCanSend)
+        {
+            return "connection cannot send";
+        }
+
         if (revision.DataScope == ProjectLinkRules.DataScopeSelected)
         {
             var offered = snapshot.CurrentOperationKeys.ToHashSet(StringComparer.Ordinal);
@@ -645,6 +654,28 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
         }
 
         return null;
+    }
+
+    /// <summary>Refuses a send permission on a connection that cannot send (build-send-email-step).</summary>
+    /// <param name="connection">The connection's facts.</param>
+    /// <param name="requested">True when the request switches the permission on.</param>
+    /// <remarks>Steps: only a mailbox connection can be allowed to send (400 SEND_NOT_AVAILABLE), and only one whose Active revision is approved for sending (400 CONNECTION_CANNOT_SEND). Switching it off is always allowed.</remarks>
+    private static void RequireSendable(LinkConnectionFacts connection, bool requested)
+    {
+        if (!requested)
+        {
+            return;
+        }
+
+        if (!string.Equals(connection.TypeKey, "mailbox", StringComparison.Ordinal))
+        {
+            throw new ProjectConnectionLinkException("SEND_NOT_AVAILABLE", 400, "Only a mailbox connection can be allowed to send email.");
+        }
+
+        if (!connection.MailboxCanSend)
+        {
+            throw new ProjectConnectionLinkException("CONNECTION_CANNOT_SEND", 400, "This connection is not approved to send email. Switch on \"This connection can send email\" on the connection and get it approved first.");
+        }
     }
 
     /// <summary>Validates the login and the data scope of a request or change; shared by both so the rules cannot differ.</summary>
@@ -898,7 +929,7 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
             link.LinkId, ProjectOf(link), link.Origin, status, shown is null ? null : Login(shown, link, hideLogin), scope == ProjectLinkRules.DataScopeSelected ? "selected" : "all",
             shown?.OperationCount ?? 0, hideLogin ? null : pending?.RevisionId, canAdmin && pending is null && link.Approved is not null,
             pending is not null && !hideLogin && (pending.RequestedBy == userId || isAdmin), !hideLogin && (canAdmin || isAdmin || canPublish),
-            hideLogin ? Array.Empty<string>() : link.Approved?.OperationKeys ?? Array.Empty<string>(), hideLogin ? null : link.Approved?.RevisionId);
+            hideLogin ? Array.Empty<string>() : link.Approved?.OperationKeys ?? Array.Empty<string>(), hideLogin ? null : link.Approved?.RevisionId, !hideLogin && shown?.AllowSend == true);
     }
 
     /// <summary>The project of a link as a view, or null for workflows outside a project.</summary>

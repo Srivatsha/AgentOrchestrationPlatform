@@ -202,16 +202,26 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
             return (Deny(CredentialDenyReason.ConnectionScopeMismatch, "The named connection is not available for this scope.", "ConnectionScopeMismatch"), null, null, null);
         }
 
-        var host = connection.ServerName is not null
-            ? CredentialHostNormalizer.FromServer(connection.ServerName, connection.ServerPort ?? 1433).Value
-            : Uri.TryCreate(connection.BaseUrl, UriKind.Absolute, out var uri) ? CredentialHostNormalizer.FromUrl(uri).Value : null;
+        // build-send-email-step: an email.send lease is decided on the revision's approved SMTP destination (never the IMAP server) and the MailboxSend purpose; a connection with no approved
+        // send details is ConnectionNotSendable before anything else is looked at.
+        var isSend = string.Equals(request.OperationKey, MailboxOperationKeys.Send, StringComparison.Ordinal);
+        if (isSend && (connection.SmtpServer is null || connection.SmtpPort is null))
+        {
+            return (Deny(CredentialDenyReason.ConnectionNotSendable, "The connection is not approved for sending email.", "SendNotApproved"), null, null, null);
+        }
+
+        var host = isSend
+            ? CredentialHostNormalizer.FromServer(connection.SmtpServer, connection.SmtpPort!.Value).Value
+            : connection.ServerName is not null
+                ? CredentialHostNormalizer.FromServer(connection.ServerName, connection.ServerPort ?? 1433).Value
+                : Uri.TryCreate(connection.BaseUrl, UriKind.Absolute, out var uri) ? CredentialHostNormalizer.FromUrl(uri).Value : null;
         if (host is null)
         {
             return (Deny(CredentialDenyReason.HostNotAllowed, "The connection's host is not acceptable.", "HostInvalid"), null, null, null);
         }
 
         var decision = await _hostPolicy.EvaluateAsync(
-            new CredentialHostQuery(tenant, request.Scope.TargetType, request.Scope.ScopeName, host, CredentialRevisionState.Active, CredentialHostPurpose.RunCall, connection.RevisionId),
+            new CredentialHostQuery(tenant, request.Scope.TargetType, request.Scope.ScopeName, host, CredentialRevisionState.Active, isSend ? CredentialHostPurpose.MailboxSend : CredentialHostPurpose.RunCall, connection.RevisionId),
             CancellationToken.None).ConfigureAwait(false);
         return decision.MayDeliver
             ? (null, decision.HostPolicy, host, connection)

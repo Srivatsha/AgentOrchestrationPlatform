@@ -172,6 +172,9 @@ public static class MailboxSecurityModes
 
     /// <summary>STARTTLS required before authentication (port 143).</summary>
     public const string StartTls = "startTls";
+
+    /// <summary>No transport security (SMTP send only, port 25, and only when the environment is Development; build-send-email-step).</summary>
+    public const string None = "none";
 }
 
 /// <summary>The server keywords the Runner sets (EI-C32).</summary>

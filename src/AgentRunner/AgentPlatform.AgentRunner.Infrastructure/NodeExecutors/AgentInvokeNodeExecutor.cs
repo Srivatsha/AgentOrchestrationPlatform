@@ -128,21 +128,24 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// <returns>The node result, with the recorded tool calls in its output.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Parse the node options (literal AgentId and AgentVersionId); a bad pin is a Validation failure.
+    /// 1. Parse the node options (literal AgentId and AgentVersionId) and the optional RetryAfterBrowserCrash choice; a bad pin or a bad value is a Validation failure.
     /// 2. Load exactly that version and its tool versions for the run's tenant; any problem is a Validation failure.
     /// 3. Build the tool schemas, the pinned tool binding and the token budget from the version's own limits.
     /// 3b. Work out the tool-call caps: the pinned version's own per-response and per-node caps, each lowered to the tenant's current
     ///    maximum (read inside this activity). A run therefore keeps the caps of the version it pinned, never a newer version's, and a
     ///    tenant that lowers its maximum tightens every run from then on without editing any version.
     /// 4. Run the Harness with the agent options (allow-list, MaxIterations, model alias, the caps above); graph NodeId flows to the LLM request so cost is attributed to this node.
-    /// 5. Map the outcome onto a categorized result, always including the recorded (capped, redacted) tool calls.
+    /// 5. Map the outcome onto a categorized result, always including the recorded (capped, redacted) tool calls. A browser lost under a live session is decided by
+    ///    <see cref="BrowserCrashPolicy"/> (Transient and retried, or Validation when the attempt already submitted and the author did not opt in).
     /// </remarks>
     public async Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken)
     {
         AgentInvokeNodeOptions options;
+        bool retryAfterBrowserCrash;
         try
         {
             options = AgentInvokeNodeOptions.FromProperties(context.Properties);
+            retryAfterBrowserCrash = BrowserCrashPolicy.ReadOptIn(context.Properties);
         }
         catch (InvalidOperationException ex)
         {
@@ -322,6 +325,15 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
                 // retry can fix it, so the node fails Validation (never retried, like an exhausted loop) with the plain message; the call is in the step output's tool records and the model was not told.
                 _logger.LogWarning("Node {NodeId}: agent {AgentName} v{VersionNumber} stopped by a project link refusal ({Code}); the node is not retried.", context.NodeId, version.AgentName, version.VersionNumber, PlatformFaultCode(result.ErrorMessage));
                 return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, LinkRefusalMessage(result.ErrorMessage), output);
+            case HarnessOutcome.ToolPlatformFault when PlatformFaultCode(result.ErrorMessage) == BrowserSessionLostCode:
+            {
+                // Browser crash retry (owner 2026-11-26): the engine already closed what was left and did nothing else. Whether the node retries is the node's own retry policy; the only
+                // decision here is the safe default for a step that already acted (see BrowserCrashPolicy). Transient is retried with a fresh browser and a fresh sign-in; Validation is not.
+                var decision = DecideBrowserCrash(context, result, agent.Tools, retryAfterBrowserCrash);
+                _logger.LogWarning("Node {NodeId}: agent {AgentName} v{VersionNumber} lost its browser ({Code}); outcome {Category}.", context.NodeId, version.AgentName, version.VersionNumber, BrowserSessionLostCode, decision.Category);
+                return NodeResult.Failed(context.NodeId, decision.Category, decision.Message, output);
+            }
+
             case HarnessOutcome.ToolPlatformFault:
                 // Revision cycle 2: a tool could not get a browser for platform reasons. A node failure the retry policy may retry (Transient: the same category the Runner uses for other
                 // momentary platform trouble; each retry runs the whole agent again and so opens a fresh browser). The model was not told, so it could not submit needs_review around it.
@@ -335,6 +347,33 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
                     context.NodeId, version.AgentName, version.VersionNumber, result.IterationsUsed, result.ToolCalls?.Count ?? 0);
                 return NodeResult.Succeeded(context.NodeId, output, Cap(result.FinalAnswerText ?? string.Empty));
         }
+    }
+
+    /// <summary>The code of a browser that was lost under a live session (the engine's BROWSER_SESSION_LOST).</summary>
+    internal const string BrowserSessionLostCode = "BROWSER_SESSION_LOST";
+
+    /// <summary>Decides the category and message of a browser crash for this attempt.</summary>
+    /// <param name="context">The node context (attempt and attempt limit).</param>
+    /// <param name="result">The Harness result, whose recorded tool calls say what the attempt tried.</param>
+    /// <param name="tools">The agent's pinned tools (tool name to operation key).</param>
+    /// <param name="optedIn">The RetryAfterBrowserCrash choice.</param>
+    /// <returns>The decision.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the recorded calls the Runner actually performed (not refused) and map each tool name to its browser operation key through the pinned tools; a name that maps to no browser tool is ignored.
+    /// 2. Classify them with <see cref="BrowserSubmitClassifier"/>; the call that met the crash is among them, because it may have acted before the browser died.
+    /// 3. Hand attempt, limit, the classification and the opt-in to <see cref="BrowserCrashPolicy.Decide"/>.
+    /// </remarks>
+    internal static BrowserCrashDecision DecideBrowserCrash(NodeContext context, HarnessResult result, IReadOnlyList<PinnedTool> tools, bool optedIn)
+    {
+        var operationByTool = tools
+            .Where(t => DefinitionToolRuntime.IsBrowserTool(t.Definition))
+            .GroupBy(t => t.Definition.ToolName, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().Definition.EffectiveOperationKey, StringComparer.Ordinal);
+        var keys = (result.ToolCalls ?? Array.Empty<HarnessToolCallRecord>())
+            .Where(c => !c.Refused)
+            .Select(c => operationByTool.TryGetValue(c.ToolName, out var key) ? key : null);
+        return BrowserCrashPolicy.Decide(context.Attempt, context.MaxAttempts, BrowserSubmitClassifier.AttemptSubmits(keys), optedIn);
     }
 
     /// <summary>Reads the plain step error from a tool's link refusal error JSON.</summary>

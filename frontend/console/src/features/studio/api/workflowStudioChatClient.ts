@@ -33,6 +33,8 @@ export interface IWorkflowStudioChatClient {
    * and persists this turn into it, so a reload restores the transcript. Absent = ephemeral chat.
    * @param workflowId Added 2026-11-12 (build-llm-provider-settings): the open workflow, so the server attributes
    * the call's usage and key choice to that workflow's project. Omitted when the workflow is not saved yet.
+   * @param projectContext Added 2026-11-29 (17e): a bounded, sanitized text of the NAMES of the open project's queues, agents, tools,
+   * approved connections and assets (never ids or values), sent as data so the assistant can refer to things by name. Omitted = none.
    */
   sendTurn(
     workflowGraphJson: string,
@@ -40,6 +42,7 @@ export interface IWorkflowStudioChatClient {
     availableNodeTypesDescription: string,
     sessionId?: string | null,
     workflowId?: string | null,
+    projectContext?: string | null,
   ): Promise<ChatTurnResult>;
 }
 
@@ -57,6 +60,7 @@ export class HttpWorkflowStudioChatClient implements IWorkflowStudioChatClient {
    *
    * Steps:
    * 1. POST the graph JSON plus the conversation to the real endpoint.
+   * 1c. Include the project context only when there is one (an absent field keeps the request as it was).
    * 1b. Include the workflow's id (or null) so usage is attributed to its project.
    * 2. Map its always-200, `isError`-discriminated response to `ChatTurnResult` - a real provider
    *    failure (e.g. no API key configured in this environment) surfaces as `{ kind: 'error' }`,
@@ -68,10 +72,11 @@ export class HttpWorkflowStudioChatClient implements IWorkflowStudioChatClient {
     availableNodeTypesDescription: string,
     sessionId?: string | null,
     workflowId?: string | null,
+    projectContext?: string | null,
   ): Promise<ChatTurnResult> {
     const body = await apiFetch<WorkflowStudioChatHttpResponse>('/api/v1/workflow-studio/chat', {
       method: 'POST',
-      body: { workflowGraphJson, messages, availableNodeTypesDescription, sessionId: sessionId ?? null, workflowId: workflowId ?? null },
+      body: { workflowGraphJson, messages, availableNodeTypesDescription, sessionId: sessionId ?? null, workflowId: workflowId ?? null, ...(projectContext ? { projectContext } : {}) },
     });
     if (body.isError || body.completionText === null) {
       const message = body.errorMessage ?? 'The assistant could not reply.';

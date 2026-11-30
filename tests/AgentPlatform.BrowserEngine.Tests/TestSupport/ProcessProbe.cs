@@ -32,6 +32,30 @@ public static class ProcessProbe
         return output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(l => !l.Contains("Get-CimInstance", StringComparison.Ordinal)).ToList();
     }
 
+    /// <summary>Kills every process whose command line contains the text (the browser and its helpers of one profile folder), the way a crash or an operator kill would.</summary>
+    /// <param name="fragment">The text to look for (a profile folder path).</param>
+    /// <returns>True when a kill was attempted (Windows only).</returns>
+    /// <remarks>Steps: ask Win32_Process for the matching process ids, then stop each with Stop-Process -Force; the probe's own PowerShell is excluded by its command text.</remarks>
+    public static bool KillProcessesContaining(string fragment)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        var escaped = fragment.Replace("'", "''", StringComparison.Ordinal);
+        var script = $"Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{escaped}') -and -not $_.CommandLine.Contains('Get-CimInstance') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}";
+        using var process = Process.Start(new ProcessStartInfo("powershell.exe", new[] { "-NoProfile", "-NonInteractive", "-Command", script })
+        {
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        })!;
+        process.StandardOutput.ReadToEnd();
+        process.WaitForExit(30_000);
+        return true;
+    }
+
     /// <summary>Waits until no process has the fragment in its command line, or the time ends.</summary>
     /// <param name="fragment">The text to look for.</param>
     /// <param name="timeout">How long to wait.</param>

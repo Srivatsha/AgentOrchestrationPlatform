@@ -25,12 +25,15 @@ internal static class SqlMailboxDetailsStore
     {
         await using var command = SqlCatalogSupport.Command(
             connection, transaction,
-            "SELECT Protocol, ServerName, Port, SecurityMode, MailboxAddress FROM connectors.MailboxConnectionDetails WHERE TenantId = @T AND ConnectionId = @C AND RevisionId = @R;",
+            "SELECT Protocol, ServerName, Port, SecurityMode, MailboxAddress, SendEnabled, SmtpServer, SmtpPort, SmtpSecurity, SendAsAddress FROM connectors.MailboxConnectionDetails WHERE TenantId = @T AND ConnectionId = @C AND RevisionId = @R;",
             ("@T", tenantId), ("@C", connectionId), ("@R", revisionId));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
             ? new MailboxDetailsRecord(
-                reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetInt32(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4))
+                reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetInt32(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4),
+                reader.GetBoolean(5) && !reader.IsDBNull(6) && !reader.IsDBNull(7) && !reader.IsDBNull(8) && !reader.IsDBNull(9)
+                    ? new MailboxSendRecord(reader.GetString(6), reader.GetInt32(7), reader.GetString(8), reader.GetString(9))
+                    : null)
             : null;
     }
 
@@ -49,11 +52,13 @@ internal static class SqlMailboxDetailsStore
         var parameters = new (string Name, object? Value)[]
         {
             ("@T", tenantId), ("@C", connectionId), ("@R", revisionId), ("@Pr", details.Protocol), ("@S", details.Server), ("@P", details.Port), ("@Sm", details.Security), ("@M", details.MailboxAddress),
+            ("@Se", details.Send is not null), ("@SS", details.Send?.SmtpServer), ("@SP", details.Send?.SmtpPort), ("@SSec", details.Send?.SmtpSecurity), ("@SA", details.Send?.SendAs),
         };
         int updated;
         await using (var update = SqlCatalogSupport.Command(
             connection, transaction,
-            @"UPDATE connectors.MailboxConnectionDetails SET Protocol = @Pr, ServerName = @S, Port = @P, SecurityMode = @Sm, MailboxAddress = @M
+            @"UPDATE connectors.MailboxConnectionDetails SET Protocol = @Pr, ServerName = @S, Port = @P, SecurityMode = @Sm, MailboxAddress = @M,
+                SendEnabled = @Se, SmtpServer = @SS, SmtpPort = @SP, SmtpSecurity = @SSec, SendAsAddress = @SA
               WHERE TenantId = @T AND ConnectionId = @C AND RevisionId = @R;",
             parameters))
         {
@@ -64,8 +69,8 @@ internal static class SqlMailboxDetailsStore
         {
             await using var insert = SqlCatalogSupport.Command(
                 connection, transaction,
-                @"INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode, MailboxAddress)
-                  VALUES (@T, @C, @R, @Pr, @S, @P, @Sm, @M);",
+                @"INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode, MailboxAddress, SendEnabled, SmtpServer, SmtpPort, SmtpSecurity, SendAsAddress)
+                  VALUES (@T, @C, @R, @Pr, @S, @P, @Sm, @M, @Se, @SS, @SP, @SSec, @SA);",
                 parameters);
             await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }

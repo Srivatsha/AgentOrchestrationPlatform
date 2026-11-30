@@ -171,6 +171,12 @@ export function LinkApprovalDialog({ revisionId, onClose, onDecided, pollMs }: {
                 {approvalScopeWords(view.dataScope)}
                 <ScopeDetails scope={view.dataScope} />
               </Row>
+              {view.connection.typeKey === 'mailbox' && (
+                <Row label="May send email" testId="row-send">
+                  {view.allowSend ? "Yes. Approving lets this project send email from the connection's Send as address, with this project's own login." : 'No'}
+                  {view.previousAllowSend !== null && view.previousAllowSend !== undefined && view.previousAllowSend !== (view.allowSend === true) && <span className="block text-xs text-ink-muted">{`Was: ${view.previousAllowSend ? 'Yes' : 'No'}`}</span>}
+                </Row>
+              )}
               {view.previousDataScope && (
                 <Row label="Was allowed">
                   {approvalScopeWords(view.previousDataScope)}

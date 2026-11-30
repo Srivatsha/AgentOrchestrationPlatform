@@ -41,6 +41,12 @@ A step fails with a plain message in these cases. The step is not retried and th
 
 An **email intake** whose project is not linked to its mailbox connection is paused with *This project is not linked to this mailbox connection (or its login was replaced). A project admin can link it on the connection's Projects tab.* Creating or starting such an intake gives the same message.
 
+## Sending email
+
+A mailbox link has a **This project may** block: **Read email** (always part of a mailbox link) and **Send email**. Same as picking tables for a database link, the project gets only what is ticked. Ticking **Send email** needs the connection itself to be approved for sending (see [Connections](/help/connections#mailbox-connections-sending-email)); otherwise the request is refused with a plain sentence. Changing it is a new revision of the link, approved by a second person like any other link change; the approver sees **May send email** and what it was before. Removing the permission needs no approval.
+
+A **Send email** step names the connection, and the run's project picks the link. With no approved link, or a link that does not allow sending, the step fails with *This project is not allowed to send from* the connection's name. The message is sent with this project's own login, issued for that one send and only for the SMTP server the connection was approved for. See [Send an email from a workflow](/help/send-an-email).
+
 ## Changing a link
 
 - **Change login** keeps the data as it is. It asks for a login only, then **Submit for approval**. If you want to change the data too, choose **Also change the data** to go on to the data step.

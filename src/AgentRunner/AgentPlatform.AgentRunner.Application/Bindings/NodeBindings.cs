@@ -17,6 +17,7 @@
 //   * tool.run: Arguments                 (ToolId, ToolVersionId and MaxRecords are pinned config and NOT bindable; special: the lines are
 //                                          evaluated to ONE JSON object by TryBuildToolArguments, so the executor gets typed arguments)
 //   * file.read_table: ArtifactId          (the file to read; every other property is pinned configuration and NOT bindable)
+//   * email.send: To, Cc, Bcc, ReplyTo, Subject, Body, Attachment  (ConnectionId and Format are configuration; bindings in an HTML Body are HTML-encoded)
 //   * queue.add_item : Content, Reference, BatchId, Rows, ReportingFields   (build-queue-dispatch; Content is a JSON mapping like agent.invoke InputBindings; QueueId is pinned and NOT bindable;
 //                                          Rows and, in bulk mode, Content/Reference/ReportingFields are evaluated per row by QueueBulkBinding; ReportingFields is a JSON list whose "value" members are bindings)
 //   * queue.read_items : BatchId, CreatedFrom, CreatedTo   (QueueId is pinned and NOT bindable)
@@ -45,6 +46,9 @@ public static class NodeBindings
 
     /// <summary>The read-table node's type id (build-tabular-file-reading; must match the Studio's registry and the executor).</summary>
     public const string ReadTableNodeType = "file.read_table";
+
+    /// <summary>The send-email node's type id (build-send-email-step; must match the Studio's registry and the executor).</summary>
+    public const string EmailSendNodeType = "email.send";
 
     /// <summary>The deterministic JSON-mapping node's type id (agent contracts, ADR 0002; must match the Studio's registry and the executor).</summary>
     public const string DataTransformNodeType = "data.transform";
@@ -89,6 +93,8 @@ public static class NodeBindings
         [ToolRunNodeType] = new[] { "Arguments" },
         // file.read_table (build-tabular-file-reading): only ArtifactId (the file). Every other property is authored configuration and is NOT bindable.
         [ReadTableNodeType] = new[] { "ArtifactId" },
+        // email.send (build-send-email-step): the message fields are per-run data; the connection and the format are authored configuration and are NOT bindable.
+        [EmailSendNodeType] = new[] { "To", "Cc", "Bcc", "ReplyTo", "Subject", "Body", "Attachment" },
         // build-queue-dispatch: QueueId is pinned configuration and deliberately NOT bindable, so a binding can never redirect items to another queue (the server also checks the run's own graph).
         [QueueAddNodeType] = new[] { "Content", "Reference", "BatchId", QueueBulkBinding.RowsKey, QueueBulkBinding.ReportingFieldsKey },
         [QueueReadNodeType] = new[] { "BatchId", "CreatedFrom", "CreatedTo" },
@@ -276,9 +282,25 @@ public static class NodeBindings
                 continue;
             }
 
-            if (!BindingResolver.TryResolveText(value, scope, out var text, out error))
+            // build-send-email-step: a binding inserted into an HTML body is HTML-encoded (the author's own template text is sanitised later by the executor), so a value can never form markup.
+            var htmlBody = nodeType == EmailSendNodeType && key == "Body"
+                && properties.TryGetValue("Format", out var format) && string.Equals(format?.Trim(), "html", StringComparison.OrdinalIgnoreCase);
+            // Security review F2: a value inserted by a binding into To, Cc, Bcc or Reply-to must be ONE plain value: it may not hold a list separator (';' or ',') or a control character, so
+            // data can never add a recipient. The author's own literal ';' separators are not inserted values and still work.
+            var addressField = nodeType == EmailSendNodeType && key is "To" or "Cc" or "Bcc" or "ReplyTo";
+            var unsafeInsertedValue = false;
+            Func<string, string>? encoder = htmlBody
+                ? System.Net.WebUtility.HtmlEncode
+                : addressField ? inserted => { unsafeInsertedValue |= HasListSeparatorOrControl(inserted); return inserted; } : null;
+            if (!BindingResolver.TryResolveText(value, scope, encoder, out var text, out error))
             {
                 error = $"Property '{key}': {error}";
+                return false;
+            }
+
+            if (unsafeInsertedValue)
+            {
+                error = $"Property '{key}': a bound value contains a ';' or ',' separator or a control character (such as a line break). A bound value must be one plain email address, so the email was not sent.";
                 return false;
             }
 
@@ -299,6 +321,23 @@ public static class NodeBindings
         }
 
         return true;
+    }
+
+    /// <summary>True when an inserted binding value holds ';', ',' or a control character (a C0 or C1 control, DEL, or a Unicode line or paragraph separator).</summary>
+    /// <param name="value">The value one binding inserted into an address field.</param>
+    /// <returns>True when the value must be refused.</returns>
+    /// <remarks>Steps: scan the characters once; any ';' or ',' or control character returns true.</remarks>
+    private static bool HasListSeparatorOrControl(string value)
+    {
+        foreach (var c in value)
+        {
+            if (c is ';' or ',' or '\u2028' or '\u2029' or '\u0085' || char.IsControl(c))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Most fields one transform node may define.</summary>

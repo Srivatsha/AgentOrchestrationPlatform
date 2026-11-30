@@ -10,7 +10,7 @@ import { useClients } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
 import type { MailboxJob } from '@/shared/api/IIntakeClient';
 import { describeFrameworkFailure, type FrameworkFailure } from '../connectorDisplay';
-import { MAILBOX_JOB_OPEN_MESSAGE, MAILBOX_RATE_LIMIT_MESSAGE, isMailboxJobOpen } from './mailboxMessages';
+import { MAILBOX_JOB_OPEN_MESSAGE, MAILBOX_RATE_LIMIT_MESSAGE, SEND_TEST_RATE_LIMIT_MESSAGE, isMailboxJobOpen } from './mailboxMessages';
 
 /** What the hook returns. */
 export interface MailboxJobState {
@@ -21,7 +21,7 @@ export interface MailboxJobState {
   /** True from the request until the job is finished. */
   running: boolean;
   /** Requests a job of the given kind for the connection. */
-  start(connectionId: string, kind: 'test' | 'discover'): Promise<void>;
+  start(connectionId: string, kind: 'test' | 'discover' | 'sendTest'): Promise<void>;
 }
 
 /**
@@ -30,7 +30,7 @@ export interface MailboxJobState {
  * @returns The job state and its action.
  * @remarks
  * Steps:
- * 1. start posts the request; a 409 or 429 is worded and nothing runs.
+ * 1. start posts the request; a 409 or 429 is worded and nothing runs (a sendTest 409 shows the server's own `message` sentence; a sendTest 429 TEST_RATE_LIMITED shows it too, else the fixed sentence that a test email is already being sent).
  * 2. After a 202, poll `getMailboxJob` every `pollMs` until the status is not Pending or Running; a failed poll is shown and polling stops.
  * 3. Unmounting stops the polling (no state is set afterwards).
  */
@@ -69,7 +69,7 @@ export function useMailboxJob(pollMs = 1500): MailboxJobState {
   }, [openJobId, job, connectionId, intakeClient, pollMs]);
 
   const start = useCallback(
-    async (id: string, kind: 'test' | 'discover') => {
+    async (id: string, kind: 'test' | 'discover' | 'sendTest') => {
       setFailure(null);
       setJob(null);
       setStarting(true);
@@ -79,12 +79,16 @@ export function useMailboxJob(pollMs = 1500): MailboxJobState {
         if (alive.current) setJob(requested);
       } catch (e) {
         if (!alive.current) return;
-        if (e instanceof ApiError && (e.code === 'TEST_RATE_LIMITED' || e.status === 429)) {
+        if (kind === 'sendTest' && e instanceof ApiError && e.status === 409 && e.problemMessage) {
+          setFailure({ kind: 'conflict', message: e.problemMessage, reload: false, problems: [] });
+        } else if (kind === 'sendTest' && e instanceof ApiError && (e.status === 429 || e.code === 'TEST_RATE_LIMITED')) {
+          setFailure({ kind: 'unknown', message: e.problemMessage ?? SEND_TEST_RATE_LIMIT_MESSAGE, reload: false, problems: [] });
+        } else if (e instanceof ApiError && (e.code === 'TEST_RATE_LIMITED' || e.status === 429)) {
           setFailure({ kind: 'unknown', message: MAILBOX_RATE_LIMIT_MESSAGE, reload: false, problems: [] });
         } else if (e instanceof ApiError && e.status === 409) {
           setFailure({ kind: 'conflict', message: MAILBOX_JOB_OPEN_MESSAGE, reload: false, problems: [] });
         } else {
-          setFailure(describeFrameworkFailure(e, kind === 'test' ? 'request a test' : 'request a folder list'));
+          setFailure(describeFrameworkFailure(e, kind === 'test' ? 'request a test' : kind === 'sendTest' ? 'send a test email' : 'request a folder list'));
         }
       } finally {
         if (alive.current) setStarting(false);

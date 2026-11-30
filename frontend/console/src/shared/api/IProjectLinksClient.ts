@@ -51,6 +51,8 @@ export interface ProjectLinkRow {
   /** The revision runs use, or null (also null for a hidden row). */
   approvedRevisionId: string | null;
   pendingRevisionId: string | null;
+  /** build-send-email-step: the shown revision's separate "Send email" permission (absent on an older server: false). */
+  allowSend?: boolean;
   canChange: boolean;
   canWithdraw: boolean;
   canRemove: boolean;
@@ -124,6 +126,8 @@ export interface LinkInput {
   credentialAssetId: string | null;
   dataScope: 'all' | 'selected';
   operations: string[];
+  /** build-send-email-step: also allow the project to send email through the connection (a mailbox connection that can send). Omitted means false on a request and "keep the approved value" on a change. */
+  allowSend?: boolean;
 }
 
 /** What a request or a change answers. */
@@ -176,6 +180,10 @@ export interface LinkRevisionView {
   approvalBlockedCode?: 'WRITABLE_LOGIN_NOT_ALLOWED' | null;
   /** The plain sentence to show when Approve is blocked. */
   approvalBlockedMessage?: string | null;
+  /** build-send-email-step: whether this revision lets the project send email through the connection. */
+  allowSend?: boolean;
+  /** The approved revision's send permission before this one, or null for a first request. */
+  previousAllowSend?: boolean | null;
 }
 
 /** The verdict of a link login check. */

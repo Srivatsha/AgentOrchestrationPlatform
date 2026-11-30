@@ -54,6 +54,8 @@ public static class PromotionGraphValidator
         [CredentialScopeDeriver.ToolRunNodeType] = new[] { "ToolId", "ToolVersionId" },
         // build-tabular-file-reading: Read table needs the file to read (Studio's readTableNodeType mirrors this).
         ["file.read_table"] = new[] { "ArtifactId" },
+        // build-send-email-step: Send email needs the connection to send from, a To address and a subject (Studio's emailSendNodeType mirrors this).
+        [CredentialScopeDeriver.EmailSendNodeType] = new[] { "ConnectionId", "To", "Subject" },
         ["transform.set"] = new[] { "Fields" },
         // Agent contracts (ADR 0002): a deterministic JSON mapping (see AgentContractRules for what is checked beyond presence).
         ["data.transform"] = new[] { "Mapping" },
@@ -85,6 +87,7 @@ public static class PromotionGraphValidator
         IReadOnlyDictionary<string, ToolkitNodeAvailability>? toolkitNodes = null,
         IReadOnlyDictionary<Guid, ResolvedToolPin>? toolRunPins = null,
         Guid? workflowProjectId = null,
+        IReadOnlyDictionary<Guid, (string TargetType, string ScopeName)>? mailboxPairs = null,
         IReadOnlyCollection<Guid>? queuesOfWorkflowProject = null)
     {
         var issues = new List<PromotionIssue>();
@@ -126,7 +129,21 @@ public static class PromotionGraphValidator
             }
         }
 
-        foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph, agentPins, toolRunPins))
+        foreach (var node in graph.Nodes.Where(n => n.NodeType == CredentialScopeDeriver.EmailSendNodeType))
+        {
+            // build-send-email-step: the connection must be one GUID and the format plain or html; an invalid value would only fail at run time.
+            if (node.Properties.TryGetValue("ConnectionId", out var connectionText) && !string.IsNullOrWhiteSpace(connectionText) && !Guid.TryParse(connectionText, out _))
+            {
+                issues.Add(new PromotionIssue("EMAIL_CONNECTION_INVALID", $"{Name(node)} has a connection that is not an id. Pick the mailbox connection again.", node.NodeId));
+            }
+
+            if (node.Properties.TryGetValue("Format", out var format) && !string.IsNullOrWhiteSpace(format) && !string.Equals(format.Trim(), "plain", StringComparison.OrdinalIgnoreCase) && !string.Equals(format.Trim(), "html", StringComparison.OrdinalIgnoreCase))
+            {
+                issues.Add(new PromotionIssue("EMAIL_FORMAT_INVALID", $"{Name(node)} has a format that is neither plain nor html.", node.NodeId));
+            }
+        }
+
+        foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph, agentPins, toolRunPins, mailboxPairs))
         {
             // CC-F10: a scope name the Credential Broker would always refuse cannot be declared (one shared rule, clear error).
             if (!AgentPlatform.AgentCatalog.Domain.Rules.CredentialScopeNameRule.IsValid(scopeName))

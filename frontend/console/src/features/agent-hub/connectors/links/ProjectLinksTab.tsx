@@ -16,7 +16,7 @@ import { HubLoadNotice } from '../../HubParts';
 import { useHubLoad, type HubLoad } from '../../useHubLoad';
 import { LinkProjectDialog } from './LinkProjectDialog';
 import { LinkRowActions } from './LinkRowActions';
-import { OUTSIDE_PROJECT_LABEL, linkStatusWords, loginWords, dataScopeWords } from './linkWords';
+import { OUTSIDE_PROJECT_LABEL, linkStatusWords, loginWords, dataScopeWords, mailPermissionWords } from './linkWords';
 
 /**
  * Loads a connection's links for the page (the tab count and the tab share one load).
@@ -121,7 +121,7 @@ export function ProjectLinksTab({
                     </td>
                     <td>
                       {loginWords(r.login)}
-                      <span className="block text-xs text-ink-muted">{dataScopeWords(r.dataScope, r.operationCount)}</span>
+                      <span className="block text-xs text-ink-muted">{mailPermissionWords(connection.typeKey, r.allowSend) ?? dataScopeWords(r.dataScope, r.operationCount)}</span>
                     </td>
                     <td>
                       <StatusChip label={status.label} tone={status.tone} />

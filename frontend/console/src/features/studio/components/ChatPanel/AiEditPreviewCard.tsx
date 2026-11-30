@@ -6,9 +6,12 @@
 // Apply selected and says why - the same rules as the all-at-once path, evaluated by the parent
 // via validateSelection. Applying is still one APPLY_BATCH (one undo step); this component is
 // presentation only and owns no graph logic.
+// Updated 2026-11-29 (17e): optional `notes` list what the by-name resolver did (a reference it resolved, or one it refused and why),
+// shown under the changes so the author sees them before choosing to apply.
 
 import { IconCheck } from '@/shared/ui/icons';
 import type { AiSelectionResult } from '../../domain/aiEditing/aiEditPreview';
+import type { ReferenceNote } from '../../domain/aiEditing/projectContext';
 
 /** Lifecycle of one proposal card. */
 export type ProposalStatus = 'pending' | 'applied' | 'discarded';
@@ -21,6 +24,8 @@ interface AiEditPreviewCardProps {
   readonly status: ProposalStatus;
   /** Shown after a successful apply, e.g. "Applied: 2 nodes, 1 edge." */
   readonly appliedSummary?: string;
+  /** What the by-name resolver did for this proposal (resolved names, refusals). Empty or absent: nothing to say. */
+  readonly notes?: readonly ReferenceNote[];
   /** Validation of the CURRENT selection against the live graph. */
   readonly selectionResult: AiSelectionResult;
   /** Validation of applying every change against the live graph. */
@@ -37,6 +42,7 @@ export function AiEditPreviewCard({
   selected,
   status,
   appliedSummary,
+  notes = [],
   selectionResult,
   allResult,
   onToggle,
@@ -77,6 +83,17 @@ export function AiEditPreviewCard({
           </li>
         ))}
       </ul>
+
+      {notes.length > 0 && (
+        <ul className="flex flex-col gap-0.5" data-testid="ai-edit-reference-notes" aria-label="How names were matched">
+          {notes.map((note, index) => (
+            <li key={index} className={`text-xs ${note.kind === 'refused' ? 'text-warning' : 'text-ink-soft'}`} data-kind={note.kind}>
+              {note.kind === 'refused' ? 'Not set: ' : 'Matched: '}
+              {note.text}
+            </li>
+          ))}
+        </ul>
+      )}
 
       {isPending && selectionInvalid && (
         <p role="alert" className="text-xs text-danger" data-testid="ai-edit-selection-error">

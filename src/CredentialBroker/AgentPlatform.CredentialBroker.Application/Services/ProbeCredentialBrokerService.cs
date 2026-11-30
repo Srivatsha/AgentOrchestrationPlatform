@@ -482,13 +482,18 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// 1. Unknown, foreign tenant, not Running: the single ProbeNotAvailable denial.
     /// 2. A cycle: created within two minutes, its intake Running, its connection's ACTIVE revision (not archived). A job: its revision Draft or Active, the connection not archived.
     /// 3. Target type Mailbox with a scope; the host is the details' server and port (IMAP; for a job, the job's own details snapshot, EI-R01) or graph.microsoft.com:443 (Graph).
+    /// 4. build-send-email-step: a SendTest job is eligible only on the connection's ACTIVE revision (the Active pointer); its host is the job's SMTP snapshot and its purpose is MailboxSend,
+    ///    so the host policy lets the login go only to the revision's own approved SMTP server and port (never the IMAP one, never a Draft, never a request value).
     /// </remarks>
     private async Task<ProbeSubject> ResolveIntakeAsync(ProbeRequest request, Guid ownerId, bool isJob, long started)
     {
         var tenant = request.Caller.TenantId;
         var row = _intakes is null ? null : isJob ? await _intakes.FindMailboxJobAsync(ownerId).ConfigureAwait(false) : await _intakes.FindCycleAsync(ownerId).ConfigureAwait(false);
         var now = _timeProvider.GetUtcNow();
-        var revisionOk = isJob
+        var isSendTest = isJob && string.Equals(row?.JobKind, "SendTest", StringComparison.Ordinal);
+        var revisionOk = isSendTest
+            ? row is { RevisionStatus: "Active", RevisionIsActivePointer: true, ConnectionArchived: false }
+            : isJob
             ? row is { RevisionStatus: "Active" or "Draft", ConnectionArchived: false }
             : row is { RevisionStatus: "Active", RevisionIsActivePointer: true, ConnectionArchived: false, IntakeStatus: "Running" } && now - row.CreatedAt <= IntakeCycleMaxAge;
         if (row is null
@@ -504,13 +509,15 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
         var scope = new CredentialScope(row.TargetType!, row.ScopeName);
         var revisionState = string.Equals(row.RevisionStatus, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft;
-        var host = row.Protocol switch
+        var host = isSendTest
+            ? (row.SmtpServer is not null && row.SmtpPort is { } smtpPort ? CredentialHostNormalizer.FromServer(row.SmtpServer, smtpPort).Value : null)
+            : row.Protocol switch
         {
             "imap" when row.ServerName is not null && row.ServerPort is { } port => CredentialHostNormalizer.FromServer(row.ServerName, port).Value,
             "graph" => CredentialHostNormalizer.FromServer("graph.microsoft.com", 443).Value,
             _ => null,
         };
-        return new ProbeSubject(scope, revisionState, host, CredentialHostPurpose.MailboxIntake, null, null, isJob ? null : ownerId, isJob ? ownerId : null, row.RevisionId, isJob ? null : row.ConnectionId, isJob ? null : row.ProjectId);
+        return new ProbeSubject(scope, revisionState, host, isSendTest ? CredentialHostPurpose.MailboxSend : CredentialHostPurpose.MailboxIntake, null, null, isJob ? null : ownerId, isJob ? ownerId : null, row.RevisionId, isJob ? null : row.ConnectionId, isJob ? null : row.ProjectId);
     }
 
     /// <summary>Audits a denial (best effort) and builds the exception to throw.</summary>
