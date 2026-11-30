@@ -33,6 +33,7 @@ internal static class LockedTenantPurge
         "DELETE x FROM intake.MessageArtifactGrants x WHERE x.TenantId = @T;",
         "DELETE x FROM knowledge.RunArtifacts x JOIN execution.RunHistory r ON r.RunId = x.RunId WHERE r.TenantId = @T;",
         "DELETE x FROM security.SessionRecordingIndex x JOIN execution.RunHistory r ON r.RunId = x.RunId WHERE r.TenantId = @T;",
+        // Works only because tests connect as dbo (the application role is DENY DELETE on security.CredentialAuditLog). Test database only (TestDatabase.cs refuses AgentPlatformDev); audit.* is never touched.
         "DELETE x FROM security.CredentialAuditLog x JOIN execution.RunHistory r ON r.RunId = x.RunId WHERE r.TenantId = @T;",
         "DELETE x FROM security.CredentialLeases x WHERE x.TenantId = @T;",
         "DELETE ri FROM execution.RunInputs ri JOIN execution.RunHistory r ON r.RunId = ri.RunId WHERE r.TenantId = @T;",
@@ -83,8 +84,36 @@ internal static class LockedTenantPurge
             }
             catch (SqlException ex)
             {
-                System.Diagnostics.Trace.TraceWarning($"Locked-tenant purge statement refused (SQL error {ex.Number}): {ex.Message}");
+                var description = $"{Describe(statement)} refused (SQL error {ex.Number}): {ex.Message}";
+                Failures.Enqueue(description);
+                System.Diagnostics.Trace.TraceWarning($"Locked-tenant purge statement {description}");
             }
         }
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentQueue<string> Failures = new();
+
+    /// <summary>Takes (and clears) the refused-statement descriptions collected by PurgeAsync in this process, so a hold can name them in its own trace or failure message.</summary>
+    /// <returns>One line per refused statement, naming the statement text and its SQL error; empty when every statement ran.</returns>
+    /// <remarks>Steps: 1. Dequeue every collected description. 2. Return them as an array.</remarks>
+    public static string[] TakeFailures()
+    {
+        var list = new List<string>();
+        while (Failures.TryDequeue(out var item))
+        {
+            list.Add(item);
+        }
+
+        return list.ToArray();
+    }
+
+    /// <summary>Shortens a statement to its target table for a failure message.</summary>
+    /// <param name="statement">The purge statement text.</param>
+    /// <returns>For example "DELETE/UPDATE on hitl.ApprovalTasks" (the first schema-qualified table after FROM or UPDATE), or the first 80 characters.</returns>
+    /// <remarks>Steps: 1. Find the first schema.Table after FROM or UPDATE. 2. Fall back to the statement prefix.</remarks>
+    private static string Describe(string statement)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(statement, @"\b(?:FROM|UPDATE)\s+([A-Za-z]+\.[A-Za-z]+)");
+        return match.Success ? $"[{statement.Split(' ')[0]} on {match.Groups[1].Value}]" : $"[{statement[..Math.Min(80, statement.Length)]}]";
     }
 }

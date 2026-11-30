@@ -85,6 +85,12 @@ internal sealed class TestTenantHold : IAsyncDisposable
         }
         catch
         {
+            var refused = LockedTenantPurge.TakeFailures();
+            if (refused.Length > 0)
+            {
+                System.Diagnostics.Trace.TraceWarning("Tenant hold failed with purge statements refused: " + string.Join(" | ", refused));
+            }
+
             if (isolation is not null)
             {
                 await isolation.DisposeAsync().ConfigureAwait(false);
@@ -163,6 +169,12 @@ internal sealed class TestTenantHold : IAsyncDisposable
         }
         finally
         {
+            var refused = LockedTenantPurge.TakeFailures();
+            if (refused.Length > 0)
+            {
+                System.Diagnostics.Trace.TraceWarning("Tenant hold released with purge statements refused: " + string.Join(" | ", refused));
+            }
+
             try
             {
                 if (_isolation is not null)

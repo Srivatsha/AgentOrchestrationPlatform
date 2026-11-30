@@ -368,7 +368,9 @@ internal static class FixedTestData
         }
 
         await EnsureAsync(cancellationToken).ConfigureAwait(false);
-        var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        // Pooling=false: the lock is session-owned, so a failed release must end the physical session, never return it to a pool still holding the lock.
+        var connection = await OpenAsync(cancellationToken, "Pooling=false;").ConfigureAwait(false);
+        var lockGranted = false;
         try
         {
             await using (var command = connection.CreateCommand())
@@ -382,6 +384,8 @@ internal static class FixedTestData
                 {
                     throw new TimeoutException($"Could not take the fixed test data lock for tenant {tenantId} (sp_getapplock returned {result}).");
                 }
+
+                lockGranted = true;
             }
 
             await RunSectionAsync(connection, "reset", tenantId, cancellationToken).ConfigureAwait(false);
@@ -389,6 +393,11 @@ internal static class FixedTestData
         }
         catch
         {
+            if (lockGranted)
+            {
+                await TryReleaseLockAsync(connection, tenantId).ConfigureAwait(false);
+            }
+
             await connection.DisposeAsync().ConfigureAwait(false);
             throw;
         }
@@ -403,12 +412,34 @@ internal static class FixedTestData
     /// <returns>The resource name.</returns>
     private static string LockName(Guid tenantId) => $"AgentPlatform.FixedTestData.{tenantId:D}";
 
+    /// <summary>Best-effort release of a tenant's session application lock when the reset failed after the lock was granted.</summary>
+    /// <param name="connection">The connection that owns the lock.</param>
+    /// <param name="tenantId">The locked tenant.</param>
+    /// <returns>A task that completes when the release was attempted (any failure is ignored: the connection is disposed next and ends the session).</returns>
+    /// <remarks>Steps: 1. Run sp_releaseapplock for the tenant's resource with Session ownership. 2. Swallow any SqlException or InvalidOperationException.</remarks>
+    private static async Task TryReleaseLockAsync(SqlConnection connection, Guid tenantId)
+    {
+        try
+        {
+            await using var release = connection.CreateCommand();
+            release.CommandText = "EXEC sp_releaseapplock @Resource = @Resource, @LockOwner = N'Session';";
+            release.Parameters.AddWithValue("@Resource", LockName(tenantId));
+            release.CommandTimeout = 30;
+            await release.ExecuteNonQueryAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SqlException or InvalidOperationException)
+        {
+            // The session ends with the (non-pooled) connection, which frees the lock anyway.
+        }
+    }
+
     /// <summary>Opens a connection to the test database (TestDatabase.cs decides which; AgentPlatformDev is refused there).</summary>
     /// <param name="cancellationToken">Cancels the open.</param>
+    /// <param name="extraSettings">Optional extra connection-string settings, each ending with a semicolon (the lock connection passes Pooling=false).</param>
     /// <returns>An open connection the caller disposes.</returns>
-    private static async Task<SqlConnection> OpenAsync(CancellationToken cancellationToken)
+    private static async Task<SqlConnection> OpenAsync(CancellationToken cancellationToken, string extraSettings = "")
     {
-        var connection = new SqlConnection(TestDatabase.ConnectionString());
+        var connection = new SqlConnection(TestDatabase.ConnectionString(extraSettings));
         try
         {
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
