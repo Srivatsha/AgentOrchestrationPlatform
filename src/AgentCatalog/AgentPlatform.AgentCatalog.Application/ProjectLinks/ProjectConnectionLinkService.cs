@@ -425,6 +425,19 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     }
 
     /// <inheritdoc/>
+    /// <remarks>Steps: take tenant and user from the validated principal; a caller without connectors.publish gets zero (no refusal: the count only drives a badge); otherwise count the tenant's Pending revisions the caller did not request.</remarks>
+    public async Task<int> CountPendingForMeAsync(CancellationToken cancellationToken, Guid? projectId = null)
+    {
+        var (tenantId, userId) = _guard.Current();
+        if (!await _guard.HoldsAsync(tenantId, userId, CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false))
+        {
+            return 0;
+        }
+
+        return await _store.CountPendingExcludingRequesterAsync(tenantId, userId, cancellationToken, projectId).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// Steps:
     /// 1. Require connectors.publish; validate the comment (400 COMMENT_INVALID). The revision must exist (404) and be Pending (409 ALREADY_DECIDED).

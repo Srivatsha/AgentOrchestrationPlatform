@@ -76,7 +76,7 @@ public sealed class InProcessApprovalTaskServiceTests
 
         public List<string> Calls { get; } = new();
 
-        public Task<HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskSummary>> GetPendingForAssigneePageAsync(HitlIds.UserId userId, int page, int pageSize)
+        public Task<HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskSummary>> GetPendingForAssigneePageAsync(HitlIds.UserId userId, int page, int pageSize, HitlModels.ApprovalListFilter? filter = null)
         {
             Calls.Add("PendingPage");
             PendingFor = userId;
@@ -87,14 +87,20 @@ public sealed class InProcessApprovalTaskServiceTests
             return Task.FromResult(new HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskSummary>(rows, Pending.Count));
         }
 
-        public Task<HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskSummary>> GetPendingTeamPageAsync(HitlIds.UserId userId, int page, int pageSize)
+        public Task<int> CountPendingForAssigneeAsync(HitlIds.UserId userId, HitlModels.ApprovalListFilter? filter = null) => Task.FromResult(Pending.Count);
+
+        public Task<HitlModels.ApprovalDecisionStats> GetDecisionStatsAsync(HitlIds.UserId userId, HitlModels.ApprovalListFilter? filter) => Task.FromResult(new HitlModels.ApprovalDecisionStats(0, null));
+
+        public Task<int> CountPendingTeamAsync(HitlIds.UserId userId, HitlModels.ApprovalListFilter? filter = null) => Task.FromResult(Pending.Count);
+
+        public Task<HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskSummary>> GetPendingTeamPageAsync(HitlIds.UserId userId, int page, int pageSize, HitlModels.ApprovalListFilter? filter = null)
         {
             Calls.Add("TeamPage");
             PendingFor = userId;
             return Task.FromResult(new HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskSummary>(Array.Empty<HitlModels.ApprovalTaskSummary>(), 0));
         }
 
-        public Task<HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskDetail>> GetClosedVisibleToPageAsync(HitlIds.UserId userId, int page, int pageSize)
+        public Task<HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskDetail>> GetClosedVisibleToPageAsync(HitlIds.UserId userId, int page, int pageSize, HitlModels.ApprovalListFilter? filter = null)
         {
             Calls.Add("ClosedPage");
             var rows = Closed

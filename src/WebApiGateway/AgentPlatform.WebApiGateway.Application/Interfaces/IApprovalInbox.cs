@@ -96,8 +96,9 @@ public interface IApprovalInbox
     /// <param name="pageSize">Rows per page (already normalised to 1..100).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <param name="accessibleProjectIds">Defense-in-depth project filter for the enrichment (null = unrestricted).</param>
+    /// <param name="filter">Optional project, SLA and decided-since narrowing; null means none.</param>
     /// <returns>The enriched page and the total the caller may see.</returns>
-    Task<ApprovalTaskViewPage> ListPageAsync(TenantId tenantId, ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null);
+    Task<ApprovalTaskViewPage> ListPageAsync(TenantId tenantId, ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null, ApprovalListFilterSpec? filter = null);
 
     /// <summary>Reads one task with its decision context.</summary>
     /// <param name="tenantId">The caller's tenant.</param>

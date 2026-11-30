@@ -19,6 +19,7 @@
  * Updated 2026-11-18 (owner: make the rotation badge stand out): Admins see an amber dot (red when a key refresh was
  * refused) on Configure > Models whenever secret health needs attention, from the same useSecretHealth read as the badge,
  * so it is noticed from any page, including with the sidebar collapsed.
+ * Updated 2026-11-29 (approval counts, owner): the shell mounts `ApprovalCountsProvider` (one shared read, 30 s refresh) and the Approvals nav item carries one badge with the total waiting for the user (Inbox plus Project links), with the accessible name "Approvals, 3 waiting"; hidden at zero.
  * Updated 2026-11-25 (build-canvas-connectors, pass C): while the shared focus flag (`useFocusMode`, set by Workflow Studio) is on, the application header and left nav are not rendered.
  */
 import { useState, type ReactNode } from 'react';
@@ -33,6 +34,7 @@ import { visibleNavGroups } from './navVisibility';
 import { IconChevronsLeft } from '@/shared/ui/icons';
 import { useSecretHealth } from '@/features/admin/secretHealth/useSecretHealth';
 import { useFocusMode } from '@/shared/hooks/useFocusMode';
+import { ApprovalCountsProvider, useApprovalCounts } from '@/features/approvals/counts/ApprovalCountsProvider';
 
 const SIDEBAR_COLLAPSED_KEY = 'console.sidebarCollapsed';
 
@@ -102,12 +104,19 @@ interface NavAttention {
   readonly label: string;
 }
 
-/** One left-nav link, active-state-aware, with an icon, (when expanded) a label, and an optional attention dot. */
-function NavItem({ to, label, icon, collapsed, attention }: { to: string; label: string; icon: ReactNode; collapsed: boolean; attention?: NavAttention }) {
+/** A number waiting on a nav target: the badge's count and the accessible name that replaces the plain label ("Approvals, 3 waiting"). */
+interface NavBadge {
+  readonly count: number;
+  readonly label: string;
+}
+
+/** One left-nav link, active-state-aware, with an icon, (when expanded) a label, an optional attention dot and an optional count badge. */
+function NavItem({ to, label, icon, collapsed, attention, badge }: { to: string; label: string; icon: ReactNode; collapsed: boolean; attention?: NavAttention; badge?: NavBadge }) {
   return (
     <NavLink
       to={to}
       title={collapsed ? label : undefined}
+      aria-label={badge ? badge.label : undefined}
       className={({ isActive }) =>
         `group flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-nav-item font-medium transition-colors ${
           isActive
@@ -124,8 +133,18 @@ function NavItem({ to, label, icon, collapsed, attention }: { to: string; label:
         {attention && collapsed && (
           <span aria-hidden="true" className={`absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full ring-2 ring-surface ${attention.tone === 'danger' ? 'bg-danger' : 'bg-warning'}`} />
         )}
+        {badge && collapsed && (
+          <span aria-hidden="true" data-testid="nav-badge" className="absolute -right-2 -top-2 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] font-semibold leading-4 text-accent-ink ring-2 ring-surface">
+            {badge.count > 99 ? '99+' : badge.count}
+          </span>
+        )}
       </span>
       {!collapsed && <span className="truncate">{label}</span>}
+      {badge && !collapsed && (
+        <span aria-hidden="true" data-testid="nav-badge" className="ml-auto min-w-5 flex-none rounded-full bg-accent px-1.5 text-center text-xs font-semibold leading-5 text-accent-ink">
+          {badge.count > 99 ? '99+' : badge.count}
+        </span>
+      )}
       {attention && !collapsed && (
         <span aria-hidden="true" className={`ml-auto h-2.5 w-2.5 flex-none rounded-full ${attention.tone === 'danger' ? 'bg-danger' : 'bg-warning'}`} />
       )}
@@ -153,8 +172,20 @@ function NavGroup({ label, collapsed, children }: { label: string; collapsed: bo
   );
 }
 
-/** Renders the authenticated shell around whatever route is active (`<Outlet />`). */
+/** Renders the authenticated shell around whatever route is active (`<Outlet />`), with the shared approval counts available to the nav and the pages. */
 export function AppShell() {
+  return (
+    <ApprovalCountsProvider>
+      <AppShellFrame />
+    </ApprovalCountsProvider>
+  );
+}
+
+/** The shell's header, nav, page outlet and footer (inside the approval counts provider). */
+function AppShellFrame() {
+  const approvalCounts = useApprovalCounts().counts;
+  const waiting = approvalCounts?.total ?? 0;
+  const approvalsBadge: NavBadge | undefined = waiting > 0 ? { count: waiting, label: `Approvals, ${waiting} waiting` } : undefined;
   const { permissions } = useAuth();
   const location = useLocation();
   const scope = currentProjectScope(location.pathname, location.search);
@@ -223,7 +254,7 @@ export function AppShell() {
             {visibleNavGroups(NAV_GROUPS, permissions.status === 'ready' ? permissions.codes : undefined).map((group) => (
               <NavGroup key={group.key} label={group.label} collapsed={collapsed}>
                 {group.items.map((item) => (
-                  <NavItem key={item.to} to={scopedNavTarget(item.to, item.scoped, scope)} label={item.label} icon={item.icon(18)} collapsed={collapsed} attention={item.to === '/models' ? modelsAttention : undefined} />
+                  <NavItem key={item.to} to={scopedNavTarget(item.to, item.scoped, scope)} label={item.label} icon={item.icon(18)} collapsed={collapsed} attention={item.to === '/models' ? modelsAttention : undefined} badge={item.to === '/approvals' ? approvalsBadge : undefined} />
                 ))}
               </NavGroup>
             ))}

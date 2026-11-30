@@ -56,7 +56,7 @@ export interface ApprovalTaskListProps {
  * @returns The table (or the empty state) plus the open decision dialog, if any.
  * @remarks
  * Steps:
- * 1. Show "No pending approvals." when the list is empty.
+ * 1. Show "Your inbox is empty. Nothing is waiting for you." (or the team wording) when the list is empty.
  * 2. One row per task; the Review button is disabled once the task is no longer pending.
  * 3. On dialog close, tell the page when the task was decided so it can reload the list.
  */
@@ -67,7 +67,7 @@ export function ApprovalTaskList({ tasks, paging, outcomes, onResolve, onDecided
   const openTask = tasks.find((t) => t.taskId === openTaskId) ?? null;
 
   if (tasks.length === 0) {
-    return <p className="text-ink-soft text-sm p-4">{teamMode ? 'No pending approvals for your team.' : 'No pending approvals.'}</p>;
+    return <p className="text-ink-soft text-sm p-4">{teamMode ? 'No pending approvals for your team.' : 'Your inbox is empty. Nothing is waiting for you.'}</p>;
   }
 
   /** Closes the dialog, reloading the list first when the open task was decided or already handled. */

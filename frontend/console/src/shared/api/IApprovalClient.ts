@@ -5,7 +5,7 @@
  * `IWorkflowRunReadClient` (ISP) because a run-detail-only view has no business importing
  * approval-resolution capability.
  */
-import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, Paged } from './types';
+import type { ApprovalCounts, ApprovalListFilter, ApprovalSummary, ApprovalDecision, ApprovalTask, ApprovalTaskDetail, Paged } from './types';
 
 /** Which pending list to read: the caller's own tasks, or the whole team's. */
 export type ApprovalScope = 'mine' | 'team';
@@ -23,10 +23,11 @@ export interface IApprovalClient {
    * Lists ONE page of the pending tasks the caller may resolve (the server pages the list; nothing else is loaded).
    * @param page The 1-based page.
    * @param pageSize Rows per page (25, 50 or 100).
+   * @param filter Optional project and SLA narrowing (the same filter the summary cards count with).
    * @param scope `mine` (default: what the caller may resolve) or `team` (pending tasks of every workflow in projects the caller can reach, plus the caller's own; the server allows it only for pending).
    * @returns The page's tasks and the total the caller may see.
    */
-  listPendingTasksPage(page: number, pageSize: number, scope?: ApprovalScope): Promise<Paged<ApprovalTask>>;
+  listPendingTasksPage(page: number, pageSize: number, scope?: ApprovalScope, filter?: ApprovalListFilter): Promise<Paged<ApprovalTask>>;
 
   /**
    * Resolves a pending approval, which raises the external event the paused Durable Task
@@ -56,9 +57,24 @@ export interface IApprovalClient {
    * Lists ONE page of closed tasks, newest first (the server pages the list; nothing else is loaded).
    * @param page The 1-based page.
    * @param pageSize Rows per page (25, 50 or 100).
+   * @param filter Optional project and decided-since narrowing ("completed this week").
    * @returns The page's tasks and the total the caller may see.
    */
-  listResolvedTasksPage(page: number, pageSize: number): Promise<Paged<ApprovalTask>>;
+  listResolvedTasksPage(page: number, pageSize: number, filter?: ApprovalListFilter): Promise<Paged<ApprovalTask>>;
+
+  /**
+   * Reads how many items are waiting for the signed-in user on each approvals tab (`GET /api/v1/approvals/counts`): one cheap read, never the items.
+   * @returns The counts; `total` is what the left-menu badge shows.
+   */
+  getCounts(): Promise<ApprovalCounts>;
+
+  /**
+   * Reads the Approvals summary for one project or all projects (`GET /api/v1/approvals/summary`): tab counts, overdue and due-soon, and what was decided since the week start with its average time.
+   * @param projectId The project, or null for all projects (the server answers 404 for one the caller cannot reach).
+   * @param since The start of the user's week (their local Monday 00:00); sent as a UTC instant.
+   * @returns The summary.
+   */
+  getSummary(projectId: string | null, since: Date): Promise<ApprovalSummary>;
 
   /**
    * Reads one task with the context a decision needs.

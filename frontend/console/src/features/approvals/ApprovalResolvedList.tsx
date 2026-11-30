@@ -22,11 +22,11 @@ export interface ApprovalResolvedListProps {
 /**
  * Renders the resolved-approvals table.
  * @param props The closed tasks of the current page, newest first, and the Pager state.
- * @returns The table, or "No resolved approvals yet." when there are none.
+ * @returns The table, or "No completed approvals yet." when there are none.
  */
 export function ApprovalResolvedList({ tasks, paging }: ApprovalResolvedListProps) {
   if (tasks.length === 0) {
-    return <p className="text-ink-soft text-sm p-4">No resolved approvals yet.</p>;
+    return <p className="text-ink-soft text-sm p-4">No completed approvals yet.</p>;
   }
 
   return (

@@ -1,7 +1,7 @@
 /**
  * File: ProjectLinksApprovalsTab.test.tsx
  * Added 2026-11-26 (build-project-connections A8). Tests of Approvals > Project links with the link client faked: the tab exists only for a person
- * who holds connectors.publish (and `?view=links` without it falls back to Waiting for me), it lists the pending requests with the requester and
+ * who holds connectors.publish (and `?view=links` without it falls back to Inbox), it lists the pending requests with the requester and
  * marks the caller's own, Review opens the approval panel (own request: Approve off with the plain sentence), and a decision reloads the list.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { ClientProvider } from '@/shared/api/ClientProvider';
 import { PERMISSIONS } from '@/features/auth/permissions';
 import { AuthContextTestHarness } from '@/features/auth/testHarness';
-import { FakeApprovalClient } from '@/shared/test/fakeClients';
+import { FakeApprovalClient, FakeProjectClient } from '@/shared/test/fakeClients';
 import { LINK_REV_PENDING, fakeLinksClient, pendingLink, revisionView } from '@/shared/test/projectLinksFixtures';
 import { ApprovalInboxPage } from './ApprovalInboxPage';
 
@@ -20,7 +20,7 @@ const SESSION = { userId: 'u-1', tenantId: 't-1', expiresAtUtc: new Date('2099-0
 function renderInbox(entry: string, permissions: readonly string[], links = fakeLinksClient()) {
   render(
     <AuthContextTestHarness session={SESSION} permissions={permissions}>
-      <ClientProvider clients={{ approvalClient: new FakeApprovalClient([]), projectLinksClient: links }}>
+      <ClientProvider clients={{ approvalClient: new FakeApprovalClient([]), projectClient: new FakeProjectClient(), projectLinksClient: links }}>
         <MemoryRouter initialEntries={[entry]}>
           <ApprovalInboxPage />
         </MemoryRouter>
@@ -33,7 +33,7 @@ function renderInbox(entry: string, permissions: readonly string[], links = fake
 describe('Approvals > Project links tab', () => {
   it('is offered only to connectors.publish holders', async () => {
     renderInbox('/approvals', [PERMISSIONS.approvalsResolve]);
-    await screen.findByRole('tab', { name: 'Waiting for me' });
+    await screen.findByRole('tab', { name: 'Inbox' });
     expect(screen.queryByRole('tab', { name: 'Project links' })).toBeNull();
   });
 
@@ -49,9 +49,9 @@ describe('Approvals > Project links tab', () => {
     expect(links.listPending).toHaveBeenCalled();
   });
 
-  it('falls back to Waiting for me when ?view=links is opened without the permission, and never asks for the list', async () => {
+  it('falls back to Inbox when ?view=links is opened without the permission, and never asks for the list', async () => {
     const links = renderInbox('/approvals?view=links', [PERMISSIONS.approvalsResolve]);
-    await screen.findByRole('tab', { name: 'Waiting for me', selected: true });
+    await screen.findByRole('tab', { name: 'Inbox', selected: true });
     expect(screen.queryByTestId('links-tab')).toBeNull();
     expect(links.listPending).not.toHaveBeenCalled();
   });

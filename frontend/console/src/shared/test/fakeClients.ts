@@ -17,7 +17,7 @@ import type { IPersonaClient, Persona } from '@/shared/api/IPersonaClient';
 import type { AdminUser, DirectoryMember, IAdminUsersClient, PersonaHolders } from '@/shared/api/IAdminUsersClient';
 import type { DashboardDaily, DashboardSummary, IDashboardClient, ProjectMetricsSummary } from '@/shared/api/IDashboardClient';
 import type { IWorkflowRunReadClient } from '@/shared/api/IWorkflowRunReadClient';
-import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, RunDetail, RunSummaryPage, Paged } from '@/shared/api/types';
+import type { ApprovalCounts, ApprovalListFilter, ApprovalSummary, ApprovalDecision, ApprovalTask, ApprovalTaskDetail, RunDetail, RunSummaryPage, Paged } from '@/shared/api/types';
 
 /** A configurable fake `IWorkflowRunReadClient` for tests. */
 export class FakeWorkflowRunReadClient implements IWorkflowRunReadClient {
@@ -59,12 +59,16 @@ export class FakeWorkflowRunReadClient implements IWorkflowRunReadClient {
 /** Optional scripted behaviour for `FakeApprovalClient`: closed tasks, per-task details, and failures. */
 export interface FakeApprovalOptions {
   resolved?: ApprovalTask[];
+  /** The summary's projectId argument is recorded in `summaryCalls`; this scripts a 404 for it (an unreachable project). */
+  summaryError?: Error;
   /** The team-scope pending list (`scope=team`); defaults to the pending tasks. */
   team?: ApprovalTask[];
   details?: Record<string, ApprovalTaskDetail>;
   pendingError?: Error;
   resolvedError?: Error;
   detailError?: Error;
+  /** The links count `getCounts` reports (default 0); inbox and team come from the pending and team lists. */
+  links?: number;
 }
 
 /** A configurable fake `IApprovalClient` for tests, recording every `resolve` call it receives
@@ -111,8 +115,14 @@ export class FakeApprovalClient implements IApprovalClient {
   public readonly pageCalls: { list: 'pending' | 'resolved' | 'team'; page: number; pageSize: number }[] = [];
 
   /** @returns One slice of the pending `tasks` (page and size as asked) and the full count; throws `options.pendingError` when set. */
-  async listPendingTasksPage(page: number, pageSize: number, scope: 'mine' | 'team' = 'mine'): Promise<Paged<ApprovalTask>> {
+  async listPendingTasksPage(page: number, pageSize: number, scope: 'mine' | 'team' = 'mine', filter?: ApprovalListFilter): Promise<Paged<ApprovalTask>> {
     this.pageCalls.push({ list: scope === 'team' ? 'team' : 'pending', page, pageSize });
+    this.filterCalls.push({ list: scope === 'team' ? 'team' : 'pending', filter });
+    if (filter?.sla) {
+      const now = Date.now();
+      const all = this.tasks.filter((t) => (filter.sla === 'overdue' ? t.slaDueAt.getTime() < now : t.slaDueAt.getTime() >= now && t.slaDueAt.getTime() < now + 24 * 3_600_000));
+      return { items: all.slice((page - 1) * pageSize, page * pageSize), totalCount: all.length };
+    }
     if (this.options.pendingError) throw this.options.pendingError;
     if (scope === 'team') {
       const team = this.options.team ?? this.tasks;
@@ -121,11 +131,47 @@ export class FakeApprovalClient implements IApprovalClient {
     return { items: this.tasks.slice((page - 1) * pageSize, page * pageSize), totalCount: this.tasks.length };
   }
 
+  /** Every `getCounts` call so far (the page and the nav poll it). */
+  public countCalls = 0;
+
+  /** Every `getSummary` call: the project asked for (null = all) and the window start. */
+  public readonly summaryCalls: { projectId: string | null; since: Date }[] = [];
+
+  /** Every list filter passed to the paged list calls, in call order (undefined when none). */
+  public readonly filterCalls: { list: 'pending' | 'team' | 'resolved'; filter: ApprovalListFilter | undefined }[] = [];
+
+  /** @returns A summary computed from the fake's own lists: overdue and due-soon from the pending tasks' SLA, completed from `options.resolved` decided since the window; throws `options.summaryError` when set. */
+  async getSummary(projectId: string | null, since: Date): Promise<ApprovalSummary> {
+    this.summaryCalls.push({ projectId, since });
+    if (this.options.summaryError) throw this.options.summaryError;
+    const now = Date.now();
+    const pending = this.tasks.filter((t) => t.status === 'Pending');
+    const team = (this.options.team ?? this.tasks).filter((t) => t.status === 'Pending');
+    const overdue = pending.filter((t) => t.slaDueAt.getTime() < now).length;
+    const dueSoon = pending.filter((t) => t.slaDueAt.getTime() >= now && t.slaDueAt.getTime() < now + 24 * 3_600_000).length;
+    const done = (this.options.resolved ?? []).filter((t) => t.status === 'Resolved' && t.resolvedAt && t.resolvedAt.getTime() >= since.getTime());
+    const avg = done.length === 0 ? null : done.reduce((sum, t) => sum + (t.resolvedAt!.getTime() - t.createdAt.getTime()) / 1000, 0) / done.length;
+    const links = this.options.links ?? 0;
+    return { inbox: pending.length, team: team.length, links, total: pending.length + links, overdue, dueSoon, completedCount: done.length, averageDecisionSeconds: avg };
+  }
+
+  /** @returns Counts computed from the fake's own lists: inbox is the pending tasks, team the team list, links `options.links`; throws `options.pendingError` when set. */
+  async getCounts(): Promise<ApprovalCounts> {
+    this.countCalls += 1;
+    if (this.options.pendingError) throw this.options.pendingError;
+    const inbox = this.tasks.filter((t) => t.status === 'Pending').length;
+    const team = (this.options.team ?? this.tasks).filter((t) => t.status === 'Pending').length;
+    const links = this.options.links ?? 0;
+    return { inbox, team, links, total: inbox + links };
+  }
+
   /** @returns One slice of `options.resolved` (page and size as asked) and the full count; throws `options.resolvedError` when set. */
-  async listResolvedTasksPage(page: number, pageSize: number): Promise<Paged<ApprovalTask>> {
+  async listResolvedTasksPage(page: number, pageSize: number, filter?: ApprovalListFilter): Promise<Paged<ApprovalTask>> {
     this.pageCalls.push({ list: 'resolved', page, pageSize });
+    this.filterCalls.push({ list: 'resolved', filter });
     if (this.options.resolvedError) throw this.options.resolvedError;
-    const all = this.options.resolved ?? [];
+    const since = filter?.since ? new Date(filter.since).getTime() : null;
+    const all = (this.options.resolved ?? []).filter((t) => since === null || (t.status === 'Resolved' && t.resolvedAt !== null && t.resolvedAt.getTime() >= since));
     return { items: all.slice((page - 1) * pageSize, page * pageSize), totalCount: all.length };
   }
 

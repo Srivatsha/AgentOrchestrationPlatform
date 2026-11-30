@@ -14,6 +14,7 @@
  * Updated 2026-11-20 (owner redesign): an `underline` variant (attached to a bottom rule, brand underline on the selected tab), now the default.
  * Updated 2026-11-20 (polish, revision 1): a `panelClassName` prop so a host can make the panel a bounded flex column.
  * Updated 2026-11-08 (build-console-design-system review): onKeyDown and tabId have doc comments.
+ * Updated 2026-11-29 (approval counts): an optional `countLabel` gives the count words for screen readers ("2 waiting"); the visible number is then hidden from them so the tab reads "Inbox, 2 waiting".
  */
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -28,6 +29,8 @@ export interface TabDef {
   icon?: ReactNode;
   /** Optional count or badge shown after the label. */
   count?: number | string;
+  /** Words for the count, read after the label by screen readers (for example "2 waiting"). When set, the visible number is hidden from them. */
+  countLabel?: string;
   /** Disabled tabs are skipped by the arrow keys and cannot be selected. */
   disabled?: boolean;
 }
@@ -188,7 +191,12 @@ function TabsView({
             >
               {t.icon && <span aria-hidden="true">{t.icon}</span>}
               {t.label}
-              {t.count !== undefined && <span className="rounded-full bg-surface-2 px-1.5 text-xs text-ink-soft">{t.count}</span>}
+              {t.count !== undefined && (
+                <span className="rounded-full bg-surface-2 px-1.5 text-xs text-ink-soft" aria-hidden={t.countLabel ? true : undefined} data-testid={`tab-count-${t.id}`}>
+                  {t.count}
+                </span>
+              )}
+              {t.count !== undefined && t.countLabel && <span className="sr-only">{`, ${t.countLabel}`}</span>}
             </button>
           );
         })}

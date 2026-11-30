@@ -338,7 +338,7 @@ public sealed class FakeApprovalTaskService : IApprovalTaskService
     public List<(ApprovalListState State, int Page, int PageSize)> PageRequests { get; } = new();
 
     /// <summary>Returns one slice of the scripted ids for the requested state, with the full count as the total.</summary>
-    public Task<ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default)
+    public Task<ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, ApprovalListFilterSpec? filter = null)
     {
         PageRequests.Add((state, page, pageSize));
         var all = state == ApprovalListState.Pending ? PendingIds : ClosedIds;
@@ -398,7 +398,7 @@ public sealed class FakeApprovalInbox : IApprovalInbox
     public int UnpagedCalls { get; private set; }
 
     /// <inheritdoc />
-    public Task<ApprovalTaskViewPage> ListPageAsync(TenantId tenantId, ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
+    public Task<ApprovalTaskViewPage> ListPageAsync(TenantId tenantId, ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default, IReadOnlyCollection<Guid>? accessibleProjectIds = null, ApprovalListFilterSpec? filter = null)
     {
         LastTenantId = tenantId;
         LastState = state;

@@ -15,7 +15,7 @@ import { OUTSIDE_PROJECT_LABEL, changeKindWords, describeLinkFailure, loginWords
 
 /**
  * The pending project link requests.
- * @param props `refreshToken` changes when the page's Refresh is used.
+ * @param props `refreshToken` changes when the page's Refresh is used; `onDecided` (optional) tells the page a decision was recorded so it can read the counts again; `projectId` (optional) keeps only the requests of that project (the page's Project filter).
  * @returns A table of the requests, an empty note, or a worded failure; plus the approval panel when one is opened.
  * @remarks
  * Steps:
@@ -23,7 +23,7 @@ import { OUTSIDE_PROJECT_LABEL, changeKindWords, describeLinkFailure, loginWords
  * 2. Show each request: project, connection, what changed, the login, who asked and when; mark the caller's own.
  * 3. Review opens the approval panel for that revision; after a decision the panel closes, a sentence says what happened and the list reloads.
  */
-export function ProjectLinksApprovalsTab({ refreshToken }: { refreshToken: number }) {
+export function ProjectLinksApprovalsTab({ refreshToken, onDecided, projectId = null }: { refreshToken: number; onDecided?(): void; projectId?: string | null }) {
   const { projectLinksClient } = useClients();
   const [items, setItems] = useState<PendingLink[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +37,7 @@ export function ProjectLinksApprovalsTab({ refreshToken }: { refreshToken: numbe
     projectLinksClient
       .listPending()
       .then((list) => {
-        if (!cancelled) setItems(list);
+        if (!cancelled) setItems(projectId ? list.filter((p) => p.project?.id === projectId) : list);
       })
       .catch((e: unknown) => {
         if (!cancelled) {
@@ -48,7 +48,7 @@ export function ProjectLinksApprovalsTab({ refreshToken }: { refreshToken: numbe
     return () => {
       cancelled = true;
     };
-  }, [projectLinksClient, refreshToken, reload]);
+  }, [projectLinksClient, refreshToken, reload, projectId]);
 
   return (
     <section aria-label="Project links" className="flex flex-col gap-3" data-testid="links-tab">
@@ -108,6 +108,7 @@ export function ProjectLinksApprovalsTab({ refreshToken }: { refreshToken: numbe
             setReviewing(null);
             setNotice(m);
             setReload((n) => n + 1);
+            onDecided?.();
           }}
         />
       )}

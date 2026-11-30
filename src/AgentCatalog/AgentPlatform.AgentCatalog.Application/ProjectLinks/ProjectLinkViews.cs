@@ -275,6 +275,9 @@ public interface IProjectConnectionLinkService
     /// <summary>The tenant's Pending revisions (connectors.publish).</summary>
     Task<IReadOnlyList<LinkPendingView>> ListPendingAsync(CancellationToken cancellationToken);
 
+    /// <summary>How many Pending revisions the caller could decide: zero without connectors.publish, otherwise the tenant's Pending revisions the caller did not request themselves (approval counts).</summary>
+    Task<int> CountPendingForMeAsync(CancellationToken cancellationToken, Guid? projectId = null);
+
     /// <summary>Slice L3: requests a write-rights check of a link revision's own login (connectors.publish); the Runner connects with that login and reads rights only.</summary>
     Task<LinkLoginCheckAccepted> RequestLoginCheckAsync(Guid revisionId, CancellationToken cancellationToken);
 

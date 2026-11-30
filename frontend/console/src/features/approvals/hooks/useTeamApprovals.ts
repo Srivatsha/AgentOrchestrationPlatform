@@ -9,7 +9,7 @@
 import { useEffect, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import type { ApiError } from '@/shared/api/errors';
-import type { ApprovalTask } from '@/shared/api/types';
+import type { ApprovalListFilter, ApprovalTask } from '@/shared/api/types';
 import type { Paging } from '@/shared/ui/Pager';
 import { usePagedQuery } from '@/shared/hooks/usePagedQuery';
 
@@ -29,6 +29,7 @@ export interface UseTeamApprovalsResult {
 /**
  * Loads the team page and the caller's own task ids.
  * @param enabled True only while the Team view is open (nothing is requested otherwise).
+ * @param filter Optional project narrowing for the team page; changing it returns the list to page 1.
  * @returns The page rows, Pager state, the resolvable id set, loading and error state, and refresh.
  * @remarks
  * Steps:
@@ -36,10 +37,11 @@ export interface UseTeamApprovalsResult {
  * 2. Load the caller's own pending tasks once per open (and per refresh) and keep their ids; a failure leaves the set null,
  *    so every row stays read-only rather than offering an action that may 404.
  */
-export function useTeamApprovals(enabled: boolean): UseTeamApprovalsResult {
+export function useTeamApprovals(enabled: boolean, filter?: ApprovalListFilter): UseTeamApprovalsResult {
   const { approvalClient } = useClients();
-  const query = usePagedQuery<ApprovalTask>((page, pageSize) => approvalClient.listPendingTasksPage(page, pageSize, 'team'), [approvalClient], {
+  const query = usePagedQuery<ApprovalTask>((page, pageSize) => approvalClient.listPendingTasksPage(page, pageSize, 'team', filter), [approvalClient, JSON.stringify(filter ?? null)], {
     enabled,
+    resetKey: JSON.stringify(filter ?? null),
     paramPrefix: 'team-',
     failureMessage: 'Failed to load team approvals.',
   });

@@ -298,6 +298,47 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         Assert.Equal("Pending", await TextAsync("SELECT Status FROM connectors.ProjectConnectionLinkRevisions WHERE RevisionId = @R;", ("@R", revision)));
     }
 
+    // ------------------------------------------------------------------ approval tab counts
+
+    /// <summary>GET /api/v1/approvals/counts: the links count is the Pending requests the caller did not make and equals the pending list's entries that are not isOwnRequest.</summary>
+    [Fact]
+    public async Task ApprovalCounts_LinksCount_ExcludesOwnRequests_AndMatchesTheList()
+    {
+        var s = await SeedAsync();
+        using var owner = await As(s, "Project Owner");
+        using var admin = await As(s, "Admin");
+        using var approver = await As(s, "Approver");
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(Links, CreateBody(s))).StatusCode);
+        var adminMade = await admin.PostAsJsonAsync(Links, new { connectionId = s.Connection, projectId = (Guid?)null, credentialAssetId = s.OtherAsset, dataScope = "all", operations = Array.Empty<string>() });
+        Assert.Equal(HttpStatusCode.Created, adminMade.StatusCode);
+
+        async Task<(int Links, int Total)> CountsOf(HttpClient client)
+        {
+            var j = await JsonOf(await client.GetAsync("/api/v1/approvals/counts"));
+            return (j.GetProperty("links").GetInt32(), j.GetProperty("total").GetInt32());
+        }
+
+        // The Approver made neither request: both count, and the list holds the same two entries (none is theirs).
+        var forApprover = await JsonOf(await approver.GetAsync($"{Links}/pending"));
+        Assert.Equal(2, forApprover.GetArrayLength());
+        Assert.Equal(2, forApprover.EnumerateArray().Count(e => !e.GetProperty("isOwnRequest").GetBoolean()));
+        Assert.Equal((2, 2), await CountsOf(approver));
+
+        // The Admin made one of the two: the list shows both, the count leaves their own out.
+        var forAdmin = await JsonOf(await admin.GetAsync($"{Links}/pending"));
+        Assert.Equal(2, forAdmin.GetArrayLength());
+        Assert.Equal(1, forAdmin.EnumerateArray().Count(e => !e.GetProperty("isOwnRequest").GetBoolean()));
+        Assert.Equal(1, (await CountsOf(admin)).Links);
+
+        // The summary narrows the links count to one project: the Admin sees the owner's project request (their own, outside any project, is left out); a project the caller cannot reach is a 404.
+        var since = Uri.EscapeDataString(DateTime.UtcNow.AddDays(-1).ToString("O"));
+        var inProject = await JsonOf(await admin.GetAsync($"/api/v1/approvals/summary?projectId={s.Project}&since={since}"));
+        Assert.Equal(1, inProject.GetProperty("links").GetInt32());
+        var everywhere = await JsonOf(await admin.GetAsync($"/api/v1/approvals/summary?since={since}"));
+        Assert.Equal(1, everywhere.GetProperty("links").GetInt32()); // the Admin's own request is left out
+        Assert.Equal(HttpStatusCode.NotFound, (await approver.GetAsync($"/api/v1/approvals/summary?projectId={Guid.NewGuid()}&since={since}")).StatusCode);
+    }
+
     // ------------------------------------------------------------------ lifecycle, shapes and audit rows
 
     /// <summary>The whole lifecycle over HTTP, the exact JSON members, and one Granted audit row per change with the closed attributes and the project column.</summary>

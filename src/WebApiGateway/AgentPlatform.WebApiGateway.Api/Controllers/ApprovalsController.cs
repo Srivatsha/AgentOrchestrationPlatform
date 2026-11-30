@@ -65,7 +65,10 @@ public sealed class ApprovalsController : ControllerBase
     /// <param name="page">1-based page (default 1).</param>
     /// <param name="pageSize">Rows per page, 1 to 100 (default 25).</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>200 with <c>{ items, totalCount, page, pageSize }</c>; 400 for an unknown state; 503 when the Approvals service is unreachable.</returns>
+    /// <param name="projectId">Optional: only tasks of this project (404 when the caller cannot reach it).</param>
+    /// <param name="sla">Optional, pending lists: <c>overdue</c> or <c>due24h</c>.</param>
+    /// <param name="since">Optional, completed list: only tasks decided at or after this instant.</param>
+    /// <returns>200 with <c>{ items, totalCount, page, pageSize }</c>; 400 for an unknown state or a bad filter; 404 for an unreachable project; 503 when the Approvals service is unreachable.</returns>
     /// <remarks>
     /// Steps:
     /// 1. Ask the inbox for one page of the caller's visible tasks (project membership and the assignee rule are applied inside the Approvals query).
@@ -73,7 +76,7 @@ public sealed class ApprovalsController : ControllerBase
     /// </remarks>
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicyNames.CanResolveApproval)]
-    public async Task<IActionResult> List([FromQuery] string? state, [FromQuery] int limit = 50, [FromQuery] int? page = null, [FromQuery] int? pageSize = null, CancellationToken cancellationToken = default, [FromQuery] string? scope = null)
+    public async Task<IActionResult> List([FromQuery] string? state, [FromQuery] int limit = 50, [FromQuery] int? page = null, [FromQuery] int? pageSize = null, CancellationToken cancellationToken = default, [FromQuery] string? scope = null, [FromQuery] Guid? projectId = null, [FromQuery] string? sla = null, [FromQuery] string? since = null)
     {
         var teamScope = false;
         switch (scope?.ToLowerInvariant())
@@ -115,6 +118,25 @@ public sealed class ApprovalsController : ControllerBase
             listState = ApprovalListState.PendingTeam;
         }
 
+        // Optional narrowing (summary cards, owner 2026-11-29): one project, an SLA window (pending lists), a decided-since instant (completed list).
+        if (!ApprovalFilterParsing.TrySla(sla, out var slaWindow) || (slaWindow != ApprovalSlaWindow.None && listState == ApprovalListState.Closed))
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The sla filter must be 'overdue' or 'due24h' and applies to pending approvals only.");
+        }
+
+        if (!ApprovalFilterParsing.TrySince(since, out var decidedSince) || (decidedSince is not null && listState != ApprovalListState.Closed))
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The since filter must be a recent date and time and applies to completed approvals only.");
+        }
+
+        if (projectId is { } wanted && !await ProjectIsReachableAsync(wanted, cancellationToken).ConfigureAwait(false))
+        {
+            // A project the caller cannot reach answers exactly as a missing one does.
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "Project not found.");
+        }
+
+        var filter = projectId is null && slaWindow == ApprovalSlaWindow.None && decidedSince is null ? null : new ApprovalListFilterSpec(projectId, slaWindow, decidedSince);
+
         try
         {
             // The page is cut in the Approvals data query (scope and assignee rules first, then count and OFFSET/FETCH);
@@ -122,7 +144,7 @@ public sealed class ApprovalsController : ControllerBase
             _ = limit;
             var (number, size) = PagedResponse.Normalize(page, pageSize);
             var result = await _inbox.ListPageAsync(ResolveTenantId(), listState, number, size, cancellationToken,
-                await _projectAccess.GetListFilterAsync(cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+                await _projectAccess.GetListFilterAsync(cancellationToken).ConfigureAwait(false), filter).ConfigureAwait(false);
             var names = await ResolveProjectNamesAsync(result.Items.Select(t => t.ProjectId), cancellationToken).ConfigureAwait(false);
             return Ok(PagedResponse.From(result.Items.Select(t => ToResponse(t, names)).ToList(), result.TotalCount, number, size));
         }
@@ -222,6 +244,14 @@ public sealed class ApprovalsController : ControllerBase
             return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: ex.Message);
         }
     }
+
+    /// <summary>Whether a project id names a project the caller can reach (the one access policy decides; a missing project is unreachable too).</summary>
+    /// <param name="projectId">The project id from the request.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>True when the caller may use the project as a filter.</returns>
+    private async Task<bool> ProjectIsReachableAsync(Guid projectId, CancellationToken cancellationToken) =>
+        await _projectAccess.CanAccessAsync(projectId, cancellationToken).ConfigureAwait(false)
+        && await _projectReader.FindAsync(projectId).ConfigureAwait(false) is not null;
 
     /// <summary>Resolves the names of the projects the given tasks belong to, for the caller.</summary>
     /// <param name="projectIds">The tasks' project ids (nulls ignored).</param>
