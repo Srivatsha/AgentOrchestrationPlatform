@@ -103,8 +103,15 @@ public static class BindingResolver
     /// <param name="encode">The encoder applied to each inserted value, or null for none.</param>
     /// <param name="result">The resolved text on success.</param>
     /// <param name="error">An author-readable message on failure.</param>
+    /// <param name="cache">The parse cache of the enclosing resolution, or null to use one private to this call (disposed before returning).</param>
     /// <returns>True on success. Text without "{{" is returned unchanged.</returns>
-    public static bool TryResolveText(string text, BindingScope scope, Func<string, string>? encode, out string result, out string error)
+    /// <remarks>
+    /// Steps:
+    /// 1. Return unchanged text that has no binding; refuse text whose template does not parse.
+    /// 2. Use the caller's parse cache, or open one private to this call so each node output is parsed once however many references read it.
+    /// 3. Evaluate each reference against the cache, read its text out (before any disposal), and append it, encoded when asked.
+    /// </remarks>
+    public static bool TryResolveText(string text, BindingScope scope, Func<string, string>? encode, out string result, out string error, BindingParseCache? cache = null)
     {
         result = text;
         error = string.Empty;
@@ -119,6 +126,9 @@ public static class BindingResolver
             return false;
         }
 
+        using var owned = cache is null ? new BindingParseCache() : null;
+        cache ??= owned!;
+
         var builder = new StringBuilder();
         foreach (var segment in template.Segments)
         {
@@ -128,7 +138,7 @@ public static class BindingResolver
                 continue;
             }
 
-            if (!TryEvaluate(segment.Reference!, scope, out var value, out error))
+            if (!TryEvaluate(segment.Reference!, scope, cache, out var value, out error))
             {
                 return false;
             }
@@ -150,7 +160,13 @@ public static class BindingResolver
     /// <param name="scope">What bindings may read.</param>
     /// <param name="json">Raw JSON on success.</param>
     /// <param name="error">An author-readable message on failure.</param>
-    public static bool TryResolveJson(string text, BindingScope scope, out string json, out string error)
+    /// <param name="cache">The parse cache of the enclosing resolution, or null to use one private to this call.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. A value that is exactly one reference: evaluate it against the cache (own or the caller's) and return its raw JSON.
+    /// 2. Anything else: interpolate it as text (sharing the same cache) and return the text as a JSON string.
+    /// </remarks>
+    public static bool TryResolveJson(string text, BindingScope scope, out string json, out string error, BindingParseCache? cache = null)
     {
         json = "null";
         error = string.Empty;
@@ -159,7 +175,8 @@ public static class BindingResolver
             && BindingTemplate.TryParse(text.Trim(), out var template, out _)
             && template.IsSingleReference)
         {
-            if (!TryEvaluate(template.Segments[0].Reference!, scope, out var value, out error))
+            using var owned = cache is null ? new BindingParseCache() : null;
+            if (!TryEvaluate(template.Segments[0].Reference!, scope, cache ?? owned!, out var value, out error))
             {
                 return false;
             }
@@ -168,7 +185,7 @@ public static class BindingResolver
             return true;
         }
 
-        if (!TryResolveText(text, scope, out var resolved, out error))
+        if (!TryResolveText(text, scope, encode: null, out var resolved, out error, cache))
         {
             return false;
         }
@@ -178,10 +195,18 @@ public static class BindingResolver
     }
 
     /// <summary>
-    /// Evaluates one reference to a JSON element. The returned element is backed by a document that
-    /// is intentionally not disposed (its lifetime is a few statements and it is cloned).
+    /// Evaluates one reference to a JSON element. The returned element is backed by a document owned by
+    /// <paramref name="cache"/>: it stays valid until the cache is disposed, so the caller must read what it needs
+    /// (raw text, a string) before then. Every document is disposed with the cache; none is left to the finalizer.
     /// </summary>
-    internal static bool TryEvaluate(BindingReference reference, BindingScope scope, out JsonElement value, out string error, int maxValueBytes = MaxResolvedValueBytes)
+    /// <remarks>
+    /// Steps:
+    /// 1. Pick the root JSON for the reference (input, node output, asset value, loop item); refuse the cases that have none.
+    /// 2. Parse the root through the cache, so the same output is parsed once per resolution however many references read it.
+    /// 3. Walk the path; a JSON string met on the way is parsed through the cache too.
+    /// 4. Refuse null and over-size values; return the element.
+    /// </remarks>
+    internal static bool TryEvaluate(BindingReference reference, BindingScope scope, BindingParseCache cache, out JsonElement value, out string error, int maxValueBytes = MaxResolvedValueBytes)
     {
         value = default;
         error = string.Empty;
@@ -257,7 +282,7 @@ public static class BindingResolver
                     return false;
                 }
 
-                value = JsonDocument.Parse((reference.Root == BindingRoot.Index ? scope.Loop.Index : scope.Loop.Count).ToString(CultureInfo.InvariantCulture)).RootElement;
+                value = cache.ParseContent((reference.Root == BindingRoot.Index ? scope.Loop.Index : scope.Loop.Count).ToString(CultureInfo.InvariantCulture));
                 return true;
 
             default:
@@ -265,16 +290,8 @@ public static class BindingResolver
                 return false;
         }
 
-        JsonElement current;
-        try
-        {
-            current = JsonDocument.Parse(rootJson ?? "null").RootElement;
-        }
-        catch (JsonException)
-        {
-            // A non-JSON output (e.g. a plain string) can still be referenced as a whole.
-            current = JsonDocument.Parse(JsonSerializer.Serialize(rootJson)).RootElement;
-        }
+        // A non-JSON output (e.g. a plain string) can still be referenced as a whole: the cache wraps it as a JSON string.
+        var current = cache.ParseRoot(rootJson ?? "null");
 
         var walked = reference.Root switch
         {
@@ -290,7 +307,7 @@ public static class BindingResolver
             {
                 try
                 {
-                    current = JsonDocument.Parse(current.GetString() ?? string.Empty).RootElement;
+                    current = cache.ParseContent(current.GetString() ?? string.Empty);
                 }
                 catch (JsonException)
                 {

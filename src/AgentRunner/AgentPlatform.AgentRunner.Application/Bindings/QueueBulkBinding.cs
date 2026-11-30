@@ -106,6 +106,7 @@ public static class QueueBulkBinding
     /// <param name="scope">What bindings may read.</param>
     /// <param name="resolvedJson">The resolved array text on success (<c>[]</c> when none).</param>
     /// <param name="failedField">The field name when one field's value could not be resolved; null when the list itself is malformed (no name is safe to show).</param>
+    /// <param name="cache">The parse cache of the enclosing resolution, or null to use one private to this call.</param>
     /// <returns>True when the list is well formed and every value resolved.</returns>
     /// <remarks>
     /// Steps:
@@ -113,7 +114,7 @@ public static class QueueBulkBinding
     /// 2. A string value is resolved as JSON through the binding resolver (a single binding keeps its type); any other JSON value is a literal.
     /// 3. Write the entries in order. Type and size rules are NOT judged here (the executor does, with the queue service's field rules).
     /// </remarks>
-    public static bool TryResolveFields(string? listJson, BindingScope scope, out string resolvedJson, out string? failedField)
+    public static bool TryResolveFields(string? listJson, BindingScope scope, out string resolvedJson, out string? failedField, BindingParseCache? cache = null)
     {
         resolvedJson = "[]";
         failedField = null;
@@ -132,6 +133,8 @@ public static class QueueBulkBinding
             return false;
         }
 
+        using var owned = cache is null ? new BindingParseCache() : null;
+        cache ??= owned!;
         using (document)
         {
             if (document.RootElement.ValueKind != JsonValueKind.Array || document.RootElement.GetArrayLength() > MaxFields)
@@ -178,7 +181,7 @@ public static class QueueBulkBinding
                 JsonNode? node;
                 if (value.ValueKind == JsonValueKind.String)
                 {
-                    if (!BindingResolver.TryResolveJson(value.GetString()!, scope, out var json, out _))
+                    if (!BindingResolver.TryResolveJson(value.GetString()!, scope, out var json, out _, cache))
                     {
                         failedField = IsSafeName(name) ? name : null;
                         return false;
@@ -202,6 +205,7 @@ public static class QueueBulkBinding
     /// <summary>Evaluates a bulk step: the rows, then each row's content, reference and reporting fields.</summary>
     /// <param name="properties">The authored node properties (Rows, Content, Reference, ReportingFields, MaxRows).</param>
     /// <param name="scope">What bindings may read (the item of each row is bound on top of it).</param>
+    /// <param name="cache">The parse cache of the enclosing resolution, or null to use one private to this call; shared by every row, so a node output read by each row is parsed once.</param>
     /// <returns>The <c>BulkItemsResolved</c> JSON text: the items, or one refusal (see the file header). Never throws.</returns>
     /// <remarks>
     /// Steps:
@@ -213,15 +217,17 @@ public static class QueueBulkBinding
     ///    The first problem is a refusal naming the row position and the field or rule, never a value.
     /// 5. Refuse when the evaluated text passes <see cref="MaxResolvedBytes"/> (QUEUE_BULK_TOO_LARGE).
     /// </remarks>
-    public static string Resolve(IReadOnlyDictionary<string, string> properties, BindingScope scope)
+    public static string Resolve(IReadOnlyDictionary<string, string> properties, BindingScope scope, BindingParseCache? cache = null)
     {
+        using var owned = cache is null ? new BindingParseCache() : null;
+        cache ??= owned!;
         var max = MaxRowsCeiling;
         if (properties.TryGetValue("MaxRows", out var maxText) && int.TryParse(maxText?.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedMax) && parsedMax is >= 1 and <= MaxRowsCeiling)
         {
             max = parsedMax;
         }
 
-        if (!TryReadRows(properties, scope, out var rows))
+        if (!TryReadRows(properties, scope, cache, out var rows))
         {
             return Refusal(RowsMissing);
         }
@@ -260,7 +266,7 @@ public static class QueueBulkBinding
             }
 
             var rowScope = scope with { Loop = new LoopFrame(itemObject.ToJsonString(), i, rows.Count) };
-            if (!MappingEvaluator.TryEvaluate(content, rowScope, out var contentJson, out var contentError))
+            if (!MappingEvaluator.TryEvaluate(content, rowScope, out var contentJson, out var contentError, cache))
             {
                 return Refusal(RowInvalid, position, field: FieldFromMappingError(contentError), rule: "no_value");
             }
@@ -268,7 +274,7 @@ public static class QueueBulkBinding
             string? referenceText = null;
             if (!string.IsNullOrWhiteSpace(reference))
             {
-                if (!BindingResolver.TryResolveText(reference, rowScope, out var resolvedReference, out _))
+                if (!BindingResolver.TryResolveText(reference, rowScope, encode: null, out var resolvedReference, out _, cache))
                 {
                     return Refusal(RowInvalid, position, field: "Reference", rule: "no_value");
                 }
@@ -277,7 +283,7 @@ public static class QueueBulkBinding
             }
 
             var fieldsJson = "[]";
-            if (!string.IsNullOrWhiteSpace(fieldsText) && !TryResolveFields(fieldsText, rowScope, out fieldsJson, out var failedField))
+            if (!string.IsNullOrWhiteSpace(fieldsText) && !TryResolveFields(fieldsText, rowScope, out fieldsJson, out var failedField, cache))
             {
                 return failedField is null ? Refusal(FieldInvalid, position) : Refusal(RowInvalid, position, field: failedField, rule: "no_value");
             }
@@ -308,7 +314,7 @@ public static class QueueBulkBinding
     private static bool HasBindings(string text) => BindingTemplate.ContainsBinding(text);
 
     /// <summary>Resolves Rows to a list of JSON nodes; false when it is missing, not a list or empty.</summary>
-    private static bool TryReadRows(IReadOnlyDictionary<string, string> properties, BindingScope scope, out List<JsonNode?> rows)
+    private static bool TryReadRows(IReadOnlyDictionary<string, string> properties, BindingScope scope, BindingParseCache cache, out List<JsonNode?> rows)
     {
         rows = new List<JsonNode?>();
         if (!properties.TryGetValue(RowsKey, out var text) || string.IsNullOrWhiteSpace(text))
@@ -319,7 +325,7 @@ public static class QueueBulkBinding
         string json;
         if (BindingTemplate.ContainsBinding(text))
         {
-            if (!BindingResolver.TryResolveJson(text.Trim(), scope, out json, out _))
+            if (!BindingResolver.TryResolveJson(text.Trim(), scope, out json, out _, cache))
             {
                 return false;
             }

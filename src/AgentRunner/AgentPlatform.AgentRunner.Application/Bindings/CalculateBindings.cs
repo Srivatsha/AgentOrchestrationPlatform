@@ -48,6 +48,7 @@ public static class CalculateBindings
     /// <param name="values">The "Values" text.</param>
     /// <param name="scope">What bindings may read.</param>
     /// <param name="resolvedJson">The JSON object, or null when the expressions use no bindings.</param>
+    /// <param name="cache">The parse cache of the enclosing resolution, or null to use one private to this step.</param>
     /// <returns>True when there is something to hand to the node (at least one reference).</returns>
     /// <remarks>
     /// Steps:
@@ -55,7 +56,7 @@ public static class CalculateBindings
     /// 2. Parse each as a binding path; resolve it through BindingResolver (keeping JSON types) with the larger per-value cap; a failure is recorded as { "e": message }.
     /// 3. Stop adding values once the total reaches MaxResolvedBytes, measured in UTF-8 bytes of the values, the property names and the "e" messages (the rest are recorded as not resolved), so activity input stays bounded (security review H4).
     /// </remarks>
-    public static bool TryResolve(string? values, BindingScope scope, out string? resolvedJson)
+    public static bool TryResolve(string? values, BindingScope scope, out string? resolvedJson, BindingParseCache? cache = null)
     {
         resolvedJson = null;
         var texts = ExpressionEngine.FindBindings(values).Select(u => u.Reference).Distinct(StringComparer.Ordinal).ToList();
@@ -71,6 +72,9 @@ public static class CalculateBindings
             return true;
         }
 
+        // One parse cache for the whole step: up to 64 references usually read the same few node outputs, so each output is parsed once, and every document is disposed on return.
+        using var owned = cache is null ? new BindingParseCache() : null;
+        cache ??= owned!;
         using var stream = new MemoryStream();
         var total = 0;
         using (var writer = new Utf8JsonWriter(stream))
@@ -81,7 +85,7 @@ public static class CalculateBindings
                 total += Encoding.UTF8.GetByteCount(text);
                 writer.WritePropertyName(text);
                 writer.WriteStartObject();
-                if (!TryResolveOne(text, scope, out var json, out var error))
+                if (!TryResolveOne(text, scope, cache, out var json, out var error))
                 {
                     total += Encoding.UTF8.GetByteCount(error);
                     writer.WriteString("e", error);
@@ -112,11 +116,12 @@ public static class CalculateBindings
     /// <summary>Resolves one reference to the raw JSON of its value.</summary>
     /// <param name="text">The reference text between the braces.</param>
     /// <param name="scope">What bindings may read.</param>
+    /// <param name="cache">The step's parse cache (the raw JSON is read out before it is disposed).</param>
     /// <param name="json">The value's raw JSON on success ("null" otherwise).</param>
     /// <param name="error">The reason it did not resolve (never a value).</param>
     /// <returns>True when the reference resolved.</returns>
     /// <remarks>Steps: wrap the text as a binding and require exactly one reference; evaluate it through BindingResolver with the retained-output cap (256 KB); take the value's raw JSON.</remarks>
-    private static bool TryResolveOne(string text, BindingScope scope, out string json, out string error)
+    private static bool TryResolveOne(string text, BindingScope scope, BindingParseCache cache, out string json, out string error)
     {
         json = "null";
         if (!BindingTemplate.TryParse("{{" + text + "}}", out var template, out error) || !template.IsSingleReference)
@@ -125,7 +130,7 @@ public static class CalculateBindings
             return false;
         }
 
-        if (!BindingResolver.TryEvaluate(template.Segments[0].Reference!, scope, out var element, out error, BindingResolver.MaxRetainedOutputBytes))
+        if (!BindingResolver.TryEvaluate(template.Segments[0].Reference!, scope, cache, out var element, out error, BindingResolver.MaxRetainedOutputBytes))
         {
             return false;
         }

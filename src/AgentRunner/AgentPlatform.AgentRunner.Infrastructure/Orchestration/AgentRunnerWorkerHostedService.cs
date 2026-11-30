@@ -8,6 +8,7 @@
 // approved artifact stays intact").
 namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 
+using AgentPlatform.AgentRunner.Infrastructure.Options;
 using DurableTask.Core;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -18,22 +19,36 @@ public sealed class AgentRunnerWorkerHostedService : IHostedService
     private readonly IOrchestrationService _orchestrationService;
     private readonly TaskHubWorker _taskHubWorker;
     private readonly ILogger<AgentRunnerWorkerHostedService> _logger;
+    private readonly EffectiveOrchestrationConcurrency _concurrency;
 
     /// <summary>Creates the hosted service over the worker and the orchestration service whose schema must exist before it can dequeue work.</summary>
     /// <param name="orchestrationService">The SQL Server-backed orchestration service.</param>
     /// <param name="taskHubWorker">The fully configured worker (orchestration and activities already registered).</param>
     /// <param name="logger">Structured logger for worker lifecycle events.</param>
-    public AgentRunnerWorkerHostedService(IOrchestrationService orchestrationService, TaskHubWorker taskHubWorker, ILogger<AgentRunnerWorkerHostedService> logger)
+    /// <param name="concurrency">The validated Durable Task concurrency limits, logged at start-up.</param>
+    public AgentRunnerWorkerHostedService(IOrchestrationService orchestrationService, TaskHubWorker taskHubWorker, ILogger<AgentRunnerWorkerHostedService> logger, EffectiveOrchestrationConcurrency concurrency)
     {
         _orchestrationService = orchestrationService;
         _taskHubWorker = taskHubWorker;
         _logger = logger;
+        _concurrency = concurrency;
     }
 
-    /// <summary>Ensures the DTF SQL schema exists (idempotent - safe on every restart), then starts the worker's dequeue loop.</summary>
+    /// <summary>Logs the effective concurrency, ensures the DTF SQL schema exists (idempotent - safe on every restart), then starts the worker's dequeue loop.</summary>
     /// <param name="cancellationToken">Signaled if host startup is aborted.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Log the effective orchestration and activity concurrency and whether each is a default.
+    /// 2. Create the DTF schema if missing.
+    /// 3. Start the worker.
+    /// </remarks>
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        _logger.LogInformation(
+            "Agent Runner Durable Task concurrency: MaxConcurrentOrchestrations={Orchestrations} ({OrchestrationSource}), MaxConcurrentActivities={Activities} ({ActivitySource}), CPU count {Cpus}.",
+            _concurrency.MaxConcurrentOrchestrations, _concurrency.OrchestrationsDefaulted ? "default" : "configured",
+            _concurrency.MaxConcurrentActivities, _concurrency.ActivitiesDefaulted ? "default" : "configured",
+            Environment.ProcessorCount);
         _logger.LogInformation("Ensuring Durable Task Framework SQL schema exists for task hub 'AgentPlatform'.");
         await _orchestrationService.CreateIfNotExistsAsync().ConfigureAwait(false);
 

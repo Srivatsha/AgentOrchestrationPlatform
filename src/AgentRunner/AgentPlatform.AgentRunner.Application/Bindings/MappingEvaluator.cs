@@ -70,6 +70,7 @@ public static class MappingEvaluator
     /// <param name="scope">What bindings may read.</param>
     /// <param name="outputJson">The resolved object on success.</param>
     /// <param name="error">An author-readable reason on failure, naming the mapping path and the failing reference (never a value).</param>
+    /// <param name="cache">The parse cache of the enclosing resolution, or null to use one private to this call (so a node output read by many leaves is parsed once).</param>
     /// <returns>True when every non-optional leaf resolved.</returns>
     /// <remarks>
     /// Steps:
@@ -77,7 +78,7 @@ public static class MappingEvaluator
     /// 2. Walk it: an object or array maps member by member; a string leaf resolves through BindingResolver.TryResolveJson; a $optional leaf is omitted when it does not resolve.
     /// 3. Refuse a resolved object over the output cap, and return it as compact JSON.
     /// </remarks>
-    public static bool TryEvaluate(string? mappingJson, BindingScope scope, out string outputJson, out string error)
+    public static bool TryEvaluate(string? mappingJson, BindingScope scope, out string outputJson, out string error, BindingParseCache? cache = null)
     {
         outputJson = "{}";
         if (!TryParse(mappingJson, out var document, out error))
@@ -85,6 +86,8 @@ public static class MappingEvaluator
             return false;
         }
 
+        using var owned = cache is null ? new BindingParseCache() : null;
+        cache ??= owned!;
         using (document)
         {
             var count = 0;
@@ -93,7 +96,7 @@ public static class MappingEvaluator
                 return false;
             }
 
-            if (!Evaluate(document.RootElement, "$", scope, out var node, out error) || node is null)
+            if (!Evaluate(document.RootElement, "$", scope, cache, out var node, out error) || node is null)
             {
                 return false;
             }
@@ -237,7 +240,7 @@ public static class MappingEvaluator
     }
 
     /// <summary>Resolves one value; a null node with success means "omitted" (an optional leaf that did not resolve).</summary>
-    private static bool Evaluate(JsonElement element, string path, BindingScope scope, out JsonNode? node, out string error)
+    private static bool Evaluate(JsonElement element, string path, BindingScope scope, BindingParseCache cache, out JsonNode? node, out string error)
     {
         node = null;
         error = string.Empty;
@@ -247,7 +250,7 @@ public static class MappingEvaluator
                 if (element.TryGetProperty(OptionalKey, out var optional))
                 {
                     // Optional leaf: the value when the path exists and is not null, otherwise omitted.
-                    if (BindingResolver.TryResolveJson(optional.GetString()!, scope, out var optionalJson, out _))
+                    if (BindingResolver.TryResolveJson(optional.GetString()!, scope, out var optionalJson, out _, cache))
                     {
                         node = JsonNode.Parse(optionalJson);
                     }
@@ -258,7 +261,7 @@ public static class MappingEvaluator
                 var obj = new JsonObject();
                 foreach (var member in element.EnumerateObject())
                 {
-                    if (!Evaluate(member.Value, ChildPath(path, member.Name), scope, out var child, out error))
+                    if (!Evaluate(member.Value, ChildPath(path, member.Name), scope, cache, out var child, out error))
                     {
                         return false;
                     }
@@ -276,7 +279,7 @@ public static class MappingEvaluator
                 var index = 0;
                 foreach (var item in element.EnumerateArray())
                 {
-                    if (!Evaluate(item, $"{path}[{index++}]", scope, out var child, out error))
+                    if (!Evaluate(item, $"{path}[{index++}]", scope, cache, out var child, out error))
                     {
                         return false;
                     }
@@ -290,7 +293,7 @@ public static class MappingEvaluator
                 node = array;
                 return true;
             case JsonValueKind.String:
-                if (!BindingResolver.TryResolveJson(element.GetString()!, scope, out var json, out var resolveError))
+                if (!BindingResolver.TryResolveJson(element.GetString()!, scope, out var json, out var resolveError, cache))
                 {
                     error = $"Mapping '{path}': {resolveError}";
                     return false;

@@ -197,6 +197,10 @@ public static class NodeBindings
 
         Dictionary<string, string>? copy = null;
 
+        // build-scale-baseline: ONE parse cache for the whole node resolution, so each node output is parsed once however many properties and references read it, and every
+        // document is disposed when this method returns. Scoped to this call only: no state is shared between nodes, runs or replays.
+        using var cache = new BindingParseCache();
+
         // Security review S5: the keys the orchestrator itself adds (the resolved copies) are RESERVED. An authored value under one of them is never trusted: it is removed here, so
         // only a value this method resolves can reach the executor (a Decision whose CompareWithBinding has no binding gets no CompareWithResolved at all).
         var reservedKey = nodeType == CalculateBindings.NodeType ? CalculateBindings.ValuesKey + ResolvedSuffix : nodeType == "decision" ? DecisionCompareWithResolvedKey : null;
@@ -220,7 +224,7 @@ public static class NodeBindings
                 // The reporting fields list: a JSON list whose value members hold the bindings; the resolved list is stored beside the authored text.
                 if (properties.TryGetValue(key, out var fieldList) && BindingTemplate.ContainsBinding(fieldList))
                 {
-                    if (!QueueBulkBinding.TryResolveFields(fieldList, scope, out var fieldsJson, out var failedField))
+                    if (!QueueBulkBinding.TryResolveFields(fieldList, scope, out var fieldsJson, out var failedField, cache))
                     {
                         error = failedField is null
                             ? "Property 'ReportingFields': the list is not valid."
@@ -239,7 +243,7 @@ public static class NodeBindings
             {
                 // Calculate (build-calculate-step): every reference the expressions use is resolved into one "ValuesResolved" JSON object of typed values keyed by reference; the authored text
                 // is left untouched. A reference that does not resolve is recorded as data so the step can fail with its line number and reason code.
-                if (properties.TryGetValue(key, out var calculateValues) && CalculateBindings.TryResolve(calculateValues, scope, out var calculateJson))
+                if (properties.TryGetValue(key, out var calculateValues) && CalculateBindings.TryResolve(calculateValues, scope, out var calculateJson, cache))
                 {
                     copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
                     copy[key + ResolvedSuffix] = calculateJson!;
@@ -253,7 +257,7 @@ public static class NodeBindings
                 // Arguments is ALWAYS evaluated (a literal line has to become a JSON member too), so the executor receives one JSON object.
                 if (properties.TryGetValue(key, out var argumentLines) && !string.IsNullOrWhiteSpace(argumentLines))
                 {
-                    if (!TryBuildToolArguments(argumentLines, scope, out var argumentsJson, out error))
+                    if (!TryBuildToolArguments(argumentLines, scope, out var argumentsJson, out error, cache))
                     {
                         error = $"Property '{key}': {error}";
                         return false;
@@ -272,7 +276,7 @@ public static class NodeBindings
                 // authored one under "<key>Resolved" so the executor never has to (and never does) evaluate resolved data again.
                 if (properties.TryGetValue(key, out var mapping) && BindingTemplate.ContainsBinding(mapping))
                 {
-                    if (!MappingEvaluator.TryEvaluate(mapping, scope, out var mappedJson, out error))
+                    if (!MappingEvaluator.TryEvaluate(mapping, scope, out var mappedJson, out error, cache))
                     {
                         error = $"Property '{key}': {error}";
                         return false;
@@ -303,7 +307,7 @@ public static class NodeBindings
                     return false;
                 }
 
-                if (!BindingResolver.TryResolveJson(value.Trim(), scope, out var json, out error))
+                if (!BindingResolver.TryResolveJson(value.Trim(), scope, out var json, out error, cache))
                 {
                     error = $"Property '{key}': {error}";
                     return false;
@@ -327,7 +331,7 @@ public static class NodeBindings
                     return false;
                 }
 
-                if (!BindingResolver.TryResolveJson(value.Trim(), scope, out var compareJson, out error))
+                if (!BindingResolver.TryResolveJson(value.Trim(), scope, out var compareJson, out error, cache))
                 {
                     error = $"Property '{key}': {error}";
                     return false;
@@ -348,7 +352,7 @@ public static class NodeBindings
             Func<string, string>? encoder = htmlBody
                 ? System.Net.WebUtility.HtmlEncode
                 : addressField ? inserted => { unsafeInsertedValue |= HasListSeparatorOrControl(inserted); return inserted; } : null;
-            if (!BindingResolver.TryResolveText(value, scope, encoder, out var text, out error))
+            if (!BindingResolver.TryResolveText(value, scope, encoder, out var text, out error, cache))
             {
                 error = $"Property '{key}': {error}";
                 return false;
@@ -368,7 +372,7 @@ public static class NodeBindings
         {
             // Every row is evaluated here (pure, replay-safe); a refusal is recorded as data so the step fails with a stable code instead of a free-text binding error.
             copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
-            copy[QueueBulkBinding.BulkResolvedKey] = QueueBulkBinding.Resolve(properties, scope);
+            copy[QueueBulkBinding.BulkResolvedKey] = QueueBulkBinding.Resolve(properties, scope, cache);
         }
 
         if (copy is not null)
@@ -455,6 +459,7 @@ public static class NodeBindings
     /// <param name="scope">What bindings may read.</param>
     /// <param name="argumentsJson">The JSON object on success.</param>
     /// <param name="error">An author-readable reason on failure (never a value).</param>
+    /// <param name="cache">The parse cache of the enclosing resolution, or null to use one private to this call.</param>
     /// <returns>True when every line parsed and every binding resolved.</returns>
     /// <remarks>
     /// Steps:
@@ -463,9 +468,11 @@ public static class NodeBindings
     ///    anything else is text (with any bindings interpolated). A credential asset is refused by the resolver.
     /// 3. Write the members in line order as one JSON object.
     /// </remarks>
-    public static bool TryBuildToolArguments(string argumentLines, BindingScope scope, out string argumentsJson, out string error)
+    public static bool TryBuildToolArguments(string argumentLines, BindingScope scope, out string argumentsJson, out string error, BindingParseCache? cache = null)
     {
         argumentsJson = "{}";
+        using var owned = cache is null ? new BindingParseCache() : null;
+        cache ??= owned!;
         if (!TryParseTransformFields(argumentLines, out var fields, out error))
         {
             return false;
@@ -488,7 +495,7 @@ public static class NodeBindings
                 {
                     json = expression;
                 }
-                else if (!BindingResolver.TryResolveJson(expression, scope, out json, out var fieldError))
+                else if (!BindingResolver.TryResolveJson(expression, scope, out json, out var fieldError, cache))
                 {
                     error = $"Argument '{name}': {fieldError}";
                     return false;

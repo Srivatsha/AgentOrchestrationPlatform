@@ -96,12 +96,21 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.Configure<AgentRunnerOptions>(configuration.GetSection(AgentRunnerOptions.SectionName));
         services.Configure<ConnectorCatalogRegistrationOptions>(configuration.GetSection(ConnectorCatalogRegistrationOptions.SectionName));
 
+        // build-scale-baseline: Durable Task concurrency (AgentRunner:Orchestration:*). Resolved and validated NOW, while the host is composing, so an
+        // out-of-range value refuses to start with a plain message; the hosted service logs the effective values.
+        var orchestrationOptions = new OrchestrationConcurrencyOptions();
+        configuration.GetSection(OrchestrationConcurrencyOptions.SectionName).Bind(orchestrationOptions);
+        var effectiveConcurrency = orchestrationOptions.Resolve(Environment.ProcessorCount);
+        services.AddSingleton(effectiveConcurrency);
+
         services.AddSingleton(sp =>
         {
             var options = sp.GetRequiredService<IOptions<AgentRunnerOptions>>().Value;
             var settings = new SqlOrchestrationServiceSettings(connectionString, options.TaskHubName, options.SchemaName)
             {
-                WorkItemLockTimeout = TimeSpan.FromSeconds(options.WorkItemLockTimeoutSeconds)
+                WorkItemLockTimeout = TimeSpan.FromSeconds(options.WorkItemLockTimeoutSeconds),
+                MaxActiveOrchestrations = effectiveConcurrency.MaxConcurrentOrchestrations,
+                MaxConcurrentActivities = effectiveConcurrency.MaxConcurrentActivities
             };
             return new SqlOrchestrationService(settings);
         });
