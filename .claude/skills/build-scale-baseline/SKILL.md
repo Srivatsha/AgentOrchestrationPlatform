@@ -1,10 +1,12 @@
 ---
 name: build-scale-baseline
-description: Tier 10 (owner, 2026-11-30) - make run throughput measurable and remove the first scaling bottlenecks - async NLog targets, configurable Runner work-item concurrency, parsed-output caching for bindings during replay, a repeatable load test with a fake model, and an audit-scaling ADR proposal backed by the measured numbers.
+description: Tier 10 (owner, 2026-11-30, re-scoped) - scale quick fixes that help on one machine or many - async NLog targets, configurable Runner work-item concurrency, and a parsed-output cache for bindings during replay. The load test and the audit-scaling ADR move to a later chunk after multi-machine runs (ADR 0005).
 ---
 <!-- File: SKILL.md. Build brief for the scale baseline chunk. Owner asked "how will this scale" on 2026-11-30; the coordinator found four bottlenecks in code and the owner approved this brief. -->
 
-# Build: scale baseline
+# Build: scale baseline, part 1 (quick fixes)
+
+**Re-scoped by the owner, 2026-11-30:** this chunk does items 1 to 3 only. Items 4 (load test) and 5 (ADR 0008 audit scaling) move to **part 2**, scheduled right after the multi-machine work (ADR 0005), so the numbers reflect several Runners, run pinning and slot release. Part 2 also answers, with measured numbers, whether and how to split databases (see Deployment topology below). No database split now.
 
 ## Why
 Nothing has been load-tested. The code shows four likely bottlenecks, in order of impact:
@@ -64,10 +66,12 @@ Already fine: OpenTelemetry uses the OTLP exporter, which batches in the backgro
 - Isolation recipe: worktree `C:\wt\perf`, branch `feat/scale-baseline`, ports 70xx.
 - Reviews: Observability Dev for logging and metrics (the observability-monitoring-agent), QA mandatory (measurement validity, harness repeatability), Security for the NLog drop policy and the fake provider seam (must be impossible to enable outside tests).
 
-## Definition of done
+## Deployment topology (for part 2 and enterprise installs)
+Connection strings are already separate per area (, , , , , , , ), so areas can move to their own databases by configuration. The likely enterprise layout: Platform database (business state that must commit together: registry, tenancy, projects, approvals, queues, connectors, run history), Orchestration store (Durable Task history, high churn, short retention), Audit database (append-only, long retention, separate administrators; needs the ADR 0008 outbox first because audit records commit in the same transaction as the action today), Credential Broker database (its own trust zone), optional readable replica for dashboards and reporting, optional dedicated database for a large tenant. Part 2 measures which of these are needed.
+
+## Definition of done (part 1)
 - Async NLog in all three hosts, with tests.
 - Concurrency settings with validation and a start-up log line.
 - The binding cache, with replay tests and a measured gain.
-- The load harness with four scenarios and before/after numbers in `docs/performance-baseline.md`.
-- ADR 0008 Proposed.
+- A short before/after measurement of the binding cache (unit-level timing is enough).
 - Status docs and the implementation log updated.
