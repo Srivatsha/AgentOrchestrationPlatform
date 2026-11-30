@@ -1,7 +1,7 @@
 // File: loopWording.ts
-// The plain words a For Each frame and its three lines use, taken from what is being looped over: "each row",
-// "next row" and "after all rows" when the step before is a Read table, "each item", "next item" and
-// "after all items" otherwise. Display only; the saved graph keeps its edge conditions.
+// The plain words a For Each frame and its three lines use, taken from what is being looped over: "Each row",
+// "Next row" and "After all rows" when the step before is a Read table, "Each item", "Next item" and
+// "After all items" otherwise. Display only; the saved graph keeps its edge conditions.
 
 import type { WorkflowGraph } from '../types';
 import { FOR_EACH_DEFAULT_MAX_ITEMS, FOR_EACH_TYPE_ID } from '../nodeTypes/forEachNodeType';
@@ -46,9 +46,9 @@ export function loopWordsFor(graph: WorkflowGraph, loopNodeId: string): LoopWord
   const cap = loop ? effectiveMaxItems(loop) : FOR_EACH_DEFAULT_MAX_ITEMS;
   return {
     unit,
-    each: `each ${unit}`,
-    next: `next ${unit}`,
-    after: `after all ${plural}`,
+    each: `Each ${unit}`,
+    next: `Next ${unit}`,
+    after: `After all ${plural}`,
     title: `For each ${unit}`,
     subtitle: `${plural} from ${sourceName}, up to ${cap}, one at a time`,
     chip: '{{item}}',

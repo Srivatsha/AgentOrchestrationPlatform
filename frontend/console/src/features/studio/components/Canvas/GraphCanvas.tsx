@@ -52,10 +52,7 @@ import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '../../domain/runs/runOve
 import type { LayoutDirection, NodePosition } from './layout';
 import { shapeKindOf } from './nodeBoundary';
 import { NodeShape } from './NodeShape';
-import { entryLaneFor } from './loopFrameGeometry';
-
-/** How far outside the frame a For Each's exit line runs (canvas units). */
-const EXIT_LANE_GAP = 28;
+import { entryViaFor, exitLaneFor, loopBackClearanceFor } from './loopFrameGeometry';
 
 /** Props for the canvas. */
 export interface GraphCanvasProps {
@@ -255,26 +252,27 @@ export function GraphCanvas({
         loopRole: loopRole?.role,
         loopWords: loopRole ? loopWordsFor(graph, loopRole.loopNodeId) : undefined,
       });
-      // The exit line of an open For Each with a body leaves round the frame: over it (horizontal flow) or to its right (vertical flow).
+      // The exit line of an open For Each with a body leaves round the frame, in its own lane: over it (horizontal flow) or well to its right (vertical flow).
       const exitFrame = loopRole?.role === 'exit' ? frames.find((f) => f.id === loopRole.loopNodeId && !f.collapsed && f.memberNodeIds.length > 0) : undefined;
       const exitRect = exitFrame ? frameRects.get(exitFrame.id) : undefined;
-      let bypass = exitRect ? { lane: direction === 'horizontal' ? exitRect.y - EXIT_LANE_GAP : exitRect.x + exitRect.width + EXIT_LANE_GAP } : undefined;
-      // Run page only (Studio is unchanged): the line into the body (vertical flow) runs down a lane just right of the frame and enters the first step's side, below the header band, so it never crosses the title or progress bar.
+      const bypass = exitRect ? { lane: exitLaneFor(direction, exitRect) } : undefined;
+      // The line into the body (vertical flow) leaves the For Each's bottom, runs down a lane just right of the frame and enters the frame below the header band, so it never crosses the title or progress bar.
       const entryFrame = loopRole?.role === 'body-entry' ? frames.find((f) => f.id === loopRole.loopNodeId && !f.collapsed && f.memberNodeIds.length > 0) : undefined;
       const entryRect = entryFrame ? frameRects.get(entryFrame.id) : undefined;
-      const entryLane = entryRect && loopProgress ? entryLaneFor(direction, entryRect) : undefined;
-      if (entryLane !== undefined) bypass = { lane: entryLane };
+      const via = entryRect ? entryViaFor(direction, fromPosition, toPosition, entryRect) : undefined;
       list.push({
         id: edge.edgeId,
         from: edge.fromNodeId,
         to: edge.toNodeId,
         loop: isLoopClose,
         bypass,
+        via,
+        loopClearance: loopRole?.role === 'loop-back' ? loopBackClearanceFor(direction) : undefined,
         runState: takenEdgeIds ? (takenEdgeIds.has(edge.edgeId) ? 'taken' : 'untaken') : undefined,
       });
     }
     return { canvasEdges: list, edgeFacts: facts };
-  }, [graph, nodesById, positions, cycles, direction, takenEdgeIds, loopRoles, frames, loopProgress]);
+  }, [graph, nodesById, positions, cycles, direction, takenEdgeIds, loopRoles, frames]);
 
   /** Studio's look for one canvas edge (see edgeStyle.ts). */
   const edgeStyle = (edge: FlowEdgeData) => {
@@ -330,6 +328,7 @@ export function GraphCanvas({
         runOverlay={runOverlay?.get(node.nodeId)}
         joinCaption={joinCaptions.get(node.nodeId)}
         caption={captionFor(node.nodeId)}
+        captionBesideLine={collapsedLoops.has(node.nodeId)}
       />
     );
   };

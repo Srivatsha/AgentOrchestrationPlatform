@@ -81,6 +81,8 @@ export interface NodeShapeProps {
   readonly joinCaption?: JoinCaption;
   /** A short line under the node: a body step's "5 of 8 done" in a run, or "3 steps inside" on a collapsed For Each. */
   readonly caption?: string;
+  /** True under a collapsed For Each: its exit line leaves the bottom port, so the caption sits left of that line (the run page always does this). */
+  readonly captionBesideLine?: boolean;
 }
 
 /**
@@ -140,7 +142,7 @@ function pickNodeColors(category: string, isTerminal: boolean, properties: Reado
  * 4. Unless read-only, draw the "+" add-next affordance one step beyond the connection port; it shows
  *    while the node is hovered or focused.
  */
-export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIssue, direction, isConnectTarget, port, hovered, focused, onRequestAddNext, readOnly = false, runOverlay, joinCaption, caption }: NodeShapeProps) {
+export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIssue, direction, isConnectTarget, port, hovered, focused, onRequestAddNext, readOnly = false, runOverlay, joinCaption, caption, captionBesideLine = false }: NodeShapeProps) {
   const category = definition?.category ?? 'action';
   const isDecision = category === 'decision';
   const isGateway = isParallelGateway(node.nodeType);
@@ -294,7 +296,7 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
         </text>
       )}
       {caption && (
-        <text x={captionPlacement(NODE_HEIGHT, readOnly).x} y={captionPlacement(NODE_HEIGHT, readOnly).y} textAnchor={captionPlacement(NODE_HEIGHT, readOnly).anchor} pointerEvents="none" className="fill-ink-soft text-xs font-sans font-semibold" data-testid={`node-caption-${node.nodeId}`}>
+        <text x={captionPlacement(NODE_HEIGHT, readOnly || captionBesideLine).x} y={captionPlacement(NODE_HEIGHT, readOnly || captionBesideLine).y} textAnchor={captionPlacement(NODE_HEIGHT, readOnly || captionBesideLine).anchor} pointerEvents="none" className="fill-ink-soft text-xs font-sans font-semibold" data-testid={`node-caption-${node.nodeId}`}>
           {caption}
         </text>
       )}

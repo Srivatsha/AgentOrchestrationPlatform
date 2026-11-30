@@ -30,7 +30,7 @@ import { FlowFrame } from './FlowFrame';
 import { collapseFrames, computeFrameBounds, type FlowFrameData } from './frames';
 import { FlowNodeFrame, type FlowNodeRenderContext } from './FlowNodeFrame';
 import { computeContentSize, nodesInRect, rectFromPoints, translatePositions } from './geometry';
-import { ARROW_LENGTH, arrowheadFor, findHops, routeEdge } from './routing';
+import { ARROW_LENGTH, arrowheadFor, edgeLabelBox, findHops, routeEdge } from './routing';
 import { computeBoundaryPoint, computeOutPortOffset } from './shapes';
 import { clientToSvgPoint, nodeIdAtClientPoint } from './svgCoordinates';
 import type { LayoutDirection, NodePosition, Point, Rect, ShapeKind } from './types';
@@ -182,6 +182,7 @@ export function FlowCanvas({
   const frameBounds = useMemo(() => computeFrameBounds(view.frames, new Map(allNodes.map((n) => [n.id, n.position])), direction), [view.frames, allNodes, direction]);
   const nodesById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   // Line jumps: route every edge once, then give each horizontal segment a small hop where another line's vertical segment crosses it.
+  const lineExtent = { width: 0, height: 0 };
   const hopsByEdge = (() => {
     const routes = new Map<string, readonly Point[]>();
     for (const edge of edges) {
@@ -189,7 +190,18 @@ export function FlowCanvas({
       const to = nodesById.get(edge.to);
       if (!from || !to) continue;
       const style = edgeStyle(edge);
-      routes.set(edge.id, routeEdge({ from: { position: from.position, shape: from.shape }, to: { position: to.position, shape: to.shape }, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk, bypass: edge.bypass }).points);
+      const route = routeEdge({ from: { position: from.position, shape: from.shape }, to: { position: to.position, shape: to.shape }, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk, bypass: edge.bypass, loopClearance: edge.loopClearance, via: edge.via });
+      routes.set(edge.id, route.points);
+      // The canvas must be big enough to hold every line and label pill, so a lane or label past the last node is never cut off.
+      for (const p of route.points) {
+        lineExtent.width = Math.max(lineExtent.width, p.x + 24);
+        lineExtent.height = Math.max(lineExtent.height, p.y + 24);
+      }
+      if (style.label && style.labelPill) {
+        const box = edgeLabelBox(route, style.label, { atSource: style.labelPosition === 'source', side: style.labelSide });
+        lineExtent.width = Math.max(lineExtent.width, box.x + box.width + 24);
+        lineExtent.height = Math.max(lineExtent.height, box.y + box.height + 24);
+      }
     }
     const result = new Map<string, Point[]>();
     for (const [id, points] of routes) {
@@ -404,6 +416,8 @@ export function FlowCanvas({
   const marqueeRect: Rect | null = marquee?.moved ? rectFromPoints(marquee.start, marquee.current) : null;
   const rubberBand = rubberBandShape();
   const content = { ...computeContentSize(positions) };
+  content.width = Math.max(content.width, lineExtent.width);
+  content.height = Math.max(content.height, lineExtent.height);
   for (const b of frameBounds.values()) {
     content.width = Math.max(content.width, b.x + b.width + 40);
     content.height = Math.max(content.height, b.y + b.height + 40);
