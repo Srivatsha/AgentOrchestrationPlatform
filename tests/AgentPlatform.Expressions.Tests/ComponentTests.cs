@@ -181,7 +181,8 @@ public sealed class ComponentTests
         var result = ExpressionEngine.Evaluate("total = {{x}} / 0", new Dictionary<string, BindingValue> { ["x"] = BindingValue.Of(N("987654.321")) });
         Assert.Equal(1, result.Failure!.Line);
         Assert.Equal("total", result.Failure.Name);
-        Assert.Contains("Line 1 (total)", result.Failure.Message);
+        Assert.StartsWith("Line 1: ", result.Failure.Message);
+        Assert.Equal(15, result.Failure.Column);
         Assert.DoesNotContain("987654", result.Failure.Message);
         Assert.False(BigInteger.Zero > 1);
     }

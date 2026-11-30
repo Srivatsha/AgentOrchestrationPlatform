@@ -59,7 +59,7 @@ public sealed class VectorTests
             Assert.True(result.Failure is not null, $"[{name}] expected an error but the evaluation succeeded");
             Assert.Equal(error.GetProperty("code").GetString(), result.Failure!.Code);
             Assert.Equal(error.GetProperty("line").GetInt32(), result.Failure.Line);
-            Assert.DoesNotContain("\n", result.Failure.Message);
+            AssertErrorShape(name, error, result.Failure, bindings);
             return;
         }
 
@@ -107,6 +107,56 @@ public sealed class VectorTests
             Assert.Equal(want.GetProperty("name").GetString(), got.Name);
             Assert.Equal(want.GetProperty("type").GetString(), got.OutputType is null ? null : ExprValue.TypeName(got.OutputType.Value));
             Assert.Equal(want.GetProperty("error").GetString(), got.Error?.Code);
+            if (got.Error is not null)
+            {
+                Assert.Equal(want.GetProperty("column").GetInt32(), got.Error.Column);
+                Assert.Equal(want.GetProperty("message").GetString(), got.Error.Message);
+                Assert.Equal(want.GetProperty("suggestion").GetString(), got.Error.Suggestion);
+                AssertMessageShape(name, got.Error.Line, got.Error.Message, got.Error.Suggestion, new Dictionary<string, BindingValue>());
+            }
+            else
+            {
+                Assert.False(want.TryGetProperty("column", out _), $"[{name}] a valid line must not carry a column");
+            }
+        }
+    }
+
+    /// <summary>Checks the structured error of an evaluate vector: code, line, column, message and suggestion, and the message rules.</summary>
+    /// <param name="name">The vector name.</param>
+    /// <param name="want">The expected error object.</param>
+    /// <param name="got">The engine's failure.</param>
+    /// <param name="bindings">The vector's bindings (their text values must not appear in the message).</param>
+    private static void AssertErrorShape(string name, JsonElement want, ExpressionFailure got, IReadOnlyDictionary<string, BindingValue> bindings)
+    {
+        Assert.True(want.GetProperty("column").GetInt32() == got.Column, $"[{name}] column expected {want.GetProperty("column").GetInt32()} but was {got.Column}");
+        Assert.True(want.GetProperty("message").GetString() == got.Message, $"[{name}] message expected '{want.GetProperty("message").GetString()}' but was '{got.Message}'");
+        Assert.Equal(want.GetProperty("suggestion").GetString(), got.Suggestion);
+        AssertMessageShape(name, got.Line, got.Message, got.Suggestion, bindings);
+    }
+
+    /// <summary>The message rules: "Line n: ..." on one line, the suggestion as the last sentence, and no bound text value in it.</summary>
+    /// <param name="name">The vector name.</param>
+    /// <param name="line">The failure line.</param>
+    /// <param name="message">The message.</param>
+    /// <param name="suggestion">The suggestion, or null.</param>
+    /// <param name="bindings">The vector's bindings.</param>
+    private static void AssertMessageShape(string name, int line, string message, string? suggestion, IReadOnlyDictionary<string, BindingValue> bindings)
+    {
+        Assert.StartsWith($"Line {line}: ", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n", message);
+        Assert.DoesNotContain("\r", message);
+        Assert.True(message.Length < 2000, $"[{name}] message length {message.Length}");
+        if (suggestion is not null)
+        {
+            Assert.EndsWith(" " + suggestion, message, StringComparison.Ordinal);
+        }
+
+        foreach (var binding in bindings.Values)
+        {
+            if (binding.Value is { Type: ExprType.Text } text && text.TextValue!.Length >= 4)
+            {
+                Assert.DoesNotContain(text.TextValue, message, StringComparison.Ordinal);
+            }
         }
     }
 

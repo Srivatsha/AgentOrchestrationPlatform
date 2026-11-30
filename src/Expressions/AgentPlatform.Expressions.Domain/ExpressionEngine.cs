@@ -1,29 +1,33 @@
 // File: ExpressionEngine.cs
 // The public face of the expression engine: split a step's text into lines, parse and check it (Parse / Validate: per-line name, inferred output type and
 // error), find the binding references it uses, and evaluate it against already-resolved bindings (Evaluate). PURE and deterministic: no clock, no I/O, no
-// reflection, no dynamic code, no logging. A failure is a typed result naming the line and a reason code (see ReasonCodes); it never throws for bad input.
-// The grammar, types, limits and the order in which errors are found are specified in src/Expressions/GRAMMAR.md, and the shared test vectors in
-// src/Expressions/test-vectors/expression-vectors.json pin them for both this engine and the TypeScript port in Workflow Studio.
+// reflection, no dynamic code, no logging. A failure is a typed result naming the line, the column, a reason code, a plain message and (when obvious) a suggestion;
+// it never throws for bad input. The grammar, types, limits, message wording, suggestion rule and the order in which errors are found are specified in
+// src/Expressions/GRAMMAR.md, and the shared test vectors in src/Expressions/test-vectors/expression-vectors.json pin them for both this engine and the
+// TypeScript port in Workflow Studio.
 //
 // A binding is a VALUE: the Runner resolves each {{reference}} before evaluation and hands the engine its value keyed by the reference text. The engine never
-// scans a binding's text for expression syntax, so data that looks like an expression stays plain text.
+// scans a binding's text for expression syntax, so data that looks like an expression stays plain text. Messages name lines, columns and authored names only,
+// never a bound value.
 
 using System.Numerics;
 
 namespace AgentPlatform.Expressions.Domain;
 
-/// <summary>A failure of a Calculate step: the line, the name of the value being defined (when known), a stable reason code and a plain message without values.</summary>
+/// <summary>A failure of a Calculate step: the line, the name of the value being defined (when known), a stable reason code, a plain message without values, the column and a suggestion.</summary>
 /// <param name="Line">The 1-based physical line number in the step's text.</param>
 /// <param name="Name">The line's name, or null when it could not be read.</param>
 /// <param name="Code">The reason code (see <see cref="ReasonCodes"/>).</param>
-/// <param name="Message">A plain sentence naming the line and the reason; never contains a value.</param>
-public sealed record ExpressionFailure(int Line, string? Name, string Code, string Message);
+/// <param name="Message">A plain sentence "Line n: reason." plus the suggestion when there is one; never contains a value.</param>
+/// <param name="Column">The 1-based column in the physical line the failure points at (UTF-16 units).</param>
+/// <param name="Suggestion">A "Did you mean ...?" or "Use ..." sentence, or null; it is also the last sentence of <paramref name="Message"/>.</param>
+public sealed record ExpressionFailure(int Line, string? Name, string Code, string Message, int Column = 1, string? Suggestion = null);
 
 /// <summary>The static check of one line.</summary>
 /// <param name="Line">The 1-based physical line number.</param>
 /// <param name="Name">The name the line defines, or null when unreadable.</param>
 /// <param name="OutputType">The type the line produces when it is known before a run (Any when only a run can tell); null when the line has an error.</param>
-/// <param name="Error">The first error on the line, or null.</param>
+/// <param name="Error">The first error on the line (with its column and suggestion), or null.</param>
 public sealed record LineDiagnostic(int Line, string? Name, ExprType? OutputType, ExpressionFailure? Error);
 
 /// <summary>A parsed step that can be evaluated any number of times. Immutable.</summary>
@@ -37,7 +41,7 @@ public sealed class ExpressionProgram
     public IReadOnlyList<string> Names => Lines.Select(l => l.Name).ToList();
 }
 
-internal sealed record ProgramLine(int LineNumber, string Name, Node Root, ExprType Type);
+internal sealed record ProgramLine(int LineNumber, string Name, Node Root, ExprType Type, int ExpressionOffset);
 
 /// <summary>The result of parsing: the diagnostics of every line, and the program when there were no errors.</summary>
 /// <param name="Diagnostics">One entry per non-blank line (the line past the 50-line limit gets one TooManyLines entry).</param>
@@ -84,17 +88,20 @@ public static class ExpressionEngine
     /// <returns>The per-line diagnostics and, when valid, the program.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Walk the lines in order, skipping blank ones (only spaces and tabs). The 51st non-blank line gets TooManyLines and the walk stops.
-    /// 2. For each line: find the first =, check the name (InvalidName, DuplicateName), check the expression (empty is Syntax; over 2,000 characters is
+    /// 1. Collect the distinct binding references used anywhere in the (first 50 non-blank) lines, in order of first appearance; they are suggestion candidates.
+    /// 2. Walk the lines in order, skipping blank ones (only spaces and tabs). The 51st non-blank line gets TooManyLines and the walk stops.
+    /// 3. For each line: find the first =, check the name (InvalidName, DuplicateName), check the expression (empty is Syntax; over 2,000 characters is
     ///    ExpressionTooLong), tokenize the whole expression, then parse it against the names defined so far.
-    /// 3. A line with an error still defines its name (type Any) so later lines do not report a second, cascading error.
-    /// 4. When no line has an error, return the program.
+    /// 4. A line with an error still defines its name (type Any) so later lines do not report a second, cascading error.
+    /// 5. When no line has an error, return the program.
     /// </remarks>
     public static ParseResult Parse(IReadOnlyList<string> lines)
     {
         var diagnostics = new List<LineDiagnostic>();
         var programLines = new List<ProgramLine>();
         var names = new Dictionary<string, ExprType>(StringComparer.Ordinal);
+        var nameOrder = new List<string>();
+        var references = CollectReferences(lines);
         var failed = false;
         var nonBlank = 0;
         for (var index = 0; index < lines.Count; index++)
@@ -106,49 +113,62 @@ public static class ExpressionEngine
             }
 
             var lineNumber = index + 1;
+            var firstColumn = FirstNonBlank(raw) + 1;
             if (++nonBlank > ExpressionLimits.MaxLines)
             {
-                diagnostics.Add(new LineDiagnostic(lineNumber, null, null, Fail(lineNumber, null, new ExprException(ReasonCodes.TooManyLines))));
+                var tooMany = new ExprException(ReasonCodes.TooManyLines, body: "there are more than 50 lines; at most 50 are allowed", absoluteColumn: firstColumn);
+                diagnostics.Add(new LineDiagnostic(lineNumber, null, null, Fail(lineNumber, null, tooMany, 0)));
                 failed = true;
                 break;
             }
 
             string? name = null;
+            var expressionOffset = 0;
             try
             {
                 var equals = raw.IndexOf('=');
                 if (equals < 0)
                 {
-                    throw new ExprException(ReasonCodes.Syntax);
+                    throw new ExprException(ReasonCodes.Syntax, body: "this line has no '='; write each line as name = expression", absoluteColumn: firstColumn);
                 }
 
                 var namePart = raw[..equals].Trim(' ', '\t');
                 if (!IsValidName(namePart))
                 {
-                    throw new ExprException(ReasonCodes.InvalidName);
+                    throw new ExprException(
+                        ReasonCodes.InvalidName,
+                        body: IsNameShape(namePart)
+                            ? $"'{namePart}' is a keyword or function name and cannot be used as a name"
+                            : "the name before '=' is not valid; use 1 to 64 letters, digits or underscores, not starting with a digit",
+                        absoluteColumn: firstColumn);
                 }
 
                 name = namePart;
                 if (names.ContainsKey(name))
                 {
+                    var duplicate = name;
                     name = null;
-                    throw new ExprException(ReasonCodes.DuplicateName);
+                    throw new ExprException(ReasonCodes.DuplicateName, body: $"'{duplicate}' is already defined on an earlier line", absoluteColumn: firstColumn);
                 }
 
-                var expression = raw[(equals + 1)..].Trim(' ', '\t');
+                var rest = raw[(equals + 1)..];
+                expressionOffset = equals + 1 + (rest.Length - rest.TrimStart(' ', '\t').Length);
+                var expression = rest.Trim(' ', '\t');
                 if (expression.Length == 0)
                 {
-                    throw new ExprException(ReasonCodes.Syntax);
+                    throw new ExprException(ReasonCodes.Syntax, body: "there is nothing after '='; write the expression to calculate", absoluteColumn: equals + 1);
                 }
 
                 if (expression.Length > ExpressionLimits.MaxExpressionLength)
                 {
-                    throw new ExprException(ReasonCodes.ExpressionTooLong);
+                    throw new ExprException(ReasonCodes.ExpressionTooLong, body: "the expression is longer than 2000 characters", absoluteColumn: expressionOffset + 1);
                 }
 
-                var root = Parser.Parse(Lexer.Tokenize(expression), names);
+                var scope = new ParseScope { Names = names, NameOrder = nameOrder, References = references };
+                var root = Parser.Parse(Lexer.Tokenize(expression), scope);
                 names[name] = root.StaticType;
-                programLines.Add(new ProgramLine(lineNumber, name, root, root.StaticType));
+                nameOrder.Add(name);
+                programLines.Add(new ProgramLine(lineNumber, name, root, root.StaticType, expressionOffset));
                 diagnostics.Add(new LineDiagnostic(lineNumber, name, root.StaticType, null));
             }
             catch (ExprException ex)
@@ -157,9 +177,10 @@ public static class ExpressionEngine
                 if (name is not null)
                 {
                     names[name] = ExprType.Any;
+                    nameOrder.Add(name);
                 }
 
-                diagnostics.Add(new LineDiagnostic(lineNumber, name ?? TryReadName(raw), null, Fail(lineNumber, name ?? TryReadName(raw), ex)));
+                diagnostics.Add(new LineDiagnostic(lineNumber, name ?? TryReadName(raw), null, Fail(lineNumber, name ?? TryReadName(raw), ex, expressionOffset)));
             }
         }
 
@@ -216,7 +237,7 @@ public static class ExpressionEngine
     /// <returns>The named values in line order, or the failure of the first line that fails.</returns>
     /// <remarks>
     /// Steps: evaluate the lines in order, each with the values of the earlier lines in scope; a line whose result is a list is refused (TypeMismatch);
-    /// a failing line stops the evaluation with its line number and reason code. The result is deterministic for the same inputs.
+    /// a failing line stops the evaluation with its line number, column and reason code. The result is deterministic for the same inputs.
     /// </remarks>
     public static EvaluationResult Evaluate(ExpressionProgram program, IReadOnlyDictionary<string, BindingValue> bindings)
     {
@@ -230,12 +251,14 @@ public static class ExpressionEngine
                 var value = evaluator.Eval(line.Root, scope);
                 if (value.Type == ExprType.List)
                 {
-                    throw new ExprException(ReasonCodes.TypeMismatch);
+                    throw line.Root is BindingNode
+                        ? Evaluator.ListUsed(line.Root)
+                        : new ExprException(ReasonCodes.TypeMismatch, body: "a line's result cannot be a list", position: line.Root.Pos);
                 }
 
                 if (value.Type == ExprType.Text && value.TextValue!.Length > ExpressionLimits.MaxTextLength)
                 {
-                    throw new ExprException(ReasonCodes.TextTooLong);
+                    throw new ExprException(ReasonCodes.TextTooLong, body: "the text is longer than 65536 characters", position: line.Root.Pos);
                 }
 
                 scope[line.Name] = value;
@@ -243,11 +266,69 @@ public static class ExpressionEngine
             }
             catch (ExprException ex)
             {
-                return new EvaluationResult(Array.Empty<NamedValue>(), Fail(line.LineNumber, line.Name, ex));
+                return new EvaluationResult(Array.Empty<NamedValue>(), Fail(line.LineNumber, line.Name, ex, line.ExpressionOffset));
             }
         }
 
         return new EvaluationResult(values, null);
+    }
+
+    /// <summary>Collects the distinct binding references used in the first 50 non-blank lines, in order of first appearance.</summary>
+    /// <param name="lines">The physical lines.</param>
+    /// <returns>The references (suggestion candidates).</returns>
+    private static IReadOnlyList<string> CollectReferences(IReadOnlyList<string> lines)
+    {
+        var references = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var counted = 0;
+        foreach (var raw in lines)
+        {
+            if (IsBlank(raw))
+            {
+                continue;
+            }
+
+            if (++counted > ExpressionLimits.MaxLines)
+            {
+                break;
+            }
+
+            var equals = raw.IndexOf('=');
+            if (equals < 0)
+            {
+                continue;
+            }
+
+            var expression = raw[(equals + 1)..].Trim(' ', '\t');
+            if (expression.Length > ExpressionLimits.MaxExpressionLength)
+            {
+                continue;
+            }
+
+            foreach (var reference in Lexer.FindBindings(expression))
+            {
+                if (seen.Add(reference))
+                {
+                    references.Add(reference);
+                }
+            }
+        }
+
+        return references;
+    }
+
+    /// <summary>The 0-based index of the first character that is not a space or tab.</summary>
+    /// <param name="line">The line (not blank).</param>
+    /// <returns>The index.</returns>
+    private static int FirstNonBlank(string line)
+    {
+        var i = 0;
+        while (i < line.Length && (line[i] == ' ' || line[i] == '\t'))
+        {
+            i++;
+        }
+
+        return i;
     }
 
     /// <summary>True when a line holds only spaces and tabs.</summary>
@@ -255,18 +336,16 @@ public static class ExpressionEngine
     /// <returns>True when blank.</returns>
     private static bool IsBlank(string line) => line.All(c => c == ' ' || c == '\t');
 
-    /// <summary>True when <paramref name="name"/> is 1 to 64 ASCII letters, digits or underscores, not starting with a digit, and not a reserved word or function name.</summary>
+    /// <summary>True when <paramref name="name"/> is 1 to 64 ASCII letters, digits or underscores, not starting with a digit (whatever it is called).</summary>
+    /// <param name="name">The name.</param>
+    /// <returns>True when the shape is right.</returns>
+    private static bool IsNameShape(string name) =>
+        name.Length != 0 && name.Length <= ExpressionLimits.MaxNameLength && !char.IsAsciiDigit(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+
+    /// <summary>True when <paramref name="name"/> has the right shape and is not a reserved word or function name.</summary>
     /// <param name="name">The name.</param>
     /// <returns>True when allowed.</returns>
-    private static bool IsValidName(string name)
-    {
-        if (name.Length == 0 || name.Length > ExpressionLimits.MaxNameLength || char.IsAsciiDigit(name[0]))
-        {
-            return false;
-        }
-
-        return name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') && !Functions.IsReserved(name);
-    }
+    private static bool IsValidName(string name) => IsNameShape(name) && !Functions.IsReserved(name);
 
     /// <summary>Reads the name part of a line when it is a valid name, so diagnostics can show it even when the line has another error.</summary>
     /// <param name="raw">The physical line.</param>
@@ -283,16 +362,19 @@ public static class ExpressionEngine
         return IsValidName(name) ? name : null;
     }
 
-    /// <summary>Builds the failure for a line: its code, and a message that names the line, the name and the reason but never a value.</summary>
+    /// <summary>Builds the failure for a line: its code, column and suggestion, and a message "Line n: reason." plus the suggestion, never a value.</summary>
     /// <param name="line">The line number.</param>
     /// <param name="name">The line name, or null.</param>
     /// <param name="ex">The controlled failure.</param>
+    /// <param name="expressionOffset">The 0-based index of the expression's first character in the physical line.</param>
     /// <returns>The failure.</returns>
-    private static ExpressionFailure Fail(int line, string? name, ExprException ex)
+    /// <remarks>Steps: the column is the failure's absolute column when set, else the expression offset plus the failure's position plus 1 (the expression's first column when there is no position); the body is the specific wording or the code's fallback (with the authored detail); the message is "Line n: body." then a space and the suggestion when there is one.</remarks>
+    private static ExpressionFailure Fail(int line, string? name, ExprException ex, int expressionOffset)
     {
-        var who = name is null ? $"Line {line}" : $"Line {line} ({name})";
-        var detail = ex.Detail is null ? string.Empty : $" '{ex.Detail}'";
-        return new ExpressionFailure(line, name, ex.Code, $"{who} {ReasonCodes.Describe(ex.Code)}{detail}.");
+        var column = ex.AbsoluteColumn > 0 ? ex.AbsoluteColumn : expressionOffset + Math.Max(ex.Position, 0) + 1;
+        var body = ex.Body ?? (ReasonCodes.Describe(ex.Code) + (ex.Detail is null ? string.Empty : $" ('{ex.Detail}')"));
+        var message = $"Line {line}: {body}." + (ex.Suggestion is null ? string.Empty : " " + ex.Suggestion);
+        return new ExpressionFailure(line, name, ex.Code, message, column, ex.Suggestion);
     }
 }
 
@@ -301,22 +383,59 @@ internal sealed class Evaluator
 {
     private readonly IReadOnlyDictionary<string, BindingValue> _bindings;
     private long _rowVisits;
+    private IReadOnlyDictionary<string, ExprValue>? _row;
 
     /// <summary>Creates an evaluator.</summary>
     /// <param name="bindings">The resolved bindings by reference text.</param>
     public Evaluator(IReadOnlyDictionary<string, BindingValue> bindings) => _bindings = bindings;
 
-    /// <summary>Evaluates one node.</summary>
+    /// <summary>Builds the failure for a list used where a single value is needed, with the list-specific suggestion when the list came straight from a binding.</summary>
+    /// <param name="node">The node that produced the list.</param>
+    /// <returns>The failure.</returns>
+    public static ExprException ListUsed(Node node)
+    {
+        if (node is BindingNode binding)
+        {
+            var reference = "{{" + binding.Reference + "}}";
+            return new ExprException(
+                ReasonCodes.TypeMismatch,
+                body: $"'{reference}' is a list, not a single value",
+                suggestion: $"Use {reference}.Sum(r => r.Field) to add a field, {reference}.Count() to count rows, or {reference}[0].Field to read one row.",
+                position: node.Pos);
+        }
+
+        return new ExprException(ReasonCodes.TypeMismatch, body: "a list cannot be used as a single value", position: node.Pos);
+    }
+
+    /// <summary>Evaluates one node, giving a failure without a position the position of the node.</summary>
     /// <param name="node">The node.</param>
     /// <param name="scope">The values of the earlier lines by name.</param>
     /// <returns>The value.</returns>
     /// <exception cref="ExprException">A runtime reason code.</exception>
+    /// <remarks>Steps: evaluate the node; a failure that has no position yet (the innermost node that failed is reached first) takes this node's position and is rethrown.</remarks>
+    public ExprValue Eval(Node node, IReadOnlyDictionary<string, ExprValue> scope)
+    {
+        try
+        {
+            return EvalCore(node, scope);
+        }
+        catch (ExprException ex) when (ex.Position < 0)
+        {
+            throw ex.WithPosition(node.Pos);
+        }
+    }
+
+    /// <summary>Evaluates one node.</summary>
+    /// <param name="node">The node.</param>
+    /// <param name="scope">The values of the earlier lines by name.</param>
+    /// <returns>The value.</returns>
     /// <remarks>
     /// Steps: literals return themselves; a name reads the scope; a binding reads the resolved binding (missing is MissingValue, a list over the row limit is
-    /// ListTooLarge); operands are evaluated left to right and type-checked afterwards, except and/or, which short-circuit; calls evaluate their arguments and
-    /// then apply the function. Recursion depth is bounded by the parser's nesting limit, because operator chains are flat.
+    /// ListTooLarge); operands are evaluated left to right and type-checked afterwards, except and/or and the ternary, which short-circuit (only the chosen branch of
+    /// a ternary or IF is evaluated); calls and methods evaluate their arguments and then apply the function. Recursion depth is bounded by the parser's nesting
+    /// limit, because operator chains are flat and postfix chains are depth-counted.
     /// </remarks>
-    public ExprValue Eval(Node node, IReadOnlyDictionary<string, ExprValue> scope)
+    private ExprValue EvalCore(Node node, IReadOnlyDictionary<string, ExprValue> scope)
     {
         switch (node)
         {
@@ -330,28 +449,26 @@ internal sealed class Evaluator
                 return scope[name.Name];
             case BindingNode binding:
                 return ReadBinding(binding.Reference);
+            case RowFieldNode rowField:
+                return ReadRowField(rowField.Field);
             case NegateNode negate:
             {
-                var operand = Number(Eval(negate.Operand, scope));
+                var operand = Number(negate.Operand, Eval(negate.Operand, scope));
                 return ExprValue.FromNumber(0m - operand);
             }
 
             case NotNode not:
+                return ExprValue.FromBool(!Bool(not.Operand, Eval(not.Operand, scope)));
+            case TernaryNode ternary:
             {
-                var operand = Eval(not.Operand, scope);
-                return operand.Type == ExprType.Bool ? ExprValue.FromBool(!operand.BoolValue) : throw new ExprException(ReasonCodes.TypeMismatch);
+                var condition = Bool(ternary.Condition, Eval(ternary.Condition, scope));
+                return Eval(condition ? ternary.Then : ternary.Else, scope);
             }
 
             case LogicNode logic:
                 foreach (var operand in logic.Operands)
                 {
-                    var value = Eval(operand, scope);
-                    if (value.Type != ExprType.Bool)
-                    {
-                        throw new ExprException(ReasonCodes.TypeMismatch);
-                    }
-
-                    if (value.BoolValue != logic.IsAnd)
+                    if (Bool(operand, Eval(operand, scope)) != logic.IsAnd)
                     {
                         return ExprValue.FromBool(!logic.IsAnd);
                     }
@@ -360,16 +477,27 @@ internal sealed class Evaluator
                 return ExprValue.FromBool(logic.IsAnd);
             case CompareNode compare:
             {
-                var left = Eval(compare.Left, scope);
-                var right = Eval(compare.Right, scope);
+                var left = Scalar(compare.Left, Eval(compare.Left, scope));
+                var right = Scalar(compare.Right, Eval(compare.Right, scope));
                 var result = ValueComparer.Compare(left, right, compare.Operator);
-                return result.Ok ? ExprValue.FromBool(result.Value) : throw new ExprException(result.ErrorCode!);
+                if (result.Ok)
+                {
+                    return ExprValue.FromBool(result.Value);
+                }
+
+                throw result.ErrorCode == ReasonCodes.TypeMismatch
+                    ? new ExprException(ReasonCodes.TypeMismatch, body: $"cannot compare {ExprValue.TypeName(left.Type)} with {ExprValue.TypeName(right.Type)}")
+                    : new ExprException(result.ErrorCode!);
             }
 
             case ArithmeticNode arithmetic:
                 return EvalArithmetic(arithmetic, scope);
             case CallNode call:
                 return EvalCall(call, scope);
+            case MethodNode method:
+                return EvalMethod(method, scope);
+            case IndexFieldNode index:
+                return EvalIndexField(index, scope);
             default:
                 throw new ExprException(ReasonCodes.Syntax);
         }
@@ -379,29 +507,31 @@ internal sealed class Evaluator
     /// <param name="node">The chain.</param>
     /// <param name="scope">The values of earlier lines.</param>
     /// <returns>The result.</returns>
-    /// <remarks>Steps: evaluate the first operand; for each step evaluate the next operand, then require both to be numbers (TypeMismatch), refuse division by zero, compute exactly, and map a result that does not fit to Overflow.</remarks>
+    /// <remarks>Steps: evaluate the first operand; for each step evaluate the next operand, then require both to be numbers (TypeMismatch, pointing at the operand), refuse division by zero, compute exactly, and map a result that does not fit to Overflow (both pointing at the operator).</remarks>
     private ExprValue EvalArithmetic(ArithmeticNode node, IReadOnlyDictionary<string, ExprValue> scope)
     {
         var accumulator = Eval(node.First, scope);
-        foreach (var (op, operandNode) in node.Rest)
+        var accumulatorNode = node.First;
+        foreach (var (op, operandNode, operatorPos) in node.Rest)
         {
             var right = Eval(operandNode, scope);
-            var a = Number(accumulator);
-            var b = Number(right);
+            var a = Number(accumulatorNode, accumulator);
+            var b = Number(operandNode, right);
             decimal result;
             var ok = op switch
             {
                 '+' => DecimalMath.TryAdd(a, b, out result),
                 '-' => DecimalMath.TrySubtract(a, b, out result),
                 '*' => DecimalMath.TryMultiply(a, b, out result),
-                _ => b == 0m ? throw new ExprException(ReasonCodes.DivisionByZero) : DecimalMath.TryDivide(a, b, out result)
+                _ => b == 0m ? throw new ExprException(ReasonCodes.DivisionByZero, body: "cannot divide by zero", position: operatorPos) : DecimalMath.TryDivide(a, b, out result)
             };
             if (!ok)
             {
-                throw new ExprException(ReasonCodes.Overflow);
+                throw new ExprException(ReasonCodes.Overflow, body: "the result is too large or too precise to hold exactly", position: operatorPos);
             }
 
             accumulator = ExprValue.FromNumber(result);
+            accumulatorNode = operandNode;
         }
 
         return accumulator;
@@ -411,7 +541,7 @@ internal sealed class Evaluator
     /// <param name="call">The call.</param>
     /// <param name="scope">The values of earlier lines.</param>
     /// <returns>The result.</returns>
-    /// <remarks>Steps: sum, avg and count evaluate their list (a list is required), count the rows read against the work limit and add exactly; join, days and date have their own argument rules; the rest (abs, round, min, max) require number arguments.</remarks>
+    /// <remarks>Steps: sum, avg and count evaluate their list (a list is required), count the rows read against the work limit and add exactly; join, string.Join, days and date have their own argument rules; the rest (abs, round, min, max) require number arguments.</remarks>
     private ExprValue EvalCall(CallNode call, IReadOnlyDictionary<string, ExprValue> scope)
     {
         switch (call.Function)
@@ -420,13 +550,7 @@ internal sealed class Evaluator
             case "avg":
             case "count":
             {
-                var list = Eval(call.Arguments[0], scope);
-                if (list.Type != ExprType.List)
-                {
-                    throw new ExprException(ReasonCodes.TypeMismatch);
-                }
-
-                var rows = list.Rows!;
+                var rows = ListRows(call.Arguments[0], Eval(call.Arguments[0], scope));
                 if (call.Function == "count")
                 {
                     return ExprValue.FromNumber(rows.Count);
@@ -436,53 +560,48 @@ internal sealed class Evaluator
                 var total = 0m;
                 foreach (var row in rows)
                 {
-                    if (++_rowVisits > ExpressionLimits.MaxRowVisits)
-                    {
-                        throw new ExprException(ReasonCodes.TooMuchWork);
-                    }
-
+                    CountRow();
                     if (!row.TryGetValue(field, out var cell))
                     {
-                        throw new ExprException(ReasonCodes.MissingValue);
+                        throw new ExprException(ReasonCodes.MissingValue, body: $"a row has no value for field '{field}'");
                     }
 
-                    if (!DecimalMath.TryAdd(total, Number(cell), out total))
+                    if (!DecimalMath.TryAdd(total, Number(call.Arguments[1], cell), out total))
                     {
-                        throw new ExprException(ReasonCodes.Overflow);
+                        throw new ExprException(ReasonCodes.Overflow, body: "the result is too large or too precise to hold exactly");
                     }
                 }
 
-                if (call.Function == "sum")
-                {
-                    return ExprValue.FromNumber(total);
-                }
-
-                if (rows.Count == 0)
-                {
-                    throw new ExprException(ReasonCodes.EmptyList);
-                }
-
-                return DecimalMath.TryDivide(total, rows.Count, out var average)
-                    ? ExprValue.FromNumber(average)
-                    : throw new ExprException(ReasonCodes.Overflow);
+                return call.Function == "sum" ? ExprValue.FromNumber(total) : Average(total, rows.Count);
             }
 
             case "join":
             {
+                var values = call.Arguments.Select(a => (Node: a, Value: Eval(a, scope))).ToList();
                 var builder = new System.Text.StringBuilder();
-                var values = call.Arguments.Select(a => Eval(a, scope)).ToList();
-                foreach (var value in values)
+                foreach (var (node, value) in values)
                 {
-                    if (value.Type == ExprType.List)
+                    builder.Append(Scalar(node, value).ToCanonicalString());
+                    CheckLength(builder);
+                }
+
+                return ExprValue.FromText(builder.ToString());
+            }
+
+            case "string.Join":
+            {
+                var values = call.Arguments.Select(a => (Node: a, Value: Eval(a, scope))).ToList();
+                var separator = Text(values[0].Node, values[0].Value);
+                var builder = new System.Text.StringBuilder();
+                for (var i = 1; i < values.Count; i++)
+                {
+                    if (i > 1)
                     {
-                        throw new ExprException(ReasonCodes.TypeMismatch);
+                        builder.Append(separator);
                     }
 
-                    builder.Append(value.ToCanonicalString());
-                    if (builder.Length > ExpressionLimits.MaxTextLength)
-                    {
-                        throw new ExprException(ReasonCodes.TextTooLong);
-                    }
+                    builder.Append(Scalar(values[i].Node, values[i].Value).ToCanonicalString());
+                    CheckLength(builder);
                 }
 
                 return ExprValue.FromText(builder.ToString());
@@ -492,16 +611,18 @@ internal sealed class Evaluator
             {
                 var first = Eval(call.Arguments[0], scope);
                 var second = Eval(call.Arguments[1], scope);
-                var days = IsoDates.DaysBetween(AsDate(first), AsDate(second));
-                return DecimalMath.TryMake(new BigInteger(days), 0, out var daysNumber) ? ExprValue.FromNumber(daysNumber) : throw new ExprException(ReasonCodes.Overflow);
+                var days = IsoDates.DaysBetween(AsDate(call.Arguments[0], first), AsDate(call.Arguments[1], second));
+                return DecimalMath.TryMake(new BigInteger(days), 0, out var daysNumber)
+                    ? ExprValue.FromNumber(daysNumber)
+                    : throw new ExprException(ReasonCodes.Overflow, body: "the result is too large or too precise to hold exactly");
             }
 
             case "date":
-                return ExprValue.FromDate(AsDate(Eval(call.Arguments[0], scope)));
+                return ExprValue.FromDate(AsDate(call.Arguments[0], Eval(call.Arguments[0], scope)));
         }
 
-        var args = call.Arguments.Select(a => Eval(a, scope)).ToList();
-        var numbers = args.Select(Number).ToList();
+        var args = call.Arguments.Select(a => (Node: a, Value: Eval(a, scope))).ToList();
+        var numbers = args.Select(a => Number(a.Node, a.Value)).ToList();
         switch (call.Function)
         {
             case "abs":
@@ -511,7 +632,7 @@ internal sealed class Evaluator
                 var digits = numbers[1];
                 if (digits != Math.Truncate(digits) || digits < 0 || digits > 10)
                 {
-                    throw new ExprException(ReasonCodes.InvalidArgument);
+                    throw new ExprException(ReasonCodes.InvalidArgument, body: "the digits of round must be a whole number from 0 to 10", position: call.Arguments[1].Pos);
                 }
 
                 return ExprValue.FromNumber(DecimalMath.Round(numbers[0], (int)digits));
@@ -526,58 +647,280 @@ internal sealed class Evaluator
         }
     }
 
+    /// <summary>Evaluates a method call: Count, Sum, Average, Any, All, ToUpper, ToLower, Trim or ToString.</summary>
+    /// <param name="method">The method node.</param>
+    /// <param name="scope">The values of earlier lines.</param>
+    /// <returns>The result.</returns>
+    /// <remarks>
+    /// Steps: evaluate the receiver. Count needs a list. Sum, Average, Any and All need a list and run the lambda body once per row with that row bound to the
+    /// parameter (each row read counts toward the row-read limit; Any and All stop at the first deciding row; Sum and Average need number results, Any and All
+    /// yes/no results; Sum of no rows is 0, Average of no rows is EmptyList, Any of none is false, All of none is true). ToUpper, ToLower and Trim need text and map
+    /// ASCII letters only (Trim removes space, tab, CR, LF). ToString() gives the canonical text; ToString(format) needs a number with a numeric format or a date with
+    /// yyyy-MM-dd. A receiver of the wrong type is TypeMismatch.
+    /// </remarks>
+    private ExprValue EvalMethod(MethodNode method, IReadOnlyDictionary<string, ExprValue> scope)
+    {
+        var receiver = Eval(method.Receiver, scope);
+        switch (method.Method)
+        {
+            case "Count":
+                return ExprValue.FromNumber(ListRows(method.Receiver, receiver).Count);
+            case "Sum":
+            case "Average":
+            case "Any":
+            case "All":
+                return EvalLambdaMethod(method, ListRows(method.Receiver, receiver), scope);
+            case "ToUpper":
+                return ExprValue.FromText(TextFormats.ToUpperAscii(Text(method.Receiver, receiver)));
+            case "ToLower":
+                return ExprValue.FromText(TextFormats.ToLowerAscii(Text(method.Receiver, receiver)));
+            case "Trim":
+                return ExprValue.FromText(TextFormats.TrimAscii(Text(method.Receiver, receiver)));
+            case "ToString":
+            {
+                var value = Scalar(method.Receiver, receiver);
+                if (method.Arguments.Count == 0)
+                {
+                    return ExprValue.FromText(value.ToCanonicalString());
+                }
+
+                var formatNode = (TextNode)method.Arguments[0];
+                TextFormats.TryParse(formatNode.Value, out var isDate, out var numeric);
+                if (value.Type != ExprType.Number && value.Type != ExprType.Date)
+                {
+                    throw new ExprException(ReasonCodes.TypeMismatch, body: $"ToString with a format needs a number or a date but found {ExprValue.TypeName(value.Type)}", position: method.Receiver.Pos);
+                }
+
+                if (isDate)
+                {
+                    return value.Type == ExprType.Date
+                        ? ExprValue.FromText(TextFormats.FormatDate(value.DateValue))
+                        : throw new ExprException(ReasonCodes.InvalidFormat, body: "the format yyyy-MM-dd is for dates but the value is a number", position: formatNode.Pos);
+                }
+
+                return value.Type == ExprType.Number
+                    ? ExprValue.FromText(TextFormats.FormatNumber(value.NumberValue, numeric!))
+                    : throw new ExprException(ReasonCodes.InvalidFormat, body: "a numeric format needs a number but the value is a date", position: formatNode.Pos);
+            }
+
+            default:
+                throw new ExprException(ReasonCodes.UnknownMethod, method.Method);
+        }
+    }
+
+    /// <summary>Runs Sum, Average, Any or All over the rows of a list.</summary>
+    /// <param name="method">The method node (its LambdaBody is the per-row expression).</param>
+    /// <param name="rows">The rows.</param>
+    /// <param name="scope">The values of earlier lines (readable inside the body as plain names).</param>
+    /// <returns>The result.</returns>
+    /// <remarks>Steps: for each row count one row read (TooMuchWork past 1,000,000), bind the row, evaluate the body, then add (Sum, Average) or test (Any, All); the row binding is always cleared afterwards.</remarks>
+    private ExprValue EvalLambdaMethod(MethodNode method, IReadOnlyList<IReadOnlyDictionary<string, ExprValue>> rows, IReadOnlyDictionary<string, ExprValue> scope)
+    {
+        var body = method.LambdaBody!;
+        var total = 0m;
+        var previous = _row;
+        try
+        {
+            foreach (var row in rows)
+            {
+                CountRow();
+                _row = row;
+                var value = Eval(body, scope);
+                switch (method.Method)
+                {
+                    case "Sum":
+                    case "Average":
+                        if (!DecimalMath.TryAdd(total, Number(body, value), out total))
+                        {
+                            throw new ExprException(ReasonCodes.Overflow, body: "the result is too large or too precise to hold exactly");
+                        }
+
+                        break;
+                    case "Any":
+                        if (Bool(body, value))
+                        {
+                            return ExprValue.FromBool(true);
+                        }
+
+                        break;
+                    default:
+                        if (!Bool(body, value))
+                        {
+                            return ExprValue.FromBool(false);
+                        }
+
+                        break;
+                }
+            }
+        }
+        finally
+        {
+            _row = previous;
+        }
+
+        return method.Method switch
+        {
+            "Sum" => ExprValue.FromNumber(total),
+            "Average" => Average(total, rows.Count),
+            "Any" => ExprValue.FromBool(false),
+            _ => ExprValue.FromBool(true)
+        };
+    }
+
+    /// <summary>Reads list[n].Field.</summary>
+    /// <param name="node">The node.</param>
+    /// <param name="scope">The values of earlier lines.</param>
+    /// <returns>The field value.</returns>
+    /// <remarks>Steps: the receiver must be a list; an index past the last row is IndexOutOfRange; a row without the field is MissingValue.</remarks>
+    private ExprValue EvalIndexField(IndexFieldNode node, IReadOnlyDictionary<string, ExprValue> scope)
+    {
+        var rows = ListRows(node.List, Eval(node.List, scope));
+        if (node.Index >= rows.Count)
+        {
+            throw new ExprException(ReasonCodes.IndexOutOfRange, body: $"the list has no row at index {node.Index}");
+        }
+
+        return rows[node.Index].TryGetValue(node.Field, out var cell)
+            ? cell
+            : throw new ExprException(ReasonCodes.MissingValue, body: $"row {node.Index} has no value for field '{node.Field}'");
+    }
+
+    /// <summary>Reads a field of the current lambda row.</summary>
+    /// <param name="field">The field name.</param>
+    /// <returns>The value.</returns>
+    private ExprValue ReadRowField(string field) =>
+        _row is not null && _row.TryGetValue(field, out var cell)
+            ? cell
+            : throw new ExprException(ReasonCodes.MissingValue, body: $"a row has no value for field '{field}'");
+
+    /// <summary>Counts one list row read against the work limit.</summary>
+    /// <remarks>Steps: add one; past 1,000,000 in one evaluation the failure is TooMuchWork.</remarks>
+    private void CountRow()
+    {
+        if (++_rowVisits > ExpressionLimits.MaxRowVisits)
+        {
+            throw new ExprException(ReasonCodes.TooMuchWork, body: "more than 1000000 list rows would be read");
+        }
+    }
+
+    /// <summary>The average of a total over a row count.</summary>
+    /// <param name="total">The sum.</param>
+    /// <param name="count">The number of rows.</param>
+    /// <returns>The average (EmptyList when there are no rows).</returns>
+    private static ExprValue Average(decimal total, int count)
+    {
+        if (count == 0)
+        {
+            throw new ExprException(ReasonCodes.EmptyList, body: "cannot average a list with no rows");
+        }
+
+        return DecimalMath.TryDivide(total, count, out var average)
+            ? ExprValue.FromNumber(average)
+            : throw new ExprException(ReasonCodes.Overflow, body: "the result is too large or too precise to hold exactly");
+    }
+
+    /// <summary>Refuses text longer than the text limit.</summary>
+    /// <param name="builder">The text so far.</param>
+    private static void CheckLength(System.Text.StringBuilder builder)
+    {
+        if (builder.Length > ExpressionLimits.MaxTextLength)
+        {
+            throw new ExprException(ReasonCodes.TextTooLong, body: "the text is longer than 65536 characters");
+        }
+    }
+
     /// <summary>Reads a resolved binding as a value.</summary>
     /// <param name="reference">The reference text.</param>
     /// <returns>The value.</returns>
     /// <remarks>Steps: an absent binding is MissingValue; a binding that failed carries its code; a list over 10,000 rows is ListTooLarge; a text over 65,536 characters is TextTooLong.</remarks>
     private ExprValue ReadBinding(string reference)
     {
+        var shown = "{{" + reference + "}}";
         if (!_bindings.TryGetValue(reference, out var binding))
         {
-            throw new ExprException(ReasonCodes.MissingValue, "{{" + reference + "}}");
+            throw new ExprException(ReasonCodes.MissingValue, shown, $"'{shown}' has no value");
         }
 
         if (binding.ErrorCode is not null)
         {
-            throw new ExprException(binding.ErrorCode, "{{" + reference + "}}");
+            throw new ExprException(binding.ErrorCode, shown, $"{ReasonCodes.Describe(binding.ErrorCode)} (in '{shown}')");
         }
 
-        var value = binding.Value ?? throw new ExprException(ReasonCodes.MissingValue, "{{" + reference + "}}");
+        var value = binding.Value ?? throw new ExprException(ReasonCodes.MissingValue, shown, $"'{shown}' has no value");
         if (value.Type == ExprType.List && value.Rows!.Count > ExpressionLimits.MaxListRows)
         {
-            throw new ExprException(ReasonCodes.ListTooLarge);
+            throw new ExprException(ReasonCodes.ListTooLarge, body: "the list has more than 10000 rows");
         }
 
         if (value.Type == ExprType.Text && value.TextValue!.Length > ExpressionLimits.MaxTextLength)
         {
-            throw new ExprException(ReasonCodes.TextTooLong);
+            throw new ExprException(ReasonCodes.TextTooLong, body: "the text is longer than 65536 characters");
         }
 
         return value;
     }
 
+    /// <summary>Requires a single value (not a list).</summary>
+    /// <param name="node">The node that produced the value.</param>
+    /// <param name="value">The value.</param>
+    /// <returns>The value.</returns>
+    private static ExprValue Scalar(Node node, ExprValue value) => value.Type == ExprType.List ? throw ListUsed(node) : value;
+
     /// <summary>Requires a number.</summary>
+    /// <param name="node">The node that produced the value (its position is the failure's position).</param>
     /// <param name="value">The value.</param>
     /// <returns>The number.</returns>
-    private static decimal Number(ExprValue value) =>
-        value.Type == ExprType.Number ? value.NumberValue : throw new ExprException(ReasonCodes.TypeMismatch);
+    private static decimal Number(Node node, ExprValue value) =>
+        Scalar(node, value).Type == ExprType.Number
+            ? value.NumberValue
+            : throw new ExprException(ReasonCodes.TypeMismatch, body: $"expected a number but found {ExprValue.TypeName(value.Type)}", position: node.Pos);
+
+    /// <summary>Requires text.</summary>
+    /// <param name="node">The node that produced the value.</param>
+    /// <param name="value">The value.</param>
+    /// <returns>The text.</returns>
+    private static string Text(Node node, ExprValue value) =>
+        Scalar(node, value).Type == ExprType.Text
+            ? value.TextValue!
+            : throw new ExprException(ReasonCodes.TypeMismatch, body: $"expected text but found {ExprValue.TypeName(value.Type)}", position: node.Pos);
+
+    /// <summary>Requires a yes/no value.</summary>
+    /// <param name="node">The node that produced the value.</param>
+    /// <param name="value">The value.</param>
+    /// <returns>The boolean.</returns>
+    private static bool Bool(Node node, ExprValue value) =>
+        Scalar(node, value).Type == ExprType.Bool
+            ? value.BoolValue
+            : throw new ExprException(ReasonCodes.TypeMismatch, body: $"expected true or false but found {ExprValue.TypeName(value.Type)}", position: node.Pos);
+
+    /// <summary>Requires a list.</summary>
+    /// <param name="node">The node that produced the value.</param>
+    /// <param name="value">The value.</param>
+    /// <returns>The rows.</returns>
+    private static IReadOnlyList<IReadOnlyDictionary<string, ExprValue>> ListRows(Node node, ExprValue value) =>
+        value.Type == ExprType.List
+            ? value.Rows!
+            : throw new ExprException(ReasonCodes.TypeMismatch, body: $"expected a list but found {ExprValue.TypeName(value.Type)}", position: node.Pos);
 
     /// <summary>Reads a date argument: a date value, or text in an accepted ISO 8601 form.</summary>
+    /// <param name="node">The node that produced the value.</param>
     /// <param name="value">The value.</param>
     /// <returns>The instant in UTC.</returns>
     /// <remarks>Steps: a date is returned as is; text is parsed strictly (InvalidDate when it is not a date); any other type is TypeMismatch.</remarks>
-    private static DateTime AsDate(ExprValue value)
+    private static DateTime AsDate(Node node, ExprValue value)
     {
         if (value.Type == ExprType.Date)
         {
             return value.DateValue;
         }
 
-        if (value.Type != ExprType.Text)
+        if (Scalar(node, value).Type != ExprType.Text)
         {
-            throw new ExprException(ReasonCodes.TypeMismatch);
+            throw new ExprException(ReasonCodes.TypeMismatch, body: $"expected a date or ISO date text but found {ExprValue.TypeName(value.Type)}", position: node.Pos);
         }
 
-        return IsoDates.TryParse(value.TextValue!, out var parsed) ? parsed : throw new ExprException(ReasonCodes.InvalidDate);
+        return IsoDates.TryParse(value.TextValue!, out var parsed)
+            ? parsed
+            : throw new ExprException(ReasonCodes.InvalidDate, body: "the text is not a valid ISO 8601 date; use yyyy-MM-dd or yyyy-MM-ddTHH:mm:ssZ", position: node.Pos);
     }
 }

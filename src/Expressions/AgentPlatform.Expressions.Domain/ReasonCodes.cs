@@ -70,33 +70,49 @@ public static class ReasonCodes
     /// <summary>More list rows visited than <see cref="ExpressionLimits.MaxRowVisits"/> in one evaluation.</summary>
     public const string TooMuchWork = "TooMuchWork";
 
-    /// <summary>Plain-language wording for a code. Never includes values.</summary>
+    /// <summary>A method that is not one of the closed set of methods (Sum, Count, Average, Any, All, ToUpper, ToLower, Trim, ToString).</summary>
+    public const string UnknownMethod = "UnknownMethod";
+
+    /// <summary>A lambda (x =&gt; ...) that breaks the lambda rules: not the argument of Sum, Average, Any or All, nested, assigning, using the row variable other than as r.Field, or holding an aggregate.</summary>
+    public const string InvalidLambda = "InvalidLambda";
+
+    /// <summary>A ToString format that is not on the allow-list, or a format that does not fit the value (a date format for a number).</summary>
+    public const string InvalidFormat = "InvalidFormat";
+
+    /// <summary>A list index past the last row.</summary>
+    public const string IndexOutOfRange = "IndexOutOfRange";
+
+    /// <summary>Plain-language fallback wording for a code, a standalone sentence fragment (no line number, no values). Most failures carry a more specific wording.</summary>
     /// <param name="code">The reason code.</param>
     /// <returns>A short sentence fragment.</returns>
     public static string Describe(string code) => code switch
     {
-        InvalidCharacter => "contains a character that is not allowed here",
-        Syntax => "is not written correctly",
-        InvalidName => "has a name that is not allowed",
-        DuplicateName => "uses a name that an earlier line already defines",
-        UnknownName => "uses a name that no earlier line defines",
-        UnknownFunction => "calls a function that does not exist",
-        WrongArguments => "gives a function the wrong arguments",
-        NumberOutOfRange => "has a number that is too large or too precise",
-        InvalidDate => "has a date that is not a valid ISO 8601 date",
-        InvalidArgument => "gives a function an argument outside its allowed range",
-        MissingValue => "needs a value that is missing",
-        TypeMismatch => "mixes values of types that cannot be combined",
-        DivisionByZero => "divides by zero",
-        Overflow => "produces a number that is too large or too precise",
-        EmptyList => "averages a list with no rows",
-        ExpressionTooLong => "is longer than the expression limit",
-        TooManyLines => "is past the limit on the number of lines",
-        TooDeep => "is nested too deeply",
-        ListTooLarge => "uses a list with too many rows",
-        TextTooLong => "makes text that is too long",
-        TooMuchWork => "would read too many list rows",
-        _ => "failed"
+        InvalidCharacter => "a character that is not allowed here was found",
+        Syntax => "the expression is not written correctly",
+        InvalidName => "the name before '=' is not allowed",
+        DuplicateName => "the name is already defined on an earlier line",
+        UnknownName => "the name is not defined on an earlier line",
+        UnknownFunction => "the function does not exist",
+        UnknownMethod => "the method does not exist",
+        InvalidLambda => "the lambda is not allowed here",
+        InvalidFormat => "the format is not allowed",
+        IndexOutOfRange => "the list has no row at that index",
+        WrongArguments => "a function was given the wrong arguments",
+        NumberOutOfRange => "the number is too large or too precise to hold exactly",
+        InvalidDate => "the value is not a valid ISO 8601 date",
+        InvalidArgument => "an argument is outside its allowed range",
+        MissingValue => "a value is missing",
+        TypeMismatch => "values of types that cannot be combined were used together",
+        DivisionByZero => "cannot divide by zero",
+        Overflow => "the result is too large or too precise to hold exactly",
+        EmptyList => "cannot average a list with no rows",
+        ExpressionTooLong => "the expression is longer than the expression limit",
+        TooManyLines => "there are more lines than the limit allows",
+        TooDeep => "the expression is nested too deeply",
+        ListTooLarge => "the list has more rows than the limit allows",
+        TextTooLong => "the text is longer than the limit allows",
+        TooMuchWork => "more list rows would be read than the limit allows",
+        _ => "the calculation failed"
     };
 }
 
