@@ -20,6 +20,15 @@ public sealed class DecisionNodeOptions
     public required string ExpectedValue { get; init; }
 
     /// <summary>
+    /// build-calculate-step: the "Another value from the run" binding (for example <c>{{nodes.calc.output.variance}}</c>) to compare the field against INSTEAD of the fixed
+    /// <see cref="ExpectedValue"/>; null for a decision that compares against a fixed value (every decision that existed before this option).
+    /// </summary>
+    public string? CompareWithBinding { get; init; }
+
+    /// <summary>The raw JSON the orchestrator resolved <see cref="CompareWithBinding"/> to (the "CompareWithResolved" property); null in fixed-value mode.</summary>
+    public string? CompareWithResolvedJson { get; init; }
+
+    /// <summary>
     /// Parses a <c>decision</c> node's <c>Properties</c> bag into a validated options instance.
     /// </summary>
     /// <param name="properties">The node's raw configuration.</param>
@@ -32,7 +41,19 @@ public sealed class DecisionNodeOptions
             throw new InvalidOperationException("A 'decision' node must configure a non-empty 'Field' property.");
         }
 
-        if (!properties.TryGetValue("ExpectedValue", out var expectedValue) || expectedValue is null)
+        // build-calculate-step: a decision may compare against another value from the run ("CompareWithBinding", resolved by the orchestrator into "CompareWithResolved") instead of a fixed ExpectedValue.
+        var compareWithBinding = properties.TryGetValue("CompareWithBinding", out var binding) && !string.IsNullOrWhiteSpace(binding) ? binding : null;
+        string? compareWithResolved = null;
+        if (compareWithBinding is not null)
+        {
+            if (!properties.TryGetValue("CompareWithResolved", out compareWithResolved) || string.IsNullOrWhiteSpace(compareWithResolved))
+            {
+                throw new InvalidOperationException("A 'decision' node's 'CompareWithBinding' must be exactly one binding, such as {{nodes.step.output.value}}, resolved before the node runs.");
+            }
+        }
+
+        string? expectedValue = null;
+        if (compareWithBinding is null && (!properties.TryGetValue("ExpectedValue", out expectedValue) || expectedValue is null))
         {
             throw new InvalidOperationException("A 'decision' node must configure an 'ExpectedValue' property.");
         }
@@ -43,6 +64,13 @@ public sealed class DecisionNodeOptions
             throw new InvalidOperationException($"A 'decision' node's 'Operator' property ('{operatorText}') is not a recognized comparison.");
         }
 
-        return new DecisionNodeOptions { Field = field, ComparisonOperator = parsedOperator, ExpectedValue = expectedValue };
+        return new DecisionNodeOptions
+        {
+            Field = field,
+            ComparisonOperator = parsedOperator,
+            ExpectedValue = expectedValue ?? string.Empty,
+            CompareWithBinding = compareWithBinding,
+            CompareWithResolvedJson = compareWithResolved
+        };
     }
 }

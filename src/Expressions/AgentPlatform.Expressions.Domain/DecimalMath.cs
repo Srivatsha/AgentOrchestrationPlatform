@@ -278,6 +278,13 @@ public static class DecimalMath
         return m.Sign < 0 ? "-" + digits : digits;
     }
 
+    /// <summary>Adds or subtracts exactly.</summary>
+    /// <param name="a">The left operand.</param>
+    /// <param name="b">The right operand.</param>
+    /// <param name="subtract">True to subtract.</param>
+    /// <param name="result">The result on success.</param>
+    /// <returns>False on Overflow.</returns>
+    /// <remarks>Steps: split both; align to the larger scale; add or subtract the mantissas; make the result.</remarks>
     private static bool Combine(decimal a, decimal b, bool subtract, out decimal result)
     {
         var (ma, sa) = Split(a);
@@ -288,6 +295,10 @@ public static class DecimalMath
         return TryMake(subtract ? left - right : left + right, scale, out result);
     }
 
+    /// <summary>Removes trailing fractional zeros (zero becomes 0 at scale 0).</summary>
+    /// <param name="mantissa">The mantissa.</param>
+    /// <param name="scale">The scale.</param>
+    /// <returns>The normalized mantissa and scale.</returns>
     private static (BigInteger Mantissa, int Scale) Strip(BigInteger mantissa, int scale)
     {
         if (mantissa.IsZero)

@@ -22,8 +22,10 @@
 //                                          Rows and, in bulk mode, Content/Reference/ReportingFields are evaluated per row by QueueBulkBinding; ReportingFields is a JSON list whose "value" members are bindings)
 //   * queue.read_items : BatchId, CreatedFrom, CreatedTo   (QueueId is pinned and NOT bindable)
 //   * terminal : Result, ErrorMessage, ReportingFields   (build-queue-dispatch; Result is a JSON mapping, the End step's declared work queue item result; ErrorMessage is text; ReportingFields as above)
-//   * decision : Field                     (special: see ResolveForNode)
+//   * decision : Field, CompareWithBinding (special: see ResolveForNode; CompareWithBinding is "Another value from the run", exactly one binding, resolved into CompareWithResolved)
 //   * transform.set : Fields               (evaluated by TransformNode, not by property substitution)
+//   * transform.calculate : Values         (build-calculate-step; the expression engine finds the references and CalculateBindings resolves them into "ValuesResolved", typed values keyed by reference;
+//                                          a resolved value is data and is never substituted into, or parsed as, an expression)
 // A credential asset is rejected by BindingResolver wherever it appears, so the secret-bearing
 // credential-scope setting (toolkit ScopeName) is never reachable through any bindable property.
 
@@ -37,6 +39,12 @@ public static class NodeBindings
 {
     /// <summary>The synthetic top-level field a decision's bound value is exposed under.</summary>
     public const string BoundDecisionField = "boundValue";
+
+    /// <summary>The decision property holding "Another value from the run": exactly one binding to compare the field with, instead of the fixed ExpectedValue (build-calculate-step).</summary>
+    public const string DecisionCompareWithKey = "CompareWithBinding";
+
+    /// <summary>The property the orchestrator adds to a decision when <see cref="DecisionCompareWithKey"/> is resolved: the value's raw JSON.</summary>
+    public const string DecisionCompareWithResolvedKey = "CompareWithResolved";
 
     /// <summary>The data-transform node's type id (must match the Studio's transformSetNodeType).</summary>
     public const string TransformNodeType = "transform.set";
@@ -100,8 +108,10 @@ public static class NodeBindings
         [QueueReadNodeType] = new[] { "BatchId", "CreatedFrom", "CreatedTo" },
         // The End step's declared result for a queue performer (a JSON mapping).
         [TerminalNodeType] = new[] { "Result", "ErrorMessage", QueueBulkBinding.ReportingFieldsKey },
-        ["decision"] = new[] { "Field" },
-        [TransformNodeType] = new[] { "Fields" }
+        ["decision"] = new[] { "Field", DecisionCompareWithKey },
+        [TransformNodeType] = new[] { "Fields" },
+        // transform.calculate (build-calculate-step): the lines of expressions; references are found by the expression engine and resolved by CalculateBindings.
+        [CalculateBindings.NodeType] = new[] { CalculateBindings.ValuesKey }
     };
 
     /// <summary>True when the property holds a JSON mapping (bindings in its string leaves) rather than text with bindings in it.</summary>
@@ -143,7 +153,8 @@ public static class NodeBindings
                 }
 
                 // A JSON mapping holds its bindings in string leaves, so they are found by walking the JSON, not by parsing the whole text as one template.
-                var references = IsMappingProperty(nodeType, key) ? MappingEvaluator.FindReferences(value)
+                var references = nodeType == CalculateBindings.NodeType ? CalculateBindings.FindReferences(value)
+                    : IsMappingProperty(nodeType, key) ? MappingEvaluator.FindReferences(value)
                     : key == QueueBulkBinding.ReportingFieldsKey ? QueueBulkBinding.FindFieldReferences(value)
                     : BindingResolver.FindReferences(value);
                 foreach (var reference in references)
@@ -215,6 +226,19 @@ public static class NodeBindings
                 continue;
             }
 
+            if (nodeType == CalculateBindings.NodeType)
+            {
+                // Calculate (build-calculate-step): every reference the expressions use is resolved into one "ValuesResolved" JSON object of typed values keyed by reference; the authored text
+                // is left untouched. A reference that does not resolve is recorded as data so the step can fail with its line number and reason code.
+                if (properties.TryGetValue(key, out var calculateValues) && CalculateBindings.TryResolve(calculateValues, scope, out var calculateJson))
+                {
+                    copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
+                    copy[key + ResolvedSuffix] = calculateJson!;
+                }
+
+                continue;
+            }
+
             if (nodeType == ToolRunNodeType)
             {
                 // Arguments is ALWAYS evaluated (a literal line has to become a JSON member too), so the executor receives one JSON object.
@@ -279,6 +303,29 @@ public static class NodeBindings
                 copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
                 copy[key] = BoundDecisionField;
                 previousOutputOverrideJson = "{\"" + BoundDecisionField + "\":" + json + "}";
+                continue;
+            }
+
+            if (nodeType == "decision" && key == DecisionCompareWithKey)
+            {
+                // build-calculate-step: "Another value from the run". It must be exactly one binding; its value keeps its JSON type and is handed to the decision as the resolved copy
+                // "CompareWithResolved" (the authored text is left as it is), so the decision compares two typed values.
+                if (!BindingTemplate.TryParse(value.Trim(), out var compareTemplate, out error) || !compareTemplate.IsSingleReference)
+                {
+                    error = string.IsNullOrEmpty(error)
+                        ? $"Property '{key}': the value to compare with must be exactly one binding, like {{{{nodes.step.output.score}}}}."
+                        : $"Property '{key}': {error}";
+                    return false;
+                }
+
+                if (!BindingResolver.TryResolveJson(value.Trim(), scope, out var compareJson, out error))
+                {
+                    error = $"Property '{key}': {error}";
+                    return false;
+                }
+
+                copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
+                copy[DecisionCompareWithResolvedKey] = compareJson;
                 continue;
             }
 

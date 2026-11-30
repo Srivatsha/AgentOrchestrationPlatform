@@ -250,8 +250,14 @@ public static class ExpressionEngine
         return new EvaluationResult(values, null);
     }
 
+    /// <summary>True when a line holds only spaces and tabs.</summary>
+    /// <param name="line">The line.</param>
+    /// <returns>True when blank.</returns>
     private static bool IsBlank(string line) => line.All(c => c == ' ' || c == '\t');
 
+    /// <summary>True when <paramref name="name"/> is 1 to 64 ASCII letters, digits or underscores, not starting with a digit, and not a reserved word or function name.</summary>
+    /// <param name="name">The name.</param>
+    /// <returns>True when allowed.</returns>
     private static bool IsValidName(string name)
     {
         if (name.Length == 0 || name.Length > ExpressionLimits.MaxNameLength || char.IsAsciiDigit(name[0]))
@@ -262,6 +268,9 @@ public static class ExpressionEngine
         return name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') && !Functions.IsReserved(name);
     }
 
+    /// <summary>Reads the name part of a line when it is a valid name, so diagnostics can show it even when the line has another error.</summary>
+    /// <param name="raw">The physical line.</param>
+    /// <returns>The name, or null when there is no equals sign or the name is not valid.</returns>
     private static string? TryReadName(string raw)
     {
         var equals = raw.IndexOf('=');
@@ -274,6 +283,11 @@ public static class ExpressionEngine
         return IsValidName(name) ? name : null;
     }
 
+    /// <summary>Builds the failure for a line: its code, and a message that names the line, the name and the reason but never a value.</summary>
+    /// <param name="line">The line number.</param>
+    /// <param name="name">The line name, or null.</param>
+    /// <param name="ex">The controlled failure.</param>
+    /// <returns>The failure.</returns>
     private static ExpressionFailure Fail(int line, string? name, ExprException ex)
     {
         var who = name is null ? $"Line {line}" : $"Line {line} ({name})";
@@ -361,6 +375,11 @@ internal sealed class Evaluator
         }
     }
 
+    /// <summary>Evaluates a flat chain of + - * / left to right with exact decimal arithmetic.</summary>
+    /// <param name="node">The chain.</param>
+    /// <param name="scope">The values of earlier lines.</param>
+    /// <returns>The result.</returns>
+    /// <remarks>Steps: evaluate the first operand; for each step evaluate the next operand, then require both to be numbers (TypeMismatch), refuse division by zero, compute exactly, and map a result that does not fit to Overflow.</remarks>
     private ExprValue EvalArithmetic(ArithmeticNode node, IReadOnlyDictionary<string, ExprValue> scope)
     {
         var accumulator = Eval(node.First, scope);
@@ -388,6 +407,11 @@ internal sealed class Evaluator
         return accumulator;
     }
 
+    /// <summary>Evaluates a call to one of the built-in functions.</summary>
+    /// <param name="call">The call.</param>
+    /// <param name="scope">The values of earlier lines.</param>
+    /// <returns>The result.</returns>
+    /// <remarks>Steps: sum, avg and count evaluate their list (a list is required), count the rows read against the work limit and add exactly; join, days and date have their own argument rules; the rest (abs, round, min, max) require number arguments.</remarks>
     private ExprValue EvalCall(CallNode call, IReadOnlyDictionary<string, ExprValue> scope)
     {
         switch (call.Function)
@@ -502,6 +526,10 @@ internal sealed class Evaluator
         }
     }
 
+    /// <summary>Reads a resolved binding as a value.</summary>
+    /// <param name="reference">The reference text.</param>
+    /// <returns>The value.</returns>
+    /// <remarks>Steps: an absent binding is MissingValue; a binding that failed carries its code; a list over 10,000 rows is ListTooLarge; a text over 65,536 characters is TextTooLong.</remarks>
     private ExprValue ReadBinding(string reference)
     {
         if (!_bindings.TryGetValue(reference, out var binding))
@@ -528,9 +556,16 @@ internal sealed class Evaluator
         return value;
     }
 
+    /// <summary>Requires a number.</summary>
+    /// <param name="value">The value.</param>
+    /// <returns>The number.</returns>
     private static decimal Number(ExprValue value) =>
         value.Type == ExprType.Number ? value.NumberValue : throw new ExprException(ReasonCodes.TypeMismatch);
 
+    /// <summary>Reads a date argument: a date value, or text in an accepted ISO 8601 form.</summary>
+    /// <param name="value">The value.</param>
+    /// <returns>The instant in UTC.</returns>
+    /// <remarks>Steps: a date is returned as is; text is parsed strictly (InvalidDate when it is not a date); any other type is TypeMismatch.</remarks>
     private static DateTime AsDate(ExprValue value)
     {
         if (value.Type == ExprType.Date)

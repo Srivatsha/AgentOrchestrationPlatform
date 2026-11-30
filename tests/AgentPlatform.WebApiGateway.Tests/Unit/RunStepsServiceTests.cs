@@ -163,6 +163,7 @@ public sealed class RunStepsServiceTests
     [InlineData("decision", "Decision")]
     [InlineData("data.transform", "Transform")]
     [InlineData("transform.set", "Transform")]
+    [InlineData("transform.calculate", "Transform")]
     [InlineData("approval.human", "Approval")]
     [InlineData("terminal", "End")]
     [InlineData("start", "End")]

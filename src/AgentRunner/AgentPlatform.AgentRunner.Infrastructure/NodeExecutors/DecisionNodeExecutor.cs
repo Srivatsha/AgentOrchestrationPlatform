@@ -47,11 +47,26 @@ public sealed class DecisionNodeExecutor : INodeExecutor
     {
         var options = DecisionNodeOptions.FromProperties(context.Properties);
 
-        var isYes = DecisionNodeExecutorSupport.Evaluate(
-            context.PreviousOutputPayloadJson,
-            options.Field,
-            options.ComparisonOperator,
-            options.ExpectedValue);
+        bool isYes;
+        if (options.CompareWithBinding is null)
+        {
+            isYes = DecisionNodeExecutorSupport.Evaluate(
+                context.PreviousOutputPayloadJson,
+                options.Field,
+                options.ComparisonOperator,
+                options.ExpectedValue);
+        }
+        else
+        {
+            // build-calculate-step: compare with another value from the run, by the engine's shared comparison rules (all logic in DecisionTwoValueComparison).
+            var compared = DecisionTwoValueComparison.Evaluate(context.PreviousOutputPayloadJson, options.Field, options.ComparisonOperator, options.CompareWithResolvedJson!);
+            if (!compared.Ok)
+            {
+                return Task.FromResult(NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, $"Decision '{context.NodeId}': {compared.Message}"));
+            }
+
+            isYes = compared.Matched;
+        }
 
         var outputPayloadJson = System.Text.Json.JsonSerializer.Serialize(new { decisionField = options.Field, matched = isYes });
 

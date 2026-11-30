@@ -123,6 +123,11 @@ public static class IsoDates
     /// <returns>(b minus a) in days, truncated toward zero (negative when b is before a).</returns>
     public static long DaysBetween(DateTime a, DateTime b) => (b.Ticks - a.Ticks) / TimeSpan.TicksPerMillisecond / 86_400_000L;
 
+    /// <summary>True when the <paramref name="count"/> characters from <paramref name="start"/> exist and are all ASCII digits.</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="start">The first position.</param>
+    /// <param name="count">How many characters.</param>
+    /// <returns>True when all are ASCII digits.</returns>
     private static bool Digits(string text, int start, int count)
     {
         for (var i = start; i < start + count; i++)
@@ -136,6 +141,11 @@ public static class IsoDates
         return true;
     }
 
+    /// <summary>Reads <paramref name="count"/> ASCII digits from <paramref name="start"/> as a number (the caller has checked them with Digits).</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="start">The first position.</param>
+    /// <param name="count">How many digits.</param>
+    /// <returns>The number.</returns>
     private static int Num(string text, int start, int count)
     {
         var value = 0;

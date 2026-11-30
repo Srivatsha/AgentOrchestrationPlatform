@@ -42,6 +42,8 @@
     <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj" />
     <ProjectReference Include="..\..\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
     <ProjectReference Include="..\..\AgentToolkit\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />
+    <!-- build-calculate-step: the expression calculator service (Application) that the Calculate node calls. -->
+    <ProjectReference Include="..\..\Expressions\AgentPlatform.Expressions.Application\AgentPlatform.Expressions.Application.csproj" />
     <ProjectReference Include="..\..\AgentRuntime\AgentPlatform.AgentRuntime.Application\AgentPlatform.AgentRuntime.Application.csproj" />
     <ProjectReference Include="..\..\AgentRuntime\AgentPlatform.AgentRuntime.Infrastructure\AgentPlatform.AgentRuntime.Infrastructure.csproj" />
     <ProjectReference Include="..\..\LlmGateway\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj" />

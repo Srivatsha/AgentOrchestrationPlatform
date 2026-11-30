@@ -57,6 +57,8 @@ public static class PromotionGraphValidator
         // build-send-email-step: Send email needs the connection to send from, a To address and a subject (Studio's emailSendNodeType mirrors this).
         [CredentialScopeDeriver.EmailSendNodeType] = new[] { "ConnectionId", "To", "Subject" },
         ["transform.set"] = new[] { "Fields" },
+        // build-calculate-step: Calculate needs its lines (see CalculateRules for what is checked beyond presence).
+        [CalculateRules.CalculateNodeType] = new[] { "Values" },
         // Agent contracts (ADR 0002): a deterministic JSON mapping (see AgentContractRules for what is checked beyond presence).
         ["data.transform"] = new[] { "Mapping" },
         // build-queue-dispatch (queue step 13): both queue steps need their pinned queue; CheckQueueNodes also requires it to be a well-formed GUID of a queue in the workflow's own project.
@@ -105,7 +107,8 @@ public static class PromotionGraphValidator
                 continue;
             }
 
-            foreach (var key in required.Where(k => !node.Properties.TryGetValue(k, out var value) || string.IsNullOrWhiteSpace(value)))
+            // build-calculate-step: a decision that compares with another value from the run (CompareWithBinding) needs no fixed ExpectedValue.
+            foreach (var key in required.Where(k => (!node.Properties.TryGetValue(k, out var value) || string.IsNullOrWhiteSpace(value)) && !(k == "ExpectedValue" && CalculateRules.UsesCompareWith(node))))
             {
                 issues.Add(new PromotionIssue("MISSING_REQUIRED_PROPERTY", $"{Name(node)} is missing '{key}'.", node.NodeId));
             }
@@ -120,6 +123,9 @@ public static class PromotionGraphValidator
         // Agent contracts (ADR 0002): typed agent inputs against the pinned versions' input schemas (AGENT_INPUT_MISMATCH) and data.transform mappings.
         issues.AddRange(AgentContractRules.CheckAgentInputs(graph, agentPins));
         issues.AddRange(AgentContractRules.CheckTransformNodes(graph));
+        // build-calculate-step: every Calculate line parsed by the shared expression engine, and the Decision's compare-with binding.
+        issues.AddRange(CalculateRules.CheckCalculateNodes(graph));
+        issues.AddRange(CalculateRules.CheckDecisionCompareWith(graph));
 
         foreach (var node in graph.Nodes)
         {

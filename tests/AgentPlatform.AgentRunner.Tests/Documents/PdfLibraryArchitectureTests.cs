@@ -104,7 +104,8 @@ public sealed class PdfLibraryArchitectureTests
         var application = Files("*.csproj").Single(p => Path.GetFileNameWithoutExtension(p) == "AgentPlatform.AgentRunner.Application");
         var applicationDocument = XDocument.Load(application);
         Assert.Empty(applicationDocument.Descendants("PackageReference"));
-        Assert.Equal(new[] { "AgentPlatform.AgentRunner.Domain" }, applicationDocument.Descendants("ProjectReference").Select(e => Path.GetFileNameWithoutExtension(((string?)e.Attribute("Include") ?? string.Empty).Replace('\\', '/'))).ToArray());
+        // build-calculate-step: the pure expression engine Domain (references nothing, like AgentContracts.Domain elsewhere) is the one other project Application may reference.
+        Assert.Equal(new[] { "AgentPlatform.AgentRunner.Domain", "AgentPlatform.Expressions.Domain" }, applicationDocument.Descendants("ProjectReference").Select(e => Path.GetFileNameWithoutExtension(((string?)e.Attribute("Include") ?? string.Empty).Replace('\\', '/'))).ToArray());
         Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(application)!, "Documents", "PdfTextExtraction.cs")));
 
         var infrastructure = Files("*.csproj").Single(p => Path.GetFileNameWithoutExtension(p) == "AgentPlatform.AgentRunner.Infrastructure");

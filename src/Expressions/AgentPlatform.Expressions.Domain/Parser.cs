@@ -151,8 +151,11 @@ internal sealed class Parser
         return root;
     }
 
+    /// <summary>The token being looked at.</summary>
     private Token Current => _tokens[_position];
 
+    /// <summary>Counts one more level of nesting (a bracket, a call or a prefix operator) and refuses the 33rd.</summary>
+    /// <remarks>Steps: add one to the depth counter; when it passes the limit throw TooDeep, so recursion is bounded without relying on the thread stack.</remarks>
     private void Enter()
     {
         if (++_depth > ExpressionLimits.MaxDepth)
@@ -161,8 +164,14 @@ internal sealed class Parser
         }
     }
 
+    /// <summary>True when the current token is the identifier <paramref name="word"/> (used for the keywords and, or, not).</summary>
+    /// <param name="word">The keyword.</param>
+    /// <returns>True when it matches.</returns>
     private bool IsWord(string word) => Current.Kind == TokenKind.Identifier && Current.Text == word;
 
+    /// <summary>Parses <c>and { "or" and }</c>.</summary>
+    /// <returns>The node (a flat logic node when there is more than one operand).</returns>
+    /// <remarks>Steps: parse the first and-expression; while the next word is or, parse another; return a flat chain.</remarks>
     private Node ParseOr()
     {
         var first = ParseAnd();
@@ -181,6 +190,9 @@ internal sealed class Parser
         return new LogicNode { IsAnd = false, Operands = operands, StaticType = ExprType.Bool };
     }
 
+    /// <summary>Parses <c>not { "and" not }</c>.</summary>
+    /// <returns>The node (a flat logic node when there is more than one operand).</returns>
+    /// <remarks>Steps: parse the first not-expression; while the next word is and, parse another; return a flat chain.</remarks>
     private Node ParseAnd()
     {
         var first = ParseNot();
@@ -199,6 +211,9 @@ internal sealed class Parser
         return new LogicNode { IsAnd = true, Operands = operands, StaticType = ExprType.Bool };
     }
 
+    /// <summary>Parses <c>"not" not | comparison</c>.</summary>
+    /// <returns>The node.</returns>
+    /// <remarks>Steps: for the word not, enter one level of nesting, parse the operand and leave the level; otherwise parse a comparison.</remarks>
     private Node ParseNot()
     {
         if (IsWord("not"))
@@ -213,6 +228,9 @@ internal sealed class Parser
         return ParseComparison();
     }
 
+    /// <summary>Parses <c>additive [ comparison-operator additive ]</c>; a second comparison operator is left over and fails as Syntax.</summary>
+    /// <returns>The node.</returns>
+    /// <remarks>Steps: parse the left additive; if a comparison token follows, consume it and parse the right additive.</remarks>
     private Node ParseComparison()
     {
         var left = ParseAdditive();
@@ -233,6 +251,9 @@ internal sealed class Parser
         return new CompareNode { Left = left, Operator = op, Right = right, StaticType = ExprType.Bool };
     }
 
+    /// <summary>Parses <c>term { ("+" | "-") term }</c> as a flat left-to-right chain.</summary>
+    /// <returns>The node.</returns>
+    /// <remarks>Steps: parse a term; while + or - follows, consume it and parse another term (a loop, so a long chain adds no depth).</remarks>
     private Node ParseAdditive()
     {
         var first = ParseTerm();
@@ -247,6 +268,9 @@ internal sealed class Parser
         return rest is null ? first : new ArithmeticNode { First = first, Rest = rest, StaticType = ExprType.Number };
     }
 
+    /// <summary>Parses <c>unary { ("*" | "/") unary }</c> as a flat left-to-right chain.</summary>
+    /// <returns>The node.</returns>
+    /// <remarks>Steps: parse a unary; while * or / follows, consume it and parse another unary.</remarks>
     private Node ParseTerm()
     {
         var first = ParseUnary();
@@ -261,6 +285,9 @@ internal sealed class Parser
         return rest is null ? first : new ArithmeticNode { First = first, Rest = rest, StaticType = ExprType.Number };
     }
 
+    /// <summary>Parses <c>"-" unary | primary</c>.</summary>
+    /// <returns>The node.</returns>
+    /// <remarks>Steps: for a minus, enter one level of nesting, parse the operand and leave the level; otherwise parse a primary.</remarks>
     private Node ParseUnary()
     {
         if (Current.Kind == TokenKind.Minus)
@@ -275,6 +302,9 @@ internal sealed class Parser
         return ParsePrimary();
     }
 
+    /// <summary>Parses a number, text, binding, bracketed expression, name or call.</summary>
+    /// <returns>The node.</returns>
+    /// <remarks>Steps: switch on the token; a number is parsed exactly (NumberOutOfRange when it does not fit); a bracket enters one level of nesting; an identifier goes to <see cref="ParseIdentifier"/>; anything else is Syntax.</remarks>
     private Node ParsePrimary()
     {
         var token = Current;
@@ -311,6 +341,10 @@ internal sealed class Parser
         }
     }
 
+    /// <summary>Parses an identifier: true, false, a call, or a name of an earlier line.</summary>
+    /// <param name="word">The identifier text.</param>
+    /// <returns>The node.</returns>
+    /// <remarks>Steps: true/false are literals; and/or/not here are Syntax; a following ( makes it a call; otherwise it must be a name defined on an earlier line (UnknownName).</remarks>
     private Node ParseIdentifier(string word)
     {
         _position++;
@@ -337,6 +371,10 @@ internal sealed class Parser
         return new NameNode { Name = word, StaticType = type };
     }
 
+    /// <summary>Parses a call's argument list and checks the function name and argument count.</summary>
+    /// <param name="function">The function name.</param>
+    /// <returns>The call node.</returns>
+    /// <remarks>Steps: an unknown function is UnknownFunction before any argument is read; enter one level of nesting; parse comma-separated expressions up to the closing bracket; check the count (and that sum/avg get a text literal field) after the closing bracket, else WrongArguments.</remarks>
     private Node ParseCall(string function)
     {
         if (!Functions.ResultTypes.TryGetValue(function, out var resultType))
@@ -368,6 +406,8 @@ internal sealed class Parser
         return new CallNode { Function = function, Arguments = arguments, StaticType = resultType };
     }
 
+    /// <summary>Consumes the current token when it is <paramref name="kind"/>, else fails as Syntax.</summary>
+    /// <param name="kind">The expected kind.</param>
     private void Expect(TokenKind kind)
     {
         if (Current.Kind != kind)

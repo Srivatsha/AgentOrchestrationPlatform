@@ -162,6 +162,11 @@ internal static class Lexer
         }
     }
 
+    /// <summary>Reads a text literal starting at the opening quote.</summary>
+    /// <param name="text">The expression.</param>
+    /// <param name="i">The position of the opening quote; moved past the closing quote.</param>
+    /// <returns>The unescaped text.</returns>
+    /// <remarks>Steps: read characters until the closing quote; only the escapes \" and \\ are allowed (else Syntax); control characters are InvalidCharacter; running out of input is Syntax.</remarks>
     private static string ReadText(string text, ref int i)
     {
         i++;
@@ -199,6 +204,11 @@ internal static class Lexer
         }
     }
 
+    /// <summary>Reads a binding token starting at the opening braces.</summary>
+    /// <param name="text">The expression.</param>
+    /// <param name="i">The position of the first brace; moved past the closing braces.</param>
+    /// <returns>The reference text between the braces, trimmed.</returns>
+    /// <remarks>Steps: read up to the closing braces; a single brace, a nested brace, a control character or running out of input is Syntax; an empty or over-long reference is Syntax.</remarks>
     private static string ReadBinding(string text, ref int i)
     {
         i += 2;

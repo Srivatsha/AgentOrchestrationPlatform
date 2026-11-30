@@ -422,18 +422,19 @@ public static class NodeTypeDescriptorCatalog
 
         new NodeTypeDescriptor(
             "decision", "Decision", "decision", "Logic",
-            "Compares one field of the previous node's output with an expected value and routes the run along the outgoing edge whose condition matches the result.",
+            "Compares one field of the previous node's output with an expected value, or with another value from the run, and routes the run along the outgoing edge whose condition matches the result.",
             "Activity",
             new[]
             {
                 new NodePropertyDescriptor("Field", "string", true, true, "input", "The field of the previous node's output to test (for example score). A binding picks a value from any earlier node."),
                 new NodePropertyDescriptor("Operator", "enum", true, false, "config", "The comparison.", "Equals", new[] { "Equals", "NotEquals", "GreaterThan", "GreaterThanOrEqual", "LessThan", "LessThanOrEqual" }),
-                new NodePropertyDescriptor("ExpectedValue", "string", true, false, "config", "The value to compare with."),
+                new NodePropertyDescriptor("ExpectedValue", "string", false, false, "config", "The fixed value to compare with. Required unless CompareWithBinding is set."),
+                new NodePropertyDescriptor("CompareWithBinding", "string", false, true, "input", "\"Another value from the run\": exactly one binding, such as {{nodes.calc.output.tolerance}}, to compare the field with instead of a fixed ExpectedValue. Both sides are compared by the same rules as the Calculate step: numbers numerically (so 12.50 equals 12.5, even when one arrives as text), text ignoring case, dates by instant. Two values that cannot be compared with > >= < <= fail the step (Validation) naming the reason. When set it replaces ExpectedValue; a decision without it behaves exactly as before."),
                 new NodePropertyDescriptor("MaxIterations", "number", false, false, "config", "When the decision guards a loop, a cap on how many times the loop may re-enter; read by the graph validation that refuses a loop with no way out, not by the executor."),
             },
             NoOutputs,
             new NodeBehaviourDescriptor(false, "Not retried: a decision is a pure comparison and takes no retry policy.",
-                "A missing Field, ExpectedValue or an unrecognised Operator fails with Validation. A decision with no outgoing edge is a dead end and is refused by validation. " + FailureRouteNote),
+                "A missing Field, a missing ExpectedValue (when there is no CompareWithBinding), values that cannot be compared or an unrecognised Operator fails with Validation. A decision with no outgoing edge is a dead end and is refused by validation. " + FailureRouteNote),
             new[] { new NodeLimitDescriptor("Loop guard", "MaxIterations or a non-Always escape edge", "A loop through a decision needs a way out, or promotion is refused.") },
             new NodeExampleDescriptor("Is the score high enough", new Dictionary<string, string>
             {
@@ -586,6 +587,30 @@ public static class NodeTypeDescriptorCatalog
             new NodeExampleDescriptor("Build a validator's input from an extractor's result", new Dictionary<string, string>
             {
                 ["Mapping"] = "{\"subject\":{\"vendorName\":\"{{nodes.extract.output.result.vendorName}}\",\"total\":\"{{nodes.extract.output.result.total}}\"},\"rules\":[\"total equals subtotal plus tax\"]}",
+            })),
+
+        new NodeTypeDescriptor(
+            "transform.calculate", "Calculate", "action", "Flow control",
+            "Calculates named values from earlier steps' outputs, with no model and no code: arithmetic, rounding, totals over the rows of a list, comparisons, text join and days between dates. Each value is one line, written name = expression, and a later line can use an earlier name. Use it to compute a price variance or a short quantity and then branch on it with a Decision that compares two values. It uses exact decimal numbers (0.1 + 0.2 is 0.3), never changes a value it reads, and never runs anything a value contains.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("Values", "string", true, true, "input", "One line per value, written name = expression; a later line can use an earlier name. Numbers are exact decimals; text is written in double quotes; true and false are yes/no. Operators: + - * / and brackets, == != < <= > >=, and, or, not. Functions: abs(x), round(x, digits) (half away from zero), min(a, b, ...), max(a, b, ...), sum(list, \"Field\"), count(list), avg(list, \"Field\") over the rows of a list, join(a, b, ...) to join text, days(dateA, dateB) and date(\"2026-01-31\") (ISO 8601, UTC). Bindings such as {{nodes.po.output.unitPrice}} are values: a value that looks like an expression stays plain text. At most 50 lines, 2,000 characters per expression, nesting 32 and 10,000 rows per list. See the Workflow Studio help for examples."),
+            },
+            NoOutputs,
+            new NodeBehaviourDescriptor(false, "Not retried: it is a pure computation.",
+                "A line that is not valid, a name or function that does not exist, a missing value, a type mismatch (such as text in arithmetic), a division by zero or a limit fails the node with a Validation error that names the line and the reason (never a value). The output fields are the names on the lines, in order. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Lines", "50", "At most 50 non-blank lines."),
+                new NodeLimitDescriptor("Expression length", "2,000 characters", "Per line, after the equals sign."),
+                new NodeLimitDescriptor("Nesting", "32", "Brackets, calls and prefix operators."),
+                new NodeLimitDescriptor("List size", "10,000 rows", "A list a line sums or counts."),
+                new NodeLimitDescriptor("Result size", "128 KB", "The object of calculated values is capped, so it can be carried to later steps."),
+            },
+            new NodeExampleDescriptor("Price variance against the purchase order", new Dictionary<string, string>
+            {
+                ["Values"] = "variance = round({{nodes.invoice.output.unitPrice}} - {{nodes.po.output.unitPrice}}, 2)\nwithinTolerance = abs(variance) <= 0.5",
             })),
 
         new NodeTypeDescriptor(

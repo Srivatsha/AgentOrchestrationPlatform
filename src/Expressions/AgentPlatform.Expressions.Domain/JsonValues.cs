@@ -102,6 +102,10 @@ public static class JsonValues
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
+    /// <summary>Converts one JSON scalar to a binding value.</summary>
+    /// <param name="element">The element.</param>
+    /// <returns>The value, or a failed binding with a reason code.</returns>
+    /// <remarks>Steps: numbers parse exactly; strings become text (limited in length); true/false become booleans; null is a missing value; objects and arrays are not scalars (TypeMismatch).</remarks>
     private static BindingValue Scalar(JsonElement element)
     {
         switch (element.ValueKind)

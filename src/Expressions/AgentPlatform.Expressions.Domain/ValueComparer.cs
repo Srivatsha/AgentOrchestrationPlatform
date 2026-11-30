@@ -127,5 +127,8 @@ public static class ValueComparer
         return new CompareResult(true, answer, null);
     }
 
+    /// <summary>A failed comparison with a reason code.</summary>
+    /// <param name="code">The reason code.</param>
+    /// <returns>The failed result.</returns>
     private static CompareResult Fail(string code) => new(false, false, code);
 }
