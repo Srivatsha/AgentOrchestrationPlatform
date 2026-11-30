@@ -144,6 +144,55 @@ describe('HttpApprovalClient (real client, mocked network)', () => {
     }
   });
 
+  it('getCounts reads GET /api/v1/approvals/counts and returns the four numbers', async () => {
+    mockServer.use(http.get('/api/v1/approvals/counts', () => HttpResponse.json({ inbox: 2, team: 5, links: 1, total: 3 })));
+    await expect(client.getCounts()).resolves.toEqual({ inbox: 2, team: 5, links: 1, total: 3 });
+  });
+
+  it('getSummary sends the week start as a UTC instant and the project only when given', async () => {
+    const urls: string[] = [];
+    const body = { inbox: 3, team: 5, links: 1, total: 4, overdue: 1, dueSoon: 2, completedCount: 14, averageDecisionSeconds: 7800 };
+    mockServer.use(
+      http.get('/api/v1/approvals/summary', ({ request }) => {
+        urls.push(request.url);
+        return HttpResponse.json(body);
+      }),
+    );
+    const since = new Date('2026-11-23T08:00:00Z');
+    await expect(client.getSummary(null, since)).resolves.toEqual(body);
+    await client.getSummary('p-1', since);
+    expect(new URL(urls[0]).searchParams.get('since')).toBe('2026-11-23T08:00:00.000Z');
+    expect(new URL(urls[0]).searchParams.has('projectId')).toBe(false);
+    expect(new URL(urls[1]).searchParams.get('projectId')).toBe('p-1');
+  });
+
+  it('getSummary throws not-found for a project the server does not know', async () => {
+    mockServer.use(http.get('/api/v1/approvals/summary', () => HttpResponse.json({ title: 'Project not found.' }, { status: 404 })));
+    await expect(client.getSummary('nope', new Date())).rejects.toMatchObject({ kind: 'not-found' });
+  });
+
+  it('the paged lists add projectId, sla and since only when a filter is given', async () => {
+    const urls: string[] = [];
+    mockServer.use(
+      http.get('/api/v1/approvals', ({ request }) => {
+        urls.push(request.url);
+        return HttpResponse.json({ items: [], totalCount: 0, page: 1, pageSize: 25 });
+      }),
+    );
+    await client.listPendingTasksPage(1, 25);
+    await client.listPendingTasksPage(1, 25, 'mine', { projectId: 'p-1', sla: 'overdue' });
+    await client.listResolvedTasksPage(1, 25, { since: '2026-11-23T08:00:00.000Z' });
+    const q = urls.map((u) => new URL(u).searchParams);
+    expect([q[0].has('projectId'), q[0].has('sla'), q[0].has('since')]).toEqual([false, false, false]);
+    expect([q[1].get('projectId'), q[1].get('sla'), q[1].get('state')]).toEqual(['p-1', 'overdue', 'pending']);
+    expect([q[2].get('since'), q[2].get('state')]).toEqual(['2026-11-23T08:00:00.000Z', 'resolved']);
+  });
+
+  it('getCounts throws a forbidden ApiError on 403', async () => {
+    mockServer.use(http.get('/api/v1/approvals/counts', () => new HttpResponse(null, { status: 403 })));
+    await expect(client.getCounts()).rejects.toMatchObject({ kind: 'forbidden' });
+  });
+
   it('resolve refuses a rejection without a comment before any request is made', async () => {
     let called = false;
     mockServer.use(

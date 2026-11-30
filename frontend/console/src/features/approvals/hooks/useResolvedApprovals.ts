@@ -6,7 +6,7 @@
  */
 import { useClients } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
-import type { ApprovalTask } from '@/shared/api/types';
+import type { ApprovalListFilter, ApprovalTask } from '@/shared/api/types';
 import type { Paging } from '@/shared/ui/Pager';
 import { usePagedQuery } from '@/shared/hooks/usePagedQuery';
 
@@ -27,6 +27,7 @@ export interface UseResolvedApprovalsResult {
  * Loads one page of the resolved approval tasks, newest first.
  * @param enabled When false nothing is fetched (the Resolved tab is not open), so the Gateway is
  * only asked for history when a person looks at it.
+ * @param filter Optional project and decided-since narrowing ("completed this week"); changing it returns the list to page 1.
  * @returns The page's tasks, the total, the Pager state, loading and error state, and a manual refresh.
  * @remarks
  * Steps:
@@ -34,10 +35,11 @@ export interface UseResolvedApprovalsResult {
  * 2. Any failure becomes an `ApiError` so the view can tell 403 from a generic error.
  * 3. A response that arrives after the view changed or unmounted is ignored.
  */
-export function useResolvedApprovals(enabled: boolean): UseResolvedApprovalsResult {
+export function useResolvedApprovals(enabled: boolean, filter?: ApprovalListFilter): UseResolvedApprovalsResult {
   const { approvalClient } = useClients();
-  const query = usePagedQuery<ApprovalTask>((page, pageSize) => approvalClient.listResolvedTasksPage(page, pageSize), [approvalClient], {
+  const query = usePagedQuery<ApprovalTask>((page, pageSize) => approvalClient.listResolvedTasksPage(page, pageSize, filter), [approvalClient, JSON.stringify(filter ?? null)], {
     enabled,
+    resetKey: JSON.stringify(filter ?? null),
     paramPrefix: 'resolved-',
     failureMessage: 'Failed to load resolved approvals.',
   });

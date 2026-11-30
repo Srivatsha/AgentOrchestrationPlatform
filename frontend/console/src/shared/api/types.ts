@@ -133,6 +133,48 @@ export interface RunSummaryPage {
  */
 export type RunDetail = RunSummary;
 
+/** Optional narrowing of an approvals list (the summary cards open the lists with it). */
+export interface ApprovalListFilter {
+  /** Only tasks of this project (the server answers 404 for a project the caller cannot reach). */
+  projectId?: string | null;
+  /** Pending lists: only overdue tasks, or only those due in the next 24 hours. */
+  sla?: 'overdue' | 'due24h';
+  /** Completed list: only tasks decided at or after this instant (ISO 8601, UTC). */
+  since?: string;
+}
+
+/** The numbers behind the Approvals summary cards and tab badges (`GET /api/v1/approvals/summary`), for one project or all projects. */
+export interface ApprovalSummary {
+  /** Pending tasks the caller can decide (the Inbox list total). */
+  inbox: number;
+  /** Pending tasks in the Team list total. */
+  team: number;
+  /** Project link requests the caller could decide (own requests left out). */
+  links: number;
+  /** Inbox plus links. */
+  total: number;
+  /** Inbox tasks past their SLA. */
+  overdue: number;
+  /** Inbox tasks within SLA and due in the next 24 hours. */
+  dueSoon: number;
+  /** Tasks decided since the start of the week that the caller may see. */
+  completedCount: number;
+  /** Mean seconds from request to decision for those, or null when there are none. */
+  averageDecisionSeconds: number | null;
+}
+
+/** How many items wait for the signed-in user on each approvals tab (`GET /api/v1/approvals/counts`). */
+export interface ApprovalCounts {
+  /** Pending approval tasks the caller can decide (the Inbox list total). */
+  inbox: number;
+  /** Pending tasks in the Team list total (includes ones the caller can only read). */
+  team: number;
+  /** Project link requests the caller could decide (their own requests are left out; zero without connectors.publish). */
+  links: number;
+  /** What the left-menu badge shows: inbox plus links, the two things the caller can act on. */
+  total: number;
+}
+
 /**
  * A human-in-the-loop approval task as the inbox shows it, mapped from the Gateway's
  * `ApprovalTaskHttpResponse`. `slaDueAt` is what lets the UI show "waiting on Jordan, due in 3h"

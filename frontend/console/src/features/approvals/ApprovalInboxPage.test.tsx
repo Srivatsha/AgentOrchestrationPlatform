@@ -15,7 +15,7 @@ import { ApprovalInboxPage } from './ApprovalInboxPage';
 import { ClientProvider } from '@/shared/api/ClientProvider';
 import { AuthContextTestHarness } from '@/features/auth/testHarness';
 import { ApiError } from '@/shared/api/errors';
-import { FakeApprovalClient, type FakeApprovalOptions } from '@/shared/test/fakeClients';
+import { FakeApprovalClient, FakeProjectClient, type FakeApprovalOptions } from '@/shared/test/fakeClients';
 import { makeApprovalDetail, makeApprovalTask } from '@/shared/test/approvalFixtures';
 import type { IApprovalClient } from '@/shared/api/IApprovalClient';
 import type { ApprovalTask } from '@/shared/api/types';
@@ -30,7 +30,7 @@ const SESSION = {
 function renderInbox(client: IApprovalClient, entry = '/approvals', permissions: readonly string[] = [PERMISSIONS.approvalsResolve]) {
   return render(
     <AuthContextTestHarness session={SESSION} permissions={permissions}>
-      <ClientProvider clients={{ approvalClient: client }}>
+      <ClientProvider clients={{ approvalClient: client, projectClient: new FakeProjectClient() }}>
         <MemoryRouter initialEntries={[entry]}>
           <ApprovalInboxPage />
         </MemoryRouter>
@@ -53,6 +53,8 @@ describe('ApprovalInboxPage pending view', () => {
       listResolvedTasksPage: async () => ({ items: [], totalCount: 0 }),
       getTask: async () => makeApprovalDetail(),
       resolve: async () => {},
+      getCounts: async () => ({ inbox: 0, team: 0, links: 0, total: 0 }),
+      getSummary: async () => ({ inbox: 0, team: 0, links: 0, total: 0, overdue: 0, dueSoon: 0, completedCount: 0, averageDecisionSeconds: null }),
     };
     renderInbox(never);
     expect(screen.getByText('Loading approvals…')).toBeInTheDocument();
@@ -60,7 +62,7 @@ describe('ApprovalInboxPage pending view', () => {
 
   it('shows the empty state', async () => {
     renderInbox(fakeWith([]));
-    expect(await screen.findByText('No pending approvals.')).toBeInTheDocument();
+    expect(await screen.findByText('Your inbox is empty. Nothing is waiting for you.')).toBeInTheDocument();
   });
 
   it('shows the real assignee, workflow with version, step, SLA and a link to the run', async () => {
@@ -220,7 +222,7 @@ describe('ApprovalInboxPage resolved view', () => {
   const cancelled = makeApprovalTask({ taskId: 'done-2', status: 'Cancelled', nodeName: 'Second gate', resolvedAt: new Date('2026-11-07T11:00:00Z') });
 
   it('lists decision, resolver, comment and time, and says a cancelled task closed with the run', async () => {
-    renderInbox(fakeWith([], undefined, { resolved: [decided, cancelled] }), '/approvals?view=resolved');
+    renderInbox(fakeWith([], undefined, { resolved: [decided, cancelled] }), '/approvals?view=completed');
     const row = await screen.findByTestId('resolved-row-done-1');
     expect(row).toHaveTextContent('Rejected');
     expect(row).toHaveTextContent('Jordan Lee');
@@ -230,25 +232,25 @@ describe('ApprovalInboxPage resolved view', () => {
   });
 
   it('shows the empty state', async () => {
-    renderInbox(fakeWith([]), '/approvals?view=resolved');
-    expect(await screen.findByText('No resolved approvals yet.')).toBeInTheDocument();
+    renderInbox(fakeWith([]), '/approvals?view=completed');
+    expect(await screen.findByText('No completed approvals yet.')).toBeInTheDocument();
   });
 
   it('shows an error and a 403 in words', async () => {
-    const { unmount } = renderInbox(fakeWith([], undefined, { resolvedError: new ApiError('Approvals service is unavailable.', 503, 'service-unavailable') }), '/approvals?view=resolved');
+    const { unmount } = renderInbox(fakeWith([], undefined, { resolvedError: new ApiError('Approvals service is unavailable.', 503, 'service-unavailable') }), '/approvals?view=completed');
     expect(await screen.findByRole('alert')).toHaveTextContent('Approvals service is unavailable.');
     unmount();
-    renderInbox(fakeWith([], undefined, { resolvedError: new ApiError('Forbidden', 403, 'forbidden') }), '/approvals?view=resolved');
+    renderInbox(fakeWith([], undefined, { resolvedError: new ApiError('Forbidden', 403, 'forbidden') }), '/approvals?view=completed');
     expect(await screen.findByRole('alert')).toHaveTextContent('You do not have permission to view approvals.');
   });
 
   it('switches views from the tabs', async () => {
     renderInbox(fakeWith([makeApprovalTask()], undefined, { resolved: [decided] }));
     await screen.findByText('Manager sign-off');
-    fireEvent.click(screen.getByRole('tab', { name: 'Decided' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Completed' }));
     expect(await screen.findByTestId('resolved-row-done-1')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Decided' })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getByRole('tab', { name: 'Waiting for me' }));
+    expect(screen.getByRole('tab', { name: 'Completed' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: /^Inbox/ }));
     expect(await screen.findByRole('button', { name: 'Review approval: Manager sign-off' })).toBeInTheDocument();
   });
 });
@@ -263,7 +265,7 @@ describe('ApprovalInboxPage view URL', () => {
   function renderWithProbe(entry: string) {
     return render(
       <AuthContextTestHarness session={SESSION} permissions={[PERMISSIONS.approvalsResolve]}>
-        <ClientProvider clients={{ approvalClient: fakeWith([makeApprovalTask()]) }}>
+        <ClientProvider clients={{ approvalClient: fakeWith([makeApprovalTask()]), projectClient: new FakeProjectClient() }}>
           <MemoryRouter initialEntries={[entry]}>
             <ApprovalInboxPage />
             <SearchProbe />
@@ -273,13 +275,13 @@ describe('ApprovalInboxPage view URL', () => {
     );
   }
 
-  it('choosing Pending clears every query parameter and choosing Resolved sets only ?view=resolved', async () => {
-    renderWithProbe('/approvals?view=resolved&other=1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Waiting for me' }));
+  it('choosing Inbox clears every query parameter and choosing Completed sets only ?view=completed', async () => {
+    renderWithProbe('/approvals?view=completed&other=1');
+    fireEvent.click(await screen.findByRole('tab', { name: /^Inbox/ }));
     expect(screen.getByTestId('search')).toHaveTextContent('');
     expect(screen.getByTestId('search').textContent).toBe('');
-    fireEvent.click(screen.getByRole('tab', { name: 'Decided' }));
-    expect(screen.getByTestId('search').textContent).toBe('?view=resolved');
+    fireEvent.click(screen.getByRole('tab', { name: 'Completed' }));
+    expect(screen.getByTestId('search').textContent).toBe('?view=completed');
   });
 });
 
@@ -302,10 +304,10 @@ describe('ApprovalInboxPage team view', () => {
   const mine = makeApprovalTask({ taskId: 'mine-1', nodeName: 'My step' });
   const theirs = makeApprovalTask({ taskId: 'other-1', nodeName: 'Their step', assignee: 'Sam Rivera', assigneeKind: 'user' });
 
-  it('has the three tabs and asks the server for the team scope', async () => {
+  it('has the tabs and asks the server for the team scope', async () => {
     const client = fakeWith([mine], undefined, { team: [mine, theirs] });
     renderInbox(client, '/approvals?view=team');
-    expect((await screen.findAllByRole('tab')).map((t) => t.textContent)).toEqual(['Waiting for me', 'Team', 'Decided']);
+    expect((await screen.findAllByRole('tab')).map((t) => t.textContent?.replace(/\d+(, \d+ waiting)?$/, ''))).toEqual(['Inbox', 'Team', 'Completed']);
     await screen.findByText('Their step');
     expect(client.pageCalls).toContainEqual({ list: 'team', page: 1, pageSize: expect.any(Number) });
   });
@@ -321,7 +323,7 @@ describe('ApprovalInboxPage team view', () => {
   it('writes only ?view=team when the Team tab is chosen', async () => {
     render(
       <AuthContextTestHarness session={SESSION} permissions={[PERMISSIONS.approvalsResolve]}>
-        <ClientProvider clients={{ approvalClient: fakeWith([mine]) }}>
+        <ClientProvider clients={{ approvalClient: fakeWith([mine]), projectClient: new FakeProjectClient() }}>
           <MemoryRouter initialEntries={['/approvals']}>
             <ApprovalInboxPage />
             <SearchProbe />

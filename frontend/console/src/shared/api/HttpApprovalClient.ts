@@ -9,7 +9,7 @@
  */
 import { apiFetch, fetchAllPages, fetchPage } from './httpClient';
 import { ApiError } from './errors';
-import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, ApprovalTaskStatus, Paged } from './types';
+import type { ApprovalCounts, ApprovalListFilter, ApprovalSummary, ApprovalDecision, ApprovalTask, ApprovalTaskDetail, ApprovalTaskStatus, Paged } from './types';
 import type { ApprovalScope, IApprovalClient } from './IApprovalClient';
 
 /** Wire shape of one task: the Gateway's `ApprovalTaskHttpResponse`. */
@@ -34,6 +34,20 @@ export interface ApprovalTaskHttpResponse {
   decision: string | null;
   comment: string | null;
   resolvedAt: string | null;
+}
+
+/**
+ * Builds the optional filter part of a list URL.
+ * @param filter The narrowing, or undefined.
+ * @returns `&projectId=..&sla=..&since=..` for the members set, or an empty string.
+ */
+function filterQuery(filter?: ApprovalListFilter): string {
+  if (!filter) return '';
+  let q = '';
+  if (filter.projectId) q += `&projectId=${encodeURIComponent(filter.projectId)}`;
+  if (filter.sla) q += `&sla=${filter.sla}`;
+  if (filter.since) q += `&since=${encodeURIComponent(filter.since)}`;
+  return q;
 }
 
 /** Wire shape of `GET /api/v1/approvals/{taskId}`: the Gateway's `ApprovalTaskDetailHttpResponse`. */
@@ -115,21 +129,39 @@ export class HttpApprovalClient implements IApprovalClient {
 
   /**
    * @inheritdoc
-   * @remarks Steps: GET one page of `/api/v1/approvals?state=pending` (adding `&scope=team` for the team list; the default `mine` sends nothing extra) and map its rows.
+   * @remarks Steps: GET one page of `/api/v1/approvals?state=pending` (adding `&scope=team` for the team list, and `projectId` and `sla` when filtered) and map its rows.
    */
-  async listPendingTasksPage(page: number, pageSize: number, scope: ApprovalScope = 'mine'): Promise<Paged<ApprovalTask>> {
-    const path = scope === 'team' ? '/api/v1/approvals?state=pending&scope=team' : '/api/v1/approvals?state=pending';
+  async listPendingTasksPage(page: number, pageSize: number, scope: ApprovalScope = 'mine', filter?: ApprovalListFilter): Promise<Paged<ApprovalTask>> {
+    const path = (scope === 'team' ? '/api/v1/approvals?state=pending&scope=team' : '/api/v1/approvals?state=pending') + filterQuery(filter);
     const result = await fetchPage<ApprovalTaskHttpResponse>(path, page, pageSize);
     return { items: result.items.map(mapApprovalTask), totalCount: result.totalCount };
   }
 
   /**
    * @inheritdoc
-   * @remarks Steps: GET one page of `/api/v1/approvals?state=resolved` and map its rows.
+   * @remarks Steps: GET one page of `/api/v1/approvals?state=resolved` (adding `projectId` and `since` when filtered) and map its rows.
    */
-  async listResolvedTasksPage(page: number, pageSize: number): Promise<Paged<ApprovalTask>> {
-    const result = await fetchPage<ApprovalTaskHttpResponse>('/api/v1/approvals?state=resolved', page, pageSize);
+  async listResolvedTasksPage(page: number, pageSize: number, filter?: ApprovalListFilter): Promise<Paged<ApprovalTask>> {
+    const result = await fetchPage<ApprovalTaskHttpResponse>('/api/v1/approvals?state=resolved' + filterQuery(filter), page, pageSize);
     return { items: result.items.map(mapApprovalTask), totalCount: result.totalCount };
+  }
+
+  /**
+   * @inheritdoc
+   * @remarks Steps: GET `/api/v1/approvals/summary?since=<UTC instant>` (adding `&projectId=` for one project) and return it as the server sent it.
+   */
+  async getSummary(projectId: string | null, since: Date): Promise<ApprovalSummary> {
+    const query = `since=${encodeURIComponent(since.toISOString())}${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ''}`;
+    return apiFetch<ApprovalSummary>(`/api/v1/approvals/summary?${query}`);
+  }
+
+  /**
+   * @inheritdoc
+   * @remarks Steps: GET `/api/v1/approvals/counts` and return its four numbers (inbox, team, links, total) as they are.
+   */
+  async getCounts(): Promise<ApprovalCounts> {
+    const c = await apiFetch<ApprovalCounts>('/api/v1/approvals/counts');
+    return { inbox: c.inbox, team: c.team, links: c.links, total: c.total };
   }
 
   /**

@@ -233,7 +233,7 @@ describe('server-paged grids: approvals', () => {
     await expectRange('Showing 26-50 of 60');
     expect(client.pageCalls.at(-1)).toEqual({ list: 'pending', page: 2, pageSize: 25 });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Decided' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Completed' }));
     await waitFor(() => expect(client.pageCalls.at(-1)).toEqual({ list: 'resolved', page: 1, pageSize: 25 }));
     await expectRange('Showing 1-25 of 60');
 

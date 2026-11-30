@@ -8,7 +8,7 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
-import type { ApprovalTask } from '@/shared/api/types';
+import type { ApprovalListFilter, ApprovalTask } from '@/shared/api/types';
 import type { Paging } from '@/shared/ui/Pager';
 import { usePagedQuery } from '@/shared/hooks/usePagedQuery';
 
@@ -32,13 +32,15 @@ export interface UseApprovalTasksResult {
 /**
  * Loads one page of pending approval tasks.
  * @param assignee The signed-in user id, or null to load nothing (the Gateway scopes the list to the caller; the id only enables the load).
+ * @param filter Optional project and SLA narrowing; changing it returns the list to page 1.
  * @returns The page's tasks, the total, the Pager state, loading and error state, and refresh and setTasks.
  * @remarks Steps: delegate to `usePagedQuery` with `listPendingTasksPage(page, pageSize)` and the `pending-` URL parameter prefix.
  */
-export function useApprovalTasks(assignee: string | null): UseApprovalTasksResult {
+export function useApprovalTasks(assignee: string | null, filter?: ApprovalListFilter): UseApprovalTasksResult {
   const { approvalClient } = useClients();
-  const query = usePagedQuery<ApprovalTask>((page, pageSize) => approvalClient.listPendingTasksPage(page, pageSize), [approvalClient], {
+  const query = usePagedQuery<ApprovalTask>((page, pageSize) => approvalClient.listPendingTasksPage(page, pageSize, 'mine', filter), [approvalClient, JSON.stringify(filter ?? null)], {
     enabled: Boolean(assignee),
+    resetKey: JSON.stringify(filter ?? null),
     paramPrefix: 'pending-',
     failureMessage: 'Failed to load approval tasks.',
   });
