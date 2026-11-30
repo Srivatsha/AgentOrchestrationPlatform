@@ -312,6 +312,7 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
             TraceParent = input.TraceParent,
             TraceState = input.TraceState,
             FailureStopsRun = input.FailureStopsRun,
+            FailureEdgeExclusive = input.FailureEdgeExclusive,
             RunStartedUtc = context.CurrentUtcDateTime,
         };
 

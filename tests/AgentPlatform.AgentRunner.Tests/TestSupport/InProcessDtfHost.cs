@@ -130,13 +130,14 @@ public sealed class InProcessDtfHost : IAsyncDisposable
     /// <param name="inputPayloadJson">The run input.</param>
     /// <param name="cancellationAware">True (the default) is what the Gateway sends today; false models a run started before this build.</param>
     /// <param name="runStatusAware">True (the default) is what the Gateway sends today.</param>
+    /// <param name="failureEdgeExclusive">True models a run started by fix/always-onerror (a failure with an OnFailure edge takes only it); false keeps declaration-order routing.</param>
     /// <param name="failureStopsRun">False (the default, so every older test keeps the old walk) models a run started before build-run-failure-status; true is what the Gateway sends now.</param>
-    public Task<OrchestrationInstance> StartAsync(Guid runId, Guid workflowVersionId, string inputPayloadJson, bool cancellationAware = true, bool runStatusAware = true, bool failureStopsRun = false) =>
+    public Task<OrchestrationInstance> StartAsync(Guid runId, Guid workflowVersionId, string inputPayloadJson, bool cancellationAware = true, bool runStatusAware = true, bool failureStopsRun = false, bool failureEdgeExclusive = false) =>
         _client.CreateOrchestrationInstanceAsync(
             WorkflowOrchestration.OrchestrationName,
             WorkflowOrchestration.OrchestrationVersion,
             runId.ToString(),
-            new WorkflowRunInput(workflowVersionId, inputPayloadJson, CancellationAware: cancellationAware, RunStatusAware: runStatusAware, FailureStopsRun: failureStopsRun));
+            new WorkflowRunInput(workflowVersionId, inputPayloadJson, CancellationAware: cancellationAware, RunStatusAware: runStatusAware, FailureStopsRun: failureStopsRun, FailureEdgeExclusive: failureEdgeExclusive));
 
     /// <summary>Raises the cancel event the Gateway raises (same name, same payload shape: none).</summary>
     /// <param name="runId">The run / DTF instance id.</param>
