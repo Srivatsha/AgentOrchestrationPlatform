@@ -9,6 +9,10 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-29: For Each loop lines made distinct (merged aba3b850; branch fix/loop-lines; Console only)
+- Owner request with screenshots: the "each row" and "after all rows" lines ran as two clipped parallel lanes. Now "Each row" (frame gold) drops from the For Each, runs outside the frame and enters just above the first body step below the header; "After all rows" is drawn in the normal edge colour on its own lane well outside the frame (over the frame in horizontal layout); "Next row" sits beside the frame. Labels are pills placed on straight runs, never clipped by nodes, frame edges or the canvas edge; non-table loops say Each item, Next item, After all items. A collapsed loop labels its one line "After all rows" and moves the "n steps inside" caption off it. The gap from the For Each to its first step grows (150 vertical, 140 horizontal).
+- Owner checked the UI on the side port and approved. Tests: 32 geometry tests plus routing tests; Console build clean, vitest 2986/2986 after master was merged in. Gap: no render-level test of GraphCanvas passing the routes through.
+
 ## 2026-11-29: Send email step merged (da8cc043; queue step 14; migrations 0078 and 0079)
 - A Send email workflow step over an approved SMTP mailbox connection: send once, plain or cleaned HTML, an attachment from the run, a test email to yourself, audited as `email.sent`. Owner mockup https://claude.ai/artifact/SS5drhXdJZ4tQKMyifUFTu approved with: no recipient restriction for now, SMTP first, HTML, never retried, agents do not send.
 - Review: Security and QA, two revision cycles, then an owner-approved one-off past the cap: F8 one test email at a time per connection (429 TEST_RATE_LIMITED) and a MessageId null guard.
