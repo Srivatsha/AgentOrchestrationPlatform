@@ -10,8 +10,9 @@
 //   * D7: CREDENTIAL_ASSET_LINKED on the Assets routes (pair, kind, type, delete) while a live link uses the asset; the Credential kind field and its validation; a project login add (a project admin
 //     WITHOUT connectors.manage; the asset in the project, scope derived from "project connection", the project recorded, never a value anywhere); replace rules (project admin, SE-P04 403 and
 //     publish for a linked login); the usage route; the kind in the asset list.
-// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
-// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
+// Queue step 16: every test holds the fixed Test Settings tenant (and Test Isolation as the second tenant where a test needs a foreign one) through HeldTenants, lazily on the first call of HeldAsync and
+// released in DisposeAsync: the project login and link rules count the tenant's scopes, assets and links. Connection, project and definition names are unique and carry the "tst-" prefix (an active
+// connection is immutable and stays behind), so the expected scope names are computed from the stored names, and audit rows are read from the time of the hold.
 
 using System.Net;
 using System.Net.Http.Json;

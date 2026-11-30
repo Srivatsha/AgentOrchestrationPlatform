@@ -110,26 +110,6 @@ public sealed class PersonaTenant
         return new PersonaTenant(FixedTestData.TestMain, users);
     }
 
-    /// <summary>
-    /// LEGACY. Creates a throwaway tenant with one user per persona plus a persona-less member (the old behaviour of <see cref="CreateAsync"/>). Only the test classes
-    /// listed as "left" in the queue step 16 report call it: they count whole-tenant rows and need more personas than the fixed Settings and Isolation tenants hold.
-    /// </summary>
-    /// <returns>The seeded throwaway tenant.</returns>
-    /// <remarks>Steps: 1. Create a tenant with its first user as Admin. 2. Create one user per remaining persona. 3. Create a persona-less member.</remarks>
-    public static async Task<PersonaTenant> CreateLegacyAsync()
-    {
-        var (tenantId, firstUser) = await TestSupport.CreateLegacyTenantAsync();
-        await TestSupport.GrantLegacyPersonaAsync(tenantId, firstUser, "Admin");
-        var users = new Dictionary<string, Guid> { ["Admin"] = firstUser };
-        foreach (var persona in Personas.Skip(1))
-        {
-            users[persona] = await TestSupport.CreateLegacyUserWithPersonaAsync(tenantId, persona);
-        }
-
-        users[None] = await TestSupport.CreateLegacyUserWithPersonaAsync(tenantId, null);
-        return new PersonaTenant(tenantId, users);
-    }
-
     /// <summary>Returns the fixed Test Isolation tenant with its two fixed users (Admin and Author); for whole-tenant counts, under <c>FixedTestData.LockAsync(TestIsolation)</c>.</summary>
     /// <returns>The Test Isolation tenant with an "Admin" and an "Author" user.</returns>
     /// <remarks>Steps: 1. Make sure the fixed data exists. 2. Map "Admin" and "Author" to the Isolation users. The caller holds the Isolation lock.</remarks>

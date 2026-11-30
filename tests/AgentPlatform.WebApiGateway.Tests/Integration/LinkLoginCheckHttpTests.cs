@@ -9,8 +9,8 @@
 //     404 of a foreign or missing revision; a failing audit store is 503 and no job exists;
 //   * the revision view's new members and the approval rule over HTTP: 409 WRITABLE_LOGIN_NOT_ALLOWED with the exact message and a Denied connectors.link.approved row (no Granted row), then 204
 //     once read-only evidence exists.
-// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
-// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
+// Queue step 16: every test holds the fixed Test Settings tenant (and Test Isolation for the one foreign-tenant test) through HeldTenants, lazily on the first call of HeldAsync and released in DisposeAsync:
+// the login check limits (an hour's requests, one open job) are counted per tenant. Connection, project and definition rows carry "tst-" names, and audit rows are read from the time of the hold and by link id.
 
 using System.Net;
 using System.Net.Http.Json;
