@@ -427,6 +427,14 @@ function bypassPoints(from: RouteEnd, to: RouteEnd, direction: LayoutDirection, 
     return { points: [p1, { x: p1.x, y: ly }, { x: p2.x, y: ly }, p2], fromSide: 'top', toSide: 'top' };
   }
   const p1 = portPoint(from.position, from.shape, 'right');
+  // A target well below the source (the step after a loop, below its frame) is entered by its top, from a run one stub above it, so the line never
+  // comes back up beside the target or across the frame; anything else keeps the old right-to-right return.
+  if (to.position.y >= from.position.y + NODE_HEIGHT + STUB_LENGTH * 3) {
+    const top = portPoint(to.position, to.shape, 'top');
+    const lane2 = Math.max(lane, p1.x + STUB_LENGTH);
+    const turn = top.y - STUB_LENGTH;
+    return { points: [p1, { x: lane2, y: p1.y }, { x: lane2, y: turn }, { x: top.x, y: turn }, top], fromSide: 'right', toSide: 'top' };
+  }
   const p2 = portPoint(to.position, to.shape, 'right');
   const lx = Math.max(lane, Math.max(p1.x, p2.x) + STUB_LENGTH);
   return { points: [p1, { x: lx, y: p1.y }, { x: lx, y: p2.y }, p2], fromSide: 'right', toSide: 'right' };

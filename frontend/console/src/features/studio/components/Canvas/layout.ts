@@ -5,7 +5,8 @@
 // positions are NOT part of WorkflowGraph (the real wire shape carries no x/y - GraphNodeHttpDto
 // has no such field), so this is purely a rendering concern, kept out of domain/ entirely.
 
-import { NODE_HEIGHT, NODE_WIDTH, computeFrameBounds, rectsIntersect, type FlowFrameData, type LayoutDirection, type NodePosition } from '@flow-canvas';
+import { NODE_HEIGHT, NODE_WIDTH, computeFrameBounds, rectsIntersect, type FlowFrameData, type LayoutDirection, type NodePosition, type Rect } from '@flow-canvas';
+import { terminalCaptionLayout } from './nodeText';
 import { TERMINAL_TYPE_ID } from '../../domain/nodeTypes/terminalNodeType';
 import { deriveLoopMemberships } from '../../domain/loops/loopMembership';
 import type { WorkflowGraph } from '../../domain/types';
@@ -107,7 +108,113 @@ export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection =
   }
 
   reserveLoopSpace(graph, positions, direction);
-  return keepLoopLinesOnCanvas(graph, avoidFrames(graph, positions, direction), direction);
+  keepAfterLoopBeyondFrames(graph, positions, direction);
+  avoidFrames(graph, positions, direction);
+  separateBoxes(graph, positions, direction);
+  return keepLoopLinesOnCanvas(graph, positions, direction);
+}
+
+/** Room kept between a frame's far edge and the steps after its loop: the exit line's turn above the target (24) and its arrowhead, down the page. */
+const AFTER_LOOP_GAP_VERTICAL = 72;
+/** Room kept between a frame's far edge and the steps after its loop, across the page (horizontal layout). */
+const AFTER_LOOP_GAP_HORIZONTAL = 56;
+/** Space kept between two boxes (a node, or an end node with its caption) by the overlap rule. */
+const BOX_GAP = 10;
+
+/**
+ * Puts every step that runs after a For Each beyond the whole frame, treating the frame as one block (owner request, 2026-11-29).
+ * @param graph The workflow graph.
+ * @param positions Positions to adjust in place.
+ * @param direction Which way the flow reads.
+ * @remarks
+ * Steps:
+ * 1. For each loop that has a framed body, smallest first, collect the steps after it: everything reachable from its exit (Always) targets without entering the loop or its body.
+ * 2. Take the frame's bounds from the current positions; the steps after the loop must start at least AFTER_LOOP_GAP beyond its far edge along the flow (below it in vertical layout, right of it in horizontal layout).
+ * 3. When the nearest of them starts closer, move all of them together along the flow by the shortfall, so their layout relative to each other is kept.
+ */
+function keepAfterLoopBeyondFrames(graph: WorkflowGraph, positions: Map<string, NodePosition>, direction: LayoutDirection): void {
+  const vertical = direction === 'vertical';
+  const outgoing = new Map<string, string[]>();
+  for (const e of graph.edges) outgoing.set(e.fromNodeId, [...(outgoing.get(e.fromNodeId) ?? []), e.toNodeId]);
+  for (const m of deriveLoopMemberships(graph).sort((a, b) => a.memberIds.length - b.memberIds.length)) {
+    if (m.memberIds.length === 0 || !positions.has(m.loopNodeId)) continue;
+    const inside = new Set([m.loopNodeId, ...m.memberIds]);
+    const after = new Set<string>();
+    const stack = m.exitEdges.map((e) => e.toNodeId);
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (after.has(id) || inside.has(id)) continue;
+      after.add(id);
+      for (const next of outgoing.get(id) ?? []) stack.push(next);
+    }
+    const placed = [...after].filter((id) => positions.has(id));
+    if (placed.length === 0) continue;
+    const frame: FlowFrameData = { id: m.loopNodeId, variant: 'loop', ownerNodeId: m.loopNodeId, memberNodeIds: m.memberIds, collapsed: false, header: { title: '' } };
+    const rect = computeFrameBounds([frame], positions, direction).get(m.loopNodeId);
+    if (!rect) continue;
+    const need = vertical ? rect.y + rect.height + AFTER_LOOP_GAP_VERTICAL : rect.x + rect.width + AFTER_LOOP_GAP_HORIZONTAL;
+    const nearest = Math.min(...placed.map((id) => (vertical ? positions.get(id)!.y : positions.get(id)!.x)));
+    const shortfall = need - nearest;
+    if (shortfall <= 0) continue;
+    for (const id of placed) {
+      const p = positions.get(id)!;
+      positions.set(id, vertical ? { x: p.x, y: p.y + shortfall } : { x: p.x + shortfall, y: p.y });
+    }
+  }
+}
+
+/**
+ * The overlap rule: no node box, end circle or end caption overlaps another box or a frame it is not part of.
+ * @param graph The workflow graph.
+ * @param positions Positions to adjust in place.
+ * @param direction Which way the flow reads.
+ * @remarks
+ * Steps:
+ * 1. Visit nodes along the flow (then across it), so earlier rows keep their places.
+ * 2. A node's boxes are its own box and, for an end node, its caption box (below it in vertical layout, above it in horizontal layout).
+ * 3. While any of them touches a box already placed (BOX_GAP apart) or a frame that does not hold the node, slide the node across the flow by 20 units (right, or down), up to a limit.
+ * Auto layout never produces an overlap on its own in ordinary graphs, so this only acts on the odd case (a side column of ends, a hand-drawn long chain).
+ */
+function separateBoxes(graph: WorkflowGraph, positions: Map<string, NodePosition>, direction: LayoutDirection): void {
+  const vertical = direction === 'vertical';
+  const memberships = deriveLoopMemberships(graph).filter((m) => m.memberIds.length > 0);
+  const frameRects = new Map<string, Rect>();
+  for (const m of memberships) {
+    const frame: FlowFrameData = { id: m.loopNodeId, variant: 'loop', ownerNodeId: m.loopNodeId, memberNodeIds: m.memberIds, collapsed: false, header: { title: '' } };
+    const rect = computeFrameBounds([frame], positions, direction).get(m.loopNodeId);
+    if (rect) frameRects.set(m.loopNodeId, rect);
+  }
+  const heldBy = (id: string): Set<string> => new Set(memberships.filter((m) => m.memberIds.includes(id) || m.loopNodeId === id).map((m) => m.loopNodeId));
+  const byId = new Map(graph.nodes.map((n) => [n.nodeId, n]));
+  const boxesAt = (id: string, p: NodePosition): Rect[] => {
+    const node = byId.get(id);
+    const boxes: Rect[] = [{ x: p.x, y: p.y, width: NODE_WIDTH, height: NODE_HEIGHT }];
+    if (node?.nodeType === TERMINAL_TYPE_ID) {
+      const c = terminalCaptionLayout(node.displayName ?? node.nodeId, direction).box;
+      boxes.push({ x: p.x + c.x, y: p.y + c.y, width: c.width, height: c.height });
+    }
+    return boxes;
+  };
+  const grow = (r: Rect): Rect => ({ x: r.x - BOX_GAP, y: r.y - BOX_GAP, width: r.width + 2 * BOX_GAP, height: r.height + 2 * BOX_GAP });
+  const order = graph.nodes.map((n) => n.nodeId).filter((id) => positions.has(id)).sort((a, b) => {
+    const pa = positions.get(a)!;
+    const pb = positions.get(b)!;
+    return vertical ? pa.y - pb.y || pa.x - pb.x : pa.x - pb.x || pa.y - pb.y;
+  });
+  const placed: Rect[] = [];
+  for (const id of order) {
+    let p = positions.get(id)!;
+    const mine = heldBy(id);
+    for (let tries = 0; tries < 120; tries += 1) {
+      const boxes = boxesAt(id, p);
+      const hitsPlaced = boxes.some((b) => placed.some((o) => rectsIntersect(grow(b), o)));
+      const hitsFrame = [...frameRects].some(([loopId, r]) => !mine.has(loopId) && boxes.some((b) => rectsIntersect(b, r)));
+      if (!hitsPlaced && !hitsFrame) break;
+      p = vertical ? { x: p.x + 20, y: p.y } : { x: p.x, y: p.y + 20 };
+    }
+    positions.set(id, p);
+    placed.push(...boxesAt(id, p));
+  }
 }
 
 /**
