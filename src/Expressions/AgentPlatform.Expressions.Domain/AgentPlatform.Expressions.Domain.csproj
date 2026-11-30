@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- build-calculate-step: the pure expression engine (tokenizer, parser, evaluator, comparison rules). Pure BCL code, no package and no project
+       reference, so the Runner, the Workflow Registry and later the Agent Harness can all reference it (Domain references nothing). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.Expressions.Domain</RootNamespace>
+  </PropertyGroup>
+
+</Project>

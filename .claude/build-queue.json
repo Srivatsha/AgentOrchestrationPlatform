@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-30T15:42:57.404Z",
+  "updated": "2026-11-30T18:49:34.120Z",
   "steps": [
     {
       "step": 1,
@@ -166,7 +166,7 @@
       "step": 15.6,
       "label": "Calculate step and two-value decisions",
       "chunks": [
-        "IN BUILD build-calculate-step (branch feat/calculate-step)"
+        "MERGED (21d20a9b) build-calculate-step: Calculate step and two-value decisions"
       ],
       "note": "Owner 2026-11-29: mockup https://claude.ai/artifact/7q5bmu3JmhyRr22tX8cSmg approved (results only on the run page). Closes G16 and G17. The same engine becomes an agent Calculate capability in step 17a/17b."
     },
@@ -177,6 +177,14 @@
         "build-run-origin (mockup first)"
       ],
       "note": "Owner 2026-11-29: Runs list Started by column and filter; run header Started by, Ran on (machine and fixed Runner ID), Run as (OS account, name only); Resumed on line when a run continued on another machine after a wait (ADR 0005 section 3.3). Before step 16 merges."
+    },
+    {
+      "step": 15.8,
+      "label": "Scale quick fixes (scale baseline part 1)",
+      "chunks": [
+        "build-scale-baseline part 1: async NLog, Runner concurrency settings, binding cache (after Calculate and Approvals counts merge)"
+      ],
+      "note": "Owner 2026-11-30: re-scoped. Part 2 (load test with a fake model, ADR 0008 audit scaling, measured database-split decision) runs right after the multi-machine work (ADR 0005). No database split now; connection strings are already per area."
     },
     {
       "step": 16,
@@ -348,6 +356,10 @@
     {
       "id": "project-export-import",
       "note": "Owner 2026-11-29: move the three demo projects (Swyft Demo, Feature Checks, Agents) to master at the end; doubles as the test of migrating projects between installations (ties to ADR 0006)."
+    },
+    {
+      "id": "scale-baseline-part-2",
+      "note": "After ADR 0005 multi-machine runs: load test (200 runs, 50 agents, 500-item loop, 500 queue items, several Runners), docs/performance-baseline.md, ADR 0008 audit scaling, and the enterprise database layout decision with numbers."
     }
   ],
   "ownerDiscussions": [

@@ -130,7 +130,7 @@ internal static class RunStepsAnalysis
         "agent.invoke" or "harness.turn" => "Agent",
         "toolkit.http" or "tool.run" or "notify.webhook" => "Tool",
         "decision" => "Decision",
-        "data.transform" or "transform.set" => "Transform",
+        "data.transform" or "transform.set" or "transform.calculate" => "Transform",
         "approval.human" => "Approval",
         "terminal" or "start" or "end" => "End",
         _ when nodeType.Contains("rule", StringComparison.OrdinalIgnoreCase) => "Rule",

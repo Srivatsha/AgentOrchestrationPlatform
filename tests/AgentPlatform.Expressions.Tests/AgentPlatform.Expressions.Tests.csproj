@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- build-calculate-step: pure tests of the expression engine, its shared test vectors and its adversarial inputs. No database. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentPlatform.Expressions.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Expressions\AgentPlatform.Expressions.Domain\AgentPlatform.Expressions.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Expressions\AgentPlatform.Expressions.Application\AgentPlatform.Expressions.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The shared vector file, also loaded by the TypeScript port in Workflow Studio. -->
+    <Content Include="..\..\src\Expressions\test-vectors\expression-vectors.json" Link="Vectors\expression-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\src\Expressions\test-vectors\expression-vectors.meta.json" Link="Vectors\expression-vectors.meta.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

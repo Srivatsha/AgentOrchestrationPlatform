@@ -51,6 +51,7 @@ export const NODE_TYPE_ICONS: Readonly<Record<string, ComponentType<StepIconProp
   'workflow.call': IconSubWorkflow,
   'transform.set': IconTransform,
   'data.transform': IconTransform,
+  'transform.calculate': IconTransform,
   terminal: IconTerminal,
 };
 

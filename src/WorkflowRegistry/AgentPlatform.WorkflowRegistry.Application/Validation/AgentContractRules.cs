@@ -527,7 +527,7 @@ public static class AgentContractRules
     }
 
     /// <summary>The ids of every node that can reach <paramref name="nodeId"/> along the graph's edges (so can have run before it).</summary>
-    private static HashSet<string> Ancestors(WorkflowGraphDocument graph, string nodeId)
+    internal static HashSet<string> Ancestors(WorkflowGraphDocument graph, string nodeId)
     {
         var incoming = graph.Edges.GroupBy(e => e.ToNodeId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Select(e => e.FromNodeId).ToList(), StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);

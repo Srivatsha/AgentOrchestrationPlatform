@@ -322,6 +322,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         // Agent contracts (ADR 0002): the shared JSON Schema validator (one stateless BCL implementation) and the pure data.transform node.
         services.AddSingleton<AgentPlatform.AgentContracts.IJsonSchemaValidator>(AgentPlatform.AgentContracts.JsonSchemaValidator.Default);
         services.AddSingleton<INodeExecutor, DataTransformNodeExecutor>();
+        // build-calculate-step: transform.calculate, named values from expressions over bindings (the shared, pure expression engine; also what the Harness will call later).
+        services.TryAddSingleton<AgentPlatform.Expressions.Application.IExpressionCalculator, AgentPlatform.Expressions.Application.ExpressionCalculator>();
+        services.AddSingleton<INodeExecutor, CalculateNodeExecutor>();
         services.AddSingleton<INodeExecutor, AgentInvokeNodeExecutor>();
         // tool.run: a pinned, Published tool run directly. It reuses PinnedToolBinding and DefinitionToolRuntime (the agent tool-call path); only
         // the loader is new (one tool version, with the project scope rule).

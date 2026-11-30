@@ -10,6 +10,8 @@
   <ItemGroup>
     <!-- Application references Domain only, per the Project structure convention. -->
     <ProjectReference Include="..\AgentPlatform.AgentRunner.Domain\AgentPlatform.AgentRunner.Domain.csproj" />
+    <!-- build-calculate-step: the pure expression engine (its Domain references nothing), used to find and resolve the bindings of a Calculate step. -->
+    <ProjectReference Include="..\..\Expressions\AgentPlatform.Expressions.Domain\AgentPlatform.Expressions.Domain.csproj" />
   </ItemGroup>
 
   <ItemGroup>
