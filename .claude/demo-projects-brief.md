@@ -81,3 +81,17 @@ When the owner says so, move all three projects to the main environment. The mov
 
 ## Gap list
 Filled from the Swyft Demo build report (2026-11-29) and kept current.
+
+### Gaps found building Swyft Demo (2026-11-29)
+| # | Gap | Nearest honest version today | Suggested fix |
+|---|---|---|---|
+| G1 | No step writes a CSV file | Reporter email body carries the count and items as text; Runs > Queues > Export CSV | A "Write table to file" step (rows to a CSV artifact) that Send email can attach |
+| G2 | A performer run cannot read the dispatcher run's PDF (document reading allows only the current run's files) | Extract step on "Continue if this step fails" | queue.add_item grants performer runs read access to named artifacts of the adding run |
+| G3 | The demo portal is read-only, so "update ERP" has no target | Portal step reads and verifies with a screenshot | A portal or mock-ERP "mark matched" action with a REST connection |
+| G4 | No TLS SMTP in the dev lab; plain SMTP is allowed only on port 25 and nothing listens there | Reporter send not exercised | Publish GreenMail SMTP on a TLS port with a dev pin in `email-test-server.ps1` |
+| G5 | The shared DemoLab login can write, so project links that run queries are refused (by design) | DB step not linked | A read-only project login for DemoLab backed by `demolab_reader` |
+| G6 | Possible bug: a failing step with both an Always line and an On error line took both lines (help says Always never carries past a failure) | Normal lines use OnSuccess where On error exists | Investigate in the run-failure rules; fix or correct the help |
+| G7 | A decision that answers No shows as a failed step with a STEP_FAILED issue | none | Show a No answer as a normal outcome, not an issue |
+| G8 | tool.run arguments cannot hold arrays | data.transform builds the value and the step binds its output | Allow array arguments |
+
+Environment items (not gaps): vault logins for `mailbox/greenmail-intake` and `browser/portal-login`, and an Anthropic key for the Swyft Demo project, must be set before the demo runs end to end.
