@@ -1,0 +1,83 @@
+<!-- File: demo-projects-brief.md. Brief for the three living demo and validation projects on the side-port app (owner, 2026-11-29). A side track: it never replaces or delays a build-queue chunk. -->
+# Demo and validation projects (owner, 2026-11-29)
+
+## Why
+Three projects in the side-port app hold workflows that show and check everything the platform can do. The owner uses them:
+- to demo the product;
+- to re-check features after merges;
+- at the end, to test moving projects from one installation to another, when they are ported to master.
+
+They are a **side track**. They never become a chunk and never delay the build queue (`.claude/build-queue.json`). Work on them happens between merges, in small pieces.
+
+## Where
+- **Side-port app,** on the latest master: Console http://localhost:5190, Platform API http://localhost:8800, Broker 8844. Database `AgentPlatformOwnerTest`. Started with `scratchpad\rt\restart-m21-artifacts.ps1`, which includes the artifact store settings.
+- **Tenant and users:** Dev Tenant. Alice Admin builds. The seeded Approver is the second person for approvals.
+
+## The three projects
+| Project | Purpose | Shape |
+|---|---|---|
+| **Swyft Demo** (exists, id `8c74e520-f5e4-456b-baa1-c7ddd531c2ce`) | The story a buyer sees: invoice email in, ERP updated, report out | Three end-to-end workflows: 1. Dispatcher, 2. Performer, 3.Reporter. The owner's descriptions are the spec. |
+| **Swyft Feature Checks** (to create) | One small check per merged feature, re-run after merges | One workflow per feature, numbered `F01 …`. 2 to 5 steps each, test data where possible. |
+| **Swyft Agents** (create when step 17a/17b land) | The real agents and capabilities | One scenario workflow per agent use case, plus one small check per agent and per capability (for example "Browser on Vendor Portal", "SQL on ERP"). Same naming pattern: `A01 …` checks, `S01 …` scenarios. |
+
+### Swyft Demo rules
+- A feature is added only when it is part of the invoice process. Otherwise it goes to Feature Checks.
+- The graphs stay readable.
+- A gap (a step the product cannot do yet) is built as the nearest honest version and listed in the gap list below. It is never faked.
+
+### Swyft Feature Checks rules
+- **One workflow per feature,** named `F<nn> <feature in plain words>`, for example `F01 Queue bulk add`. The description says what it checks and what a pass looks like.
+- **Connections:** the project has its own connection links, approved by the second person. That also checks the per-project link rule.
+- **Inputs:** each check runs from a manual start, its own trigger or a small fixed input. Prefer test data and the demo lab over outside systems.
+- **Shared inputs:** a check that needs a file uses the shared sample files kept with this brief.
+- **Small:** if a check needs more than five steps, split it.
+
+### Initial checks (merged features)
+| # | Check | What passes |
+|---|---|---|
+| F01 | Queue bulk add | file.read_table rows are added in bulk with a reference per row. Duplicates follow OnDuplicate. |
+| F02 | Queue trigger and item results | One run per item. The End step's Result and ReportingFields appear on the item. Typed fields accept text. |
+| F03 | Business vs System failure | A Failed End step gives a Business failure, not retried. A broken step gives a System failure, retried. |
+| F04 | Read queue items and CSV export | queue.read_items returns the items. Runs > Queues CSV export matches. |
+| F05 | Email intake start | An email with an attachment starts a run, and `input.attachments[0].artifactId` reads. |
+| F06 | Read CSV and Excel | file.read_table on both formats, with "Row n of m". |
+| F07 | Read a PDF | Document reading returns text and tables from a PDF attachment. |
+| F08 | Run tool step | tool.run calls a published tool with no model. The output binds to the next step. |
+| F09 | HTTP request | toolkit.http to the mock ERP API through an approved connection. |
+| F10 | Agent with a contract | agent.invoke returns the typed output. A mismatch is refused at promotion. |
+| F11 | Approval approve and reject | Approve continues. Reject ends the run Cancelled. Reassign works. |
+| F12 | Decision and For Each | A branch on a value. A loop shows the frame and the Each row / After all rows / Next row lines. |
+| F13 | On error and continue | An on-error path catches a failing step. "Continue if this step fails" carries on with the error. |
+| F14 | Browser read | The browser opens the portal, reads text and runs extract_table on a grid (truncatedReason shown). |
+| F15 | Browser crash retry option | The option is visible and saved on the step. A crash before a click retries. |
+| F16 | Relational read | readTable and an approved query with @inputs through the project link. |
+| F17 | Secret asset | A secret Text asset is used by a step and never shown back. |
+| F18 | Send email | The test email button sends. The Send email step sends once, in HTML, with an attachment. A re-run does not send again. |
+| F19 | Schedule trigger | A Cron trigger starts a run. Disabling it stops further runs. |
+| F20 | Studio assistant by name | The assistant picks a queue by name. A foreign or ID-like name is refused without being echoed. |
+
+Each check's description names the merge commit of its feature, from `docs/implementation-log.md`.
+
+## Keeping them current
+At every merge the coordinator:
+1. adds one Feature Check for the merged feature, or extends one;
+2. adds the feature to Swyft Demo only if it belongs to the invoice story;
+3. updates the gap list.
+
+This is coordinator work at merge time, a few API calls and no builder chunk. If a check needs more than an hour, it waits and is listed as a gap.
+
+## Rules
+- Build only through the product's APIs and Console.
+- No SQL writes; read-only queries for inspection only.
+- Never touch AgentPlatformDev.
+- Reach DemoLabErp only through the platform's approved connections.
+- No new tenants or users.
+- Real maker-checker approvals, using the seeded Approver.
+- Never print tokens or secrets.
+- Scripts live in the session scratchpad. Durable sample files live in `C:\wt-data\swyft-demo\`.
+
+## Port to master (end)
+When the owner says so, move all three projects to the main environment. The move is the test of migrating projects between installations. It needs an export and import of projects: workflows and versions, queues, connection links with re-approval, intakes, triggers, and asset names without values. That is a future chunk, tied to ADR 0006 (deployment stages, owner discussion pending). Its design is proposed when the move comes up.
+
+## Gap list
+Filled from the Swyft Demo build report (2026-11-29) and kept current.
