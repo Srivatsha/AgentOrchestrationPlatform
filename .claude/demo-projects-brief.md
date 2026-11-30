@@ -79,6 +79,13 @@ This is coordinator work at merge time, a few API calls and no builder chunk. If
 ## Port to master (end)
 When the owner says so, move all three projects to the main environment. The move is the test of migrating projects between installations. It needs an export and import of projects: workflows and versions, queues, connection links with re-approval, intakes, triggers, and asset names without values. That is a future chunk, tied to ADR 0006 (deployment stages, owner discussion pending). Its design is proposed when the move comes up.
 
+### 4. Exception Resolver (hero workflow, owner 2026-11-29)
+- Called by the Performer as a sub-workflow when an invoice does not match.
+- Pass 1: fork/join to gather PO lines, goods receipts and vendor; For Each three-way match per line (price variance over 2%, short quantity, closed PO); duplicate check over the work queue; exception classifier agent with a typed contract (low confidence goes to a person); routing: under 1,000 price-only auto-accept, up to 10,000 one approval, over 10,000 two approvals with SLA and escalation; reason codes and reporting fields.
+- Pass 2: vendor query loop (agent drafts, Send email sends once, item ends WAITING_ON_VENDOR, a reply re-queues it).
+- The Reporter groups by exception type (counts, value, average resolution time).
+- Agents only for classification and drafting. The Performer portal check is deterministic Run tool browser steps (owner, 2026-11-29); the agentic portal version belongs in Swyft Agents.
+
 ## Gap list
 Filled from the Swyft Demo build report (2026-11-29) and kept current.
 
@@ -95,3 +102,14 @@ Filled from the Swyft Demo build report (2026-11-29) and kept current.
 | G8 | tool.run arguments cannot hold arrays | data.transform builds the value and the step binds its output | Allow array arguments |
 
 Environment items (not gaps): vault logins for `mailbox/greenmail-intake` and `browser/portal-login`, and an Anthropic key for the Swyft Demo project, must be set before the demo runs end to end.
+| G9 | tool.run Arguments: a line with no binding (a literal like `url = http://...`) is not turned into JSON ("Arguments must resolve to a JSON object") | Route literals through a data.transform step and bind them | Evaluate literal-only Arguments lines |
+| G10 | "Retry after a browser crash" exists only on agent.invoke, not tool.run | Browser tool steps run without it | Add the option to tool.run for read-only tools |
+| G11 | No close or close-tab operation on the portal connection | The session closes at run end | Add a close operation, or leave it to run end |
+| G12 | No way to find one grid row by value (the portal filters by status and date only) | The step reads the first grid page | A "find row where" option on extract_table, or a portal search box |
+| G13 | approval.human has no escalation or reassign properties in the graph (only AssigneeRule and SlaWindowMinutes) | Two sequential approvals; the SLA shows as a deadline | Graph properties for escalation target and reassign |
+| G14 | queue.read_items filters only by status, batch and time, not by field values | A duplicate check needs a For Each with nested decisions | A field filter (for example vendor and amount) on queue.read_items |
+| G15 | The DemoLab connection exposes only PO and goods receipt headers, not PO lines, receipt lines, vendors or invoices | Three-way match not possible | A new approved connection revision exposing those tables (Discover, tools, second-person approval) |
+
+| G16 | No calculation step, and a decision compares a field only to a fixed value (ExpectedValue is not bindable), so price variance and short quantity cannot be computed in the graph | Bounds precomputed in the CSV and queue item content; tool queries with low/high filters | A Calculate step (arithmetic and comparisons over bindings), or a Decision that compares two bindings |
+| G17 | Partial receipts cannot be summed across several goods receipt lines | The quantity check approximates with one line | An aggregate (sum, count) option on a read tool step or the Calculate step |
+Environment: the demo portal grid is empty for supplier1 (no invoices dropped); `scripts\demo-lab-portal-drop.ps1` loads them.

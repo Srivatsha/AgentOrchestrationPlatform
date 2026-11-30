@@ -9,11 +9,17 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+<<<<<<< HEAD
 ## 2026-11-29: A decision's "No" shown as a normal answer (branch fix/decision-no-not-failed; G7; Gateway read model only)
 - The Runner records a decision's "No" as Status Failed with no error category. The Gateway's `RunHistoryParser.OnTaskCompleted` turned that into a Failed step, so the run page, timeline and Steps tab showed it as failed and listed a STEP_FAILED issue.
 - Now a decision with Status Failed and no category closes as Succeeded with its summary ("Decision 'x': no."); no issue is raised. A decision that errors (category set, or the activity threw) stays Failed with its issue. Other node types are unchanged.
 - The fix reads the recorded history, so older runs display correctly with no migration and no Runner change (orchestration untouched, no flag needed).
 - Tests: `DecisionNoAnswerTests` in the WebApiGateway suite. Help page `runs.md` updated.
+=======
+## 2026-11-29: A failed step takes only its On error line (branch fix/always-onerror; not merged)
+- Bug: a step with an Always line drawn before its On error line, failing, followed the Always line (first eligible edge in declaration order), so the run carried on past the failure. Now, for runs started with the new `FailureEdgeExclusive` input flag (set by the Gateway dispatcher, inherited by sub-workflows), a genuine failure with an OnFailure edge skips Always edges and takes only OnFailure. Runs without the flag keep declaration order, so in-flight runs replay identically. No flag change to Always alone (run stops Failed) or ContinueOnFailure with Always only (continues).
+- Studio help and platform-status wording updated. Tests: 4 new in RunFailureStatusDtfTests (Always before OnFailure, flag-off replay gate, ContinueOnFailure with both, success with both).
+>>>>>>> master
 
 ## 2026-11-29: For Each loop lines made distinct (merged aba3b850; branch fix/loop-lines; Console only)
 - Owner request with screenshots: the "each row" and "after all rows" lines ran as two clipped parallel lanes. Now "Each row" (frame gold) drops from the For Each, runs outside the frame and enters just above the first body step below the header; "After all rows" is drawn in the normal edge colour on its own lane well outside the frame (over the frame in horizontal layout); "Next row" sits beside the frame. Labels are pills placed on straight runs, never clipped by nodes, frame edges or the canvas edge; non-table loops say Each item, Next item, After all items. A collapsed loop labels its one line "After all rows" and moves the "n steps inside" caption off it. The gap from the For Each to its first step grows (150 vertical, 140 horizontal).

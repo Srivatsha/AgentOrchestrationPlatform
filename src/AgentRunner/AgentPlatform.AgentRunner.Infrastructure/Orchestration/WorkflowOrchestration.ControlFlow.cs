@@ -189,6 +189,12 @@ public sealed partial class WorkflowOrchestration
         /// </summary>
         public bool FailureStopsRun { get; init; }
 
+        /// <summary>
+        /// True when a genuine failure with an OnFailure edge follows only that edge (see WorkflowRunInput.FailureEdgeExclusive).
+        /// False keeps first-eligible-edge-in-declaration-order, so a run already in flight replays unchanged.
+        /// </summary>
+        public bool FailureEdgeExclusive { get; init; }
+
         /// <summary>Set when a walker stopped because of the cancel signal; the top level then cleans up and ends the run Cancelled.</summary>
         public bool Cancelled { get; set; }
 
@@ -350,10 +356,41 @@ public sealed partial class WorkflowOrchestration
             }
 
             step = handled.ExplicitNext
-                ?? _graphInterpreter.GetNextStep(run.Graph, result.NodeId, result.GetRoutingOutcome(), budget.Count, MaxGraphIterations);
+                ?? NextAfterNode(run, result, budget.Count);
         }
 
         return new WalkEnd(null, lastResult, previousOutputPayloadJson);
+    }
+
+    /// <summary>
+    /// Picks the node after a finished one by the graph's edge rules.
+    /// </summary>
+    /// <param name="run">Shared run state.</param>
+    /// <param name="result">The finished node's result.</param>
+    /// <param name="iterationCount">Nodes executed so far in this walk.</param>
+    /// <returns>The next step, or a completed step.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. For a run started with FailureEdgeExclusive, when the node genuinely failed and has an OnFailure edge, skip every Always
+    ///    edge so the failure takes only its OnFailure edge, whatever the declaration order (Always means "after success or a
+    ///    handled failure with no failure edge").
+    /// 2. Otherwise (a success, a decision's "no", no OnFailure edge, or an older run) use the plain first-eligible-edge rule, so
+    ///    ContinueOnFailure with only an Always edge still continues and history of older runs replays identically.
+    /// </remarks>
+    private GraphWalkStep NextAfterNode(RunScope run, NodeResult result, int iterationCount)
+    {
+        var outcome = result.GetRoutingOutcome();
+        if (run.FailureEdgeExclusive && IsGenuineFailure(result)
+            && run.Graph.GetOutgoingEdges(result.NodeId).Any(e => e.ConditionType == EdgeConditionType.OnFailure))
+        {
+            var skipped = run.Graph.GetOutgoingEdges(result.NodeId)
+                .Where(e => e.ConditionType == EdgeConditionType.Always)
+                .Select(e => e.EdgeId)
+                .ToHashSet();
+            return _graphInterpreter.GetNextStepExcludingEdges(run.Graph, result.NodeId, outcome, iterationCount, MaxGraphIterations, skipped);
+        }
+
+        return _graphInterpreter.GetNextStep(run.Graph, result.NodeId, outcome, iterationCount, MaxGraphIterations);
     }
 
     /// <summary>The node property that turns a step failure into a handled one (offered on action-type steps only; see NodeTypeDescriptorCatalog).</summary>
@@ -1078,7 +1115,8 @@ public sealed partial class WorkflowOrchestration
             CancellationAware: run.CancellationAware,
             TraceParent: run.TraceParent,
             TraceState: run.TraceState,
-            FailureStopsRun: run.FailureStopsRun);
+            FailureStopsRun: run.FailureStopsRun,
+            FailureEdgeExclusive: run.FailureEdgeExclusive);
 
         WorkflowRunOutput childOutput;
         try
