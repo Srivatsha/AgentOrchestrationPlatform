@@ -91,7 +91,7 @@ public static class ExpressionEngine
     /// 1. Collect the distinct binding references used anywhere in the (first 50 non-blank) lines, in order of first appearance; they are suggestion candidates.
     /// 2. Walk the lines in order, skipping blank ones (only spaces and tabs). The 51st non-blank line gets TooManyLines and the walk stops.
     /// 3. For each line: find the first =, check the name (InvalidName, DuplicateName), check the expression (empty is Syntax; over 2,000 characters is
-    ///    ExpressionTooLong), tokenize the whole expression, then parse it against the names defined so far.
+    ///    ExpressionTooLong), tokenize the whole expression, count its new distinct references against the limit of 64 (TooManyReferences), then parse it against the names defined so far.
     /// 4. A line with an error still defines its name (type Any) so later lines do not report a second, cascading error.
     /// 5. When no line has an error, return the program.
     /// </remarks>
@@ -102,6 +102,7 @@ public static class ExpressionEngine
         var names = new Dictionary<string, ExprType>(StringComparer.Ordinal);
         var nameOrder = new List<string>();
         var references = CollectReferences(lines);
+        var distinctReferences = new HashSet<string>(StringComparer.Ordinal);
         var failed = false;
         var nonBlank = 0;
         for (var index = 0; index < lines.Count; index++)
@@ -165,7 +166,9 @@ public static class ExpressionEngine
                 }
 
                 var scope = new ParseScope { Names = names, NameOrder = nameOrder, References = references };
-                var root = Parser.Parse(Lexer.Tokenize(expression), scope);
+                var tokens = Lexer.Tokenize(expression);
+                CheckReferenceLimit(tokens, distinctReferences, expressionOffset);
+                var root = Parser.Parse(tokens, scope);
                 names[name] = root.StaticType;
                 nameOrder.Add(name);
                 programLines.Add(new ProgramLine(lineNumber, name, root, root.StaticType, expressionOffset));
@@ -321,6 +324,36 @@ public static class ExpressionEngine
         }
 
         return references;
+    }
+
+    /// <summary>Counts a line's distinct binding references against the per-step limit (security review N1).</summary>
+    /// <param name="tokens">The line's tokens.</param>
+    /// <param name="distinct">The distinct reference texts seen so far in this step (case-sensitive, as written); updated here.</param>
+    /// <param name="expressionOffset">The 0-based column of the expression in the physical line.</param>
+    /// <remarks>
+    /// Steps: for each binding token in text order, ignore a reference already seen; otherwise, when 64 are already counted, fail with TooManyReferences at that reference
+    /// (its line, and the column of its opening braces); else remember it. Only references of lines that tokenized, within the first 50 non-blank lines, count; a reference past
+    /// the limit is not remembered, so every later new reference fails the same way.
+    /// </remarks>
+    private static void CheckReferenceLimit(List<Token> tokens, HashSet<string> distinct, int expressionOffset)
+    {
+        foreach (var token in tokens)
+        {
+            if (token.Kind != TokenKind.Binding || distinct.Contains(token.Text))
+            {
+                continue;
+            }
+
+            if (distinct.Count >= ExpressionLimits.MaxReferences)
+            {
+                throw new ExprException(
+                    ReasonCodes.TooManyReferences,
+                    body: $"this step uses more than {ExpressionLimits.MaxReferences} different values from the run",
+                    absoluteColumn: expressionOffset + token.Pos + 1);
+            }
+
+            distinct.Add(token.Text);
+        }
     }
 
     /// <summary>The 0-based index of the first character that is not a space or tab.</summary>

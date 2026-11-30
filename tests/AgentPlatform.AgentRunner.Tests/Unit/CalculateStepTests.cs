@@ -435,6 +435,63 @@ public sealed class CalculateStepTests
         Assert.Contains("together are larger than", document.RootElement.GetProperty("nodes.c.output.s").GetProperty("e").GetString(), StringComparison.Ordinal);
     }
 
+    private static string DistinctReferenceLines(int references) =>
+        string.Join("\n", Enumerable.Range(0, (references + 1) / 2).Select(i => $"v{i + 1} = {{{{nodes.big.output.a{i + 1}}}}}" + (i * 2 + 1 < references ? $" + {{{{nodes.big.output.b{i + 1}}}}}" : string.Empty)));
+
+    private static BindingScope BigScope()
+    {
+        var fields = string.Join(",", Enumerable.Range(1, 40).SelectMany(i => new[] { $"\"a{i}\":1", $"\"b{i}\":1" }));
+        return Scope(("big", "{" + fields + ",\"pad\":\"" + new string('x', 200_000) + "\"}"));
+    }
+
+    /// <summary>N1: 64 distinct references resolve (and the step runs); 65 resolve NOTHING and the step fails with a Validation failure naming TooManyReferences and the line; fast either way.</summary>
+    [Fact]
+    public async Task ReferenceLimit_64Resolve_65ResolveNothingAndFailWithTheLine()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var at64 = DistinctReferenceLines(64);
+        Assert.True(CalculateBindings.TryResolve(at64, BigScope(), out var json64));
+        using (var document = JsonDocument.Parse(json64!))
+        {
+            Assert.Equal(64, document.RootElement.EnumerateObject().Count());
+            Assert.All(document.RootElement.EnumerateObject(), p => Assert.True(p.Value.TryGetProperty("v", out _)));
+        }
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, (await RunAsync(at64, BigScope())).Status);
+
+        var at65 = DistinctReferenceLines(65);
+        Assert.True(CalculateBindings.TryResolve(at65, BigScope(), out var json65));
+        Assert.Equal("{}", json65);
+        var result = await RunAsync(at65, BigScope());
+        Assert.Equal(NodeExecutionStatus.Failed, result.Status);
+        Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
+        Assert.Contains("Line 33: this step uses more than 64 different values from the run.", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+    }
+
+    /// <summary>N1: 1,500 different references over 50 lines (the original attack shape) resolve nothing and are fast.</summary>
+    [Fact]
+    public void ReferenceLimit_ManyCaseVariants_ResolveNothing_Quickly()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var lines = string.Join("\n", Enumerable.Range(1, 50).Select(i => $"v{i} = " + string.Join(" + ", Enumerable.Range(0, 30).Select(j => "{{nodes.big.output.k" + (i * 30 + j) + "}}"))));
+        Assert.True(CalculateBindings.TryResolve(lines, BigScope(), out var json));
+        Assert.Equal("{}", json);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+    }
+
+    /// <summary>H4: the property names and error messages count in the 512 KB total, so two near-maximal values cannot both fit once their names are counted.</summary>
+    [Fact]
+    public void ResolvedValues_TotalCountsNamesAndMessages()
+    {
+        var text = "{\"s\":\"" + new string('a', 262_134) + "\"}";
+        var scope = Scope(("a", text), ("b", text));
+        Assert.True(CalculateBindings.TryResolve("x = {{nodes.a.output.s}}\ny = {{nodes.b.output.s}}", scope, out var json));
+        using var document = JsonDocument.Parse(json!);
+        Assert.True(document.RootElement.GetProperty("nodes.a.output.s").TryGetProperty("v", out _));
+        Assert.Contains("together are larger than", document.RootElement.GetProperty("nodes.b.output.s").GetProperty("e").GetString(), StringComparison.Ordinal);
+    }
+
     /// <summary>Q9: when a Decision has both an ExpectedValue and a CompareWithBinding, the binding wins and the ExpectedValue is ignored.</summary>
     [Fact]
     public async Task Decision_BothExpectedValueAndCompareWithBinding_TheBindingWins()

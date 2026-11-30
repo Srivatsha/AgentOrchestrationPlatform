@@ -280,6 +280,7 @@ All failures are Validation failures: never retried, and they follow the step's 
 | `EmptyList` | `avg` / `Average` of no rows |
 | `ExpressionTooLong` | expression over 2,000 characters |
 | `TooManyLines` | more than 50 non-blank lines |
+| `TooManyReferences` | (added 2026-11-30, security review N1) more than 64 different `{{references}}` in one step. Message `Line n: this step uses more than 64 different values from the run.` (no suggestion). See the reference limit in section 7 |
 | `TooDeep` | nesting over 32 |
 | `ListTooLarge` | a list of more than 10,000 rows |
 | `TextTooLong` | a text value over 65,536 characters |
@@ -296,6 +297,7 @@ The message and structured error are specified in sections 10 to 12.
 | --- | --- | --- |
 | Expression length (text after `=`, trimmed) | 2,000 characters | `ExpressionTooLong` |
 | Non-blank lines per step | 50 | `TooManyLines` |
+| Different `{{references}}` per step (added 2026-11-30, N1) | 64 | `TooManyReferences` |
 | Nesting depth | 32 | `TooDeep` |
 | Rows in a list | 10,000 | `ListTooLarge` |
 | Name length | 64 | `InvalidName` |
@@ -308,6 +310,16 @@ The message and structured error are specified in sections 10 to 12.
 | Number | 28 significant digits, 28 decimals, 400 characters of text | `NumberOutOfRange` / `Overflow` |
 | Work units per evaluation | 5,000,000 | `TooMuchWork` |
 | Result object | the step output cap (applied by the Runner, not the engine) | |
+
+### Reference limit (security review N1)
+
+A step may use at most **64 different** `{{references}}`. Each reference costs the host a pass over a node output (up to 256 KB) inside the orchestration, so the count is bounded like every other binding path.
+The exact rule, which a port must reproduce:
+
+- A reference is counted by its trimmed text between the braces, **case-sensitive, exactly as written**: `{{a}}` and `{{A}}` are two references; the same text used twice, on one line or many, is one. Text literals never hold references.
+- `Parse` counts while it walks the lines (so only the first 50 non-blank lines count, and a line that fails earlier than the tokenizer counts nothing): for each line that reaches the tokenizer, after the expression tokenizes and **before** it is parsed, go through its binding tokens in text order. A reference already counted is skipped. A new one when 64 are already counted fails the line with `TooManyReferences`, at **that line and the column of that reference's opening `{{`** (the first reference over the limit in text order). A reference over the limit is not counted, so every later line with a new reference fails the same way; a line that fails with `TooManyReferences` still keeps its name defined (type `any`) like any other line error.
+- The host's resolver (`FindBindings` over all lines) fails closed on the same limit: with more than 64 different references it resolves nothing, and the step then fails with the `Parse` error above.
+- Message: `Line n: this step uses more than 64 different values from the run.` (`n` and the column as above; `suggestion` null). Vectors: "references:" in the vector file (64 pass, 65 fail, repeats free, case variants distinct, the mid-line case).
 
 ### Work budget (security review S1)
 
@@ -355,6 +367,7 @@ no value is computed, so `1 / 0`, `"a" + 1`, `round(1, 99)` and a method on a wr
   - `{"lines": {"count": N, "template": "v{i} = {i}"}}`: N lines, with `{i}` replaced by 1..N;
   - `{"lines": {"count": N, "templateConcat": [part, ...]}}` (added 2026-11-30): the same, but the template is built like a `concat` (strings and `{"repeat","count"}` parts, for the repeated-multiplication and repeated-sum lines of the work-budget vectors); `{i}` is replaced in the built text.
   A `concat` part may also be `{"codeUnit": 55296}` (added 2026-11-30): one UTF-16 code unit with that number, to build a lone surrogate (a JSON file cannot carry one as text).
+  The reference-limit vectors reuse the plain `{"lines": {"count": N, "template": "v{i} = {{a{i}}} + {{b{i}}}"}}` form (two distinct references per line) followed by one literal line; no new generator was needed.
   Generators are used for the limit vectors (2,000-character expressions, 50/51 lines, depth, text and list sizes, thousands-deep ternary and `!` chains, row-read limits) to keep the file small.
   A line item may be any JSON string, so control characters appear as `\u0001`-style escapes and non-ASCII characters appear as themselves.
 - **bindings**: reference text (trimmed, as between the braces) to a typed value. A reference that is absent is a missing value. A typed value is one of:

@@ -82,6 +82,20 @@ public sealed class CalculatePromotionRuleTests
         Assert.Contains(reason, issue.Message, StringComparison.Ordinal);
     }
 
+    private static string DistinctReferenceLines(int references) =>
+        string.Join("\n", Enumerable.Range(0, (references + 1) / 2).Select(i => $"v{i + 1} = {{{{nodes.src.output.a{i + 1}}}}}" + (i * 2 + 1 < references ? $" + {{{{nodes.src.output.b{i + 1}}}}}" : string.Empty)));
+
+    /// <summary>N1: a step with 65 different references is refused at promotion with the line number of the first one over the limit; 64 passes.</summary>
+    [Fact]
+    public void MoreThan64DifferentReferences_IsRefused_WithTheLine_And64Passes()
+    {
+        Assert.Empty(Issues(Graph(DistinctReferenceLines(64), FixedDecision)).Where(i => i.Code == CalculateRules.ExpressionInvalidCode));
+
+        var issue = Assert.Single(Issues(Graph(DistinctReferenceLines(65), FixedDecision)).Where(i => i.Code == CalculateRules.ExpressionInvalidCode));
+        Assert.Equal("calc", issue.NodeId);
+        Assert.Contains("Line 33: this step uses more than 64 different values from the run.", issue.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>The issue text carries the improved message: the line, the exact name and a "Did you mean" suggestion an assistant can act on.</summary>
     [Fact]
     public void BadName_IssueText_CarriesTheSuggestion()

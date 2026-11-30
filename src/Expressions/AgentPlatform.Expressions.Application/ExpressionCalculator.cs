@@ -2,7 +2,7 @@
 // The service the Runner's Calculate step calls, and the one the Agent Harness will call later for an agent's Calculate capability. It wraps the pure
 // ExpressionEngine with JSON in and JSON out, and with logging of line numbers and reason codes ONLY: it never logs an expression, a binding value or a result,
 // because they can carry personal data. A bad input is a typed failure in the outcome, never an exception: any unexpected exception is caught and returned as the
-// InternalError failure with no exception text (only the exception's type name is logged). The caller's cancellation token is passed to the evaluation, which fails with
+// InternalError failure with no exception text (only the exception's type name and stack trace are logged, never the exception object or its message). The caller's cancellation token is passed to the evaluation, which fails with
 // TimedOut when it fires; the caller decides whether that was a deadline or a real cancellation. This project takes the Microsoft.Extensions.Logging.Abstractions package (logging only).
 
 using AgentPlatform.Expressions.Domain;
@@ -43,7 +43,7 @@ public sealed class ExpressionCalculator : IExpressionCalculator
     /// 1. Parse the text; a parse failure is returned with its line and code.
     /// 2. Convert each binding's JSON to a value (a conversion failure becomes that binding's error code, reported on the line that uses it).
     /// 3. Evaluate; on success write the values as one JSON object; on failure log only the line number and reason code.
-    /// 4. Any other exception (a defect) becomes the InternalError failure: line 0, a fixed message, only the exception's type name logged.
+    /// 4. Any other exception (a defect) becomes the InternalError failure: line 0, a fixed message, only the exception's type name and stack trace logged (never its message).
     /// </remarks>
     public CalculationOutcome Calculate(string? expressions, IReadOnlyDictionary<string, string> bindingJsonByReference, CancellationToken cancellationToken = default)
     {
@@ -53,7 +53,8 @@ public sealed class ExpressionCalculator : IExpressionCalculator
         }
         catch (Exception ex)
         {
-            _logger.LogError("Calculate step failed unexpectedly: {ExceptionType}", ex.GetType().Name);
+            // Never pass the exception object: its Message can carry bound values. The type name and the stack trace (method names only) are logged as plain strings.
+            _logger.LogError("Calculate step failed unexpectedly: {ExceptionType}. Stack trace: {StackTrace}", ex.GetType().Name, ex.StackTrace);
             var failure = new ExpressionFailure(0, null, ReasonCodes.InternalError, "The calculation failed unexpectedly (an internal error); no value is shown.");
             return new CalculationOutcome(false, null, Array.Empty<NamedValue>(), failure);
         }

@@ -58,6 +58,9 @@ public static class ReasonCodes
     /// <summary>More than <see cref="ExpressionLimits.MaxLines"/> lines.</summary>
     public const string TooManyLines = "TooManyLines";
 
+    /// <summary>More than <see cref="ExpressionLimits.MaxReferences"/> different {{references}} in one step (security review N1).</summary>
+    public const string TooManyReferences = "TooManyReferences";
+
     /// <summary>Nesting deeper than <see cref="ExpressionLimits.MaxDepth"/>.</summary>
     public const string TooDeep = "TooDeep";
 
@@ -117,6 +120,7 @@ public static class ReasonCodes
         EmptyList => "cannot average a list with no rows",
         ExpressionTooLong => "the expression is longer than the expression limit",
         TooManyLines => "there are more lines than the limit allows",
+        TooManyReferences => "the step uses more different values from the run than the limit allows",
         TooDeep => "the expression is nested too deeply",
         ListTooLarge => "the list has more rows than the limit allows",
         TextTooLong => "the text is longer than the limit allows",
@@ -136,6 +140,9 @@ public static class ExpressionLimits
 
     /// <summary>Most non-blank lines in one step.</summary>
     public const int MaxLines = 50;
+
+    /// <summary>Most different {{references}} (distinct reference texts, case-sensitive as written) in one step; matches the binding template limit of 64 (security review N1).</summary>
+    public const int MaxReferences = 64;
 
     /// <summary>Deepest nesting of brackets, calls and prefix operators.</summary>
     public const int MaxDepth = 32;

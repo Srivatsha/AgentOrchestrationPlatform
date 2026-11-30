@@ -51,9 +51,9 @@ public static class CalculateBindings
     /// <returns>True when there is something to hand to the node (at least one reference).</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Ask the engine for the references with their text; distinct texts are resolved once.
+    /// 1. Ask the engine for the references with their text; distinct texts are resolved once. More than ExpressionLimits.MaxReferences (64) distinct texts: resolve nothing and return "{}" (fail closed; the node then fails with TooManyReferences and the line).
     /// 2. Parse each as a binding path; resolve it through BindingResolver (keeping JSON types) with the larger per-value cap; a failure is recorded as { "e": message }.
-    /// 3. Stop adding values once the total reaches MaxResolvedBytes, measured in UTF-8 bytes (the rest are recorded as not resolved), so activity input stays bounded.
+    /// 3. Stop adding values once the total reaches MaxResolvedBytes, measured in UTF-8 bytes of the values, the property names and the "e" messages (the rest are recorded as not resolved), so activity input stays bounded (security review H4).
     /// </remarks>
     public static bool TryResolve(string? values, BindingScope scope, out string? resolvedJson)
     {
@@ -64,6 +64,13 @@ public static class CalculateBindings
             return false;
         }
 
+        if (texts.Count > ExpressionLimits.MaxReferences)
+        {
+            // Fail closed (security review N1): resolve nothing, so no node output is parsed. The step still fails, with the line number: the node's own parse reports TooManyReferences.
+            resolvedJson = "{}";
+            return true;
+        }
+
         using var stream = new MemoryStream();
         var total = 0;
         using (var writer = new Utf8JsonWriter(stream))
@@ -71,15 +78,19 @@ public static class CalculateBindings
             writer.WriteStartObject();
             foreach (var text in texts)
             {
+                total += Encoding.UTF8.GetByteCount(text);
                 writer.WritePropertyName(text);
                 writer.WriteStartObject();
                 if (!TryResolveOne(text, scope, out var json, out var error))
                 {
+                    total += Encoding.UTF8.GetByteCount(error);
                     writer.WriteString("e", error);
                 }
                 else if (total + Encoding.UTF8.GetByteCount(json) > MaxResolvedBytes)
                 {
-                    writer.WriteString("e", $"{{{{{text}}}}}: the values of this step together are larger than {MaxResolvedBytes} bytes.");
+                    var tooLarge = $"{{{{{text}}}}}: the values of this step together are larger than {MaxResolvedBytes} bytes.";
+                    total += Encoding.UTF8.GetByteCount(tooLarge);
+                    writer.WriteString("e", tooLarge);
                 }
                 else
                 {
