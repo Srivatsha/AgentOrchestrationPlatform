@@ -337,6 +337,11 @@ public static partial class RunHistoryParser
             var summary = GetString(root, "OutputSummary");
             switch (GetInt(root, "Status"))
             {
+                case 1 when step.NodeType == "decision" && CategoryName(GetInt(root, "ErrorCategory")) is null:
+                    // A decision's "No" is a routing answer (Status Failed, no error category), not a failed step (G7).
+                    // A decision that errors carries a category, so it falls through to the Failed case below.
+                    steps[index] = step with { State = RunNodeState.Succeeded, CompletedAt = completedAt, Summary = summary };
+                    break;
                 case 1:
                     steps[index] = step with
                     {
