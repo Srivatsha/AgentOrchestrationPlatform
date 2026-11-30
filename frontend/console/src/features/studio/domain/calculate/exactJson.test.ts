@@ -32,7 +32,7 @@ describe('toBindingValue', () => {
   it('reads an array of objects as a list of rows and leaves out null and nested fields', () => {
     const value = toBindingValue(parseExactJson('[{"Qty": 3, "Price": 2.50, "Note": null, "Deep": {"x": 1}}]')!);
     expect(value).toMatchObject({ value: { t: 'list' } });
-    const rows = (value as { value: { rows: ReadonlyMap<string, unknown>[] } }).value.rows;
+    const rows = (value as unknown as { value: { rows: ReadonlyMap<string, unknown>[] } }).value.rows;
     expect([...rows[0]!.keys()]).toEqual(['Qty', 'Price']);
   });
 
