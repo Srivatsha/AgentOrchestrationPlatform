@@ -55,7 +55,7 @@ public sealed class WorkflowRunServiceIntegrationTests : IAsyncLifetime
     /// </summary>
     private static async Task<(Guid WorkflowId, Guid PromotedVersionId)> SeedPromotedWorkflowAsync(IServiceProvider scoped, Guid tenantId, Guid authorUserId)
     {
-        var workflowId = Guid.NewGuid();
+        var workflowId = TestSupport.RegisterWorkflow(Guid.NewGuid()); // the stale-run janitor may cancel this process's own runs only
 
         var registryDb = scoped.GetRequiredService<WorkflowRegistryDbContext>();
         registryDb.WorkflowDefinitions.Add(new WorkflowDefinitionRecord

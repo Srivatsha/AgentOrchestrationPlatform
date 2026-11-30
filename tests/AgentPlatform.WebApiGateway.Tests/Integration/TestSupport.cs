@@ -42,9 +42,23 @@ public static class TestSupport
     /// <summary>
     /// Runs left Queued or Running in the shared Test Main and Acme Corp tenants count against their active-run quota (50), and no worker serves the private test
     /// task hub, so they would never finish. This timer marks such runs Cancelled once their workflow is older than 90 seconds, so a long suite never fills the
-    /// quota of a shared tenant (a throwaway tenant used to hold them all). It touches only runs of those two tenants and never deletes a row.
+    /// quota of a shared tenant (a throwaway tenant used to hold them all). It touches only runs of those two tenants and never deletes a row, and only runs of workflows
+    /// this process registered through <see cref="RegisterWorkflow"/>, so it can never cancel a run that a concurrent AgentRunner or other project test holds.
     /// </summary>
     private static readonly Timer StaleRunJanitor;
+
+    /// <summary>Workflow ids this process created and registered for the janitor; no other process's workflow is ever in this set.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> OwnWorkflows = new();
+
+    /// <summary>Registers a workflow this test process created, so the stale-run janitor may cancel its runs once they are older than the cutoff.</summary>
+    /// <param name="workflowId">The workflow id the test inserted or created.</param>
+    /// <returns>The same id, so a call can wrap the creation expression.</returns>
+    /// <remarks>Steps: 1. Remember the id in the process-local set. 2. Return it unchanged.</remarks>
+    public static Guid RegisterWorkflow(Guid workflowId)
+    {
+        OwnWorkflows[workflowId] = 0;
+        return workflowId;
+    }
 
     /// <summary>Starts <see cref="StaleRunJanitor"/> the first time any member of this class is used.</summary>
     /// <remarks>Steps: 1. Start a timer that runs the cleanup every 15 seconds on a thread-pool thread. 2. The timer lives for the test process.</remarks>
@@ -53,9 +67,9 @@ public static class TestSupport
         StaleRunJanitor = new Timer(_ => CancelStaleRunsOnce(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
     }
 
-    /// <summary>Marks Queued/Running runs of Test Main and Acme Corp whose workflow was created more than 90 seconds ago as Cancelled; errors are ignored (the next tick retries).</summary>
+    /// <summary>Marks Queued/Running runs of Test Main and Acme Corp whose workflow this process registered and that was created more than 90 seconds ago as Cancelled; errors are ignored (the next tick retries).</summary>
     /// <remarks>
-    /// Steps: 1. Update the non-terminal runs of the two shared tenants whose workflow definition is older than the cutoff and that were not deliberately aged (a run with a
+    /// Steps: 1. Return when this process registered no workflow. 2. Update the non-terminal runs of the two shared tenants whose workflow is one of this process's registered ids and whose workflow definition is older than the cutoff and that were not deliberately aged (a run with a
     /// StartedAt over 30 minutes old is one a test seeded as "stuck", and is left alone). 2. Swallow every exception: a busy database must not fail a test, and an exception
     /// escaping a timer callback would end the test host.
     /// </remarks>
@@ -63,15 +77,24 @@ public static class TestSupport
     {
         try
         {
+            var own = OwnWorkflows.Keys.ToArray();
+            if (own.Length == 0)
+            {
+                return; // nothing this process created: touch nothing
+            }
+
             using var connection = new SqlConnection(ConnectionString);
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = @"
+            // Guid.ToString("D") output only (hex and dashes): safe to inline, and bounded by the tests' own workflow count.
+            var ownList = string.Join(", ", own.Select(g => "'" + g.ToString("D") + "'"));
+            command.CommandText = $@"
                 UPDATE r SET Status = 'Cancelled', CompletedAt = SYSUTCDATETIME()
                 FROM execution.RunHistory r
                 JOIN registry.WorkflowVersions v ON v.WorkflowVersionId = r.WorkflowVersionId
                 JOIN registry.WorkflowDefinitions w ON w.WorkflowId = v.WorkflowId
                 WHERE r.TenantId IN (@Main, @Acme)
+                  AND w.WorkflowId IN ({ownList})
                   AND r.Status NOT IN ('Completed', 'Failed', 'Cancelled')
                   AND w.CreatedAt < DATEADD(SECOND, -90, SYSUTCDATETIME())
                   AND (r.StartedAt IS NULL OR r.StartedAt > DATEADD(MINUTE, -30, SYSUTCDATETIME()));";

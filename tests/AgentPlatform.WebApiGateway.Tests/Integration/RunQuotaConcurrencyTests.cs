@@ -73,7 +73,7 @@ public sealed class RunQuotaConcurrencyTests : IAsyncLifetime
     {
         var tenantId = FixedTestData.TestSettings;
         var authorId = FixedTestData.Users.SettingsAuthor;
-        var workflowId = Guid.NewGuid();
+        var workflowId = TestSupport.RegisterWorkflow(Guid.NewGuid()); // the stale-run janitor may cancel this process's own runs only
         var approverId = FixedTestData.Users.SettingsApprover;
         Guid versionId = default;
 
