@@ -421,6 +421,36 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         return (toolId, (await world.Approver.ToolReader.GetVersionsAsync(world.TenantId, new[] { toolVersionId }, default)).Single());
     }
 
+    /// <summary>The runs <see cref="SeedRunAsync"/> inserted, per world (by its unique suffix), so the rig that owns the world can end them when disposed.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentBag<Guid>> SeededRuns = new();
+
+    /// <summary>Marks the still-open runs a world's rig seeded as Cancelled, so they stop counting against the tenant's active-run quota (Test Main allows 50) while the test process lives.</summary>
+    /// <param name="world">The world whose seeded runs are ended.</param>
+    /// <returns>A task that completes when the update ran (a SqlException is ignored: the stale-run sweep ends them later).</returns>
+    /// <remarks>
+    /// Why they survived: the rows are registered in the process-wide ambient row set, which removes them only at process exit, and a seeded run starts (and stays) Running; a long or killed
+    /// process therefore left hundreds of non-terminal tst-rig-wf-* runs. Steps: 1. Take (and forget) this world's run ids. 2. Update exactly those runs that are not terminal.
+    /// </remarks>
+    public static async Task CancelSeededRunsAsync(World world)
+    {
+        if (!SeededRuns.TryRemove(world.Suffix, out var bag) || bag.IsEmpty)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var connection = await SqlTestSupport.OpenConnectionAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"UPDATE execution.RunHistory SET Status = 'Cancelled', CompletedAt = SYSUTCDATETIME() WHERE RunId IN ({string.Join(", ", bag.Select(g => "'" + g.ToString("D") + "'"))}) AND Status NOT IN ('Completed', 'Failed', 'Cancelled');";
+            await command.ExecuteNonQueryAsync();
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            // Left to the stale-run sweep (FixedTestData.SweepAsync) of the next process.
+        }
+    }
+
     /// <summary>Seeds a project (or uses the given one) and a run of a workflow in it, started by the world's author.</summary>
     /// <param name="world">The world.</param>
     /// <param name="projectId">An existing project, or null to create one.</param>
@@ -433,6 +463,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         var runId = Guid.NewGuid();
         world.Held.AddWorkflow(workflowId);
         world.Held.AddRun(runId);
+        SeededRuns.GetOrAdd(world.Suffix, _ => new System.Collections.Concurrent.ConcurrentBag<Guid>()).Add(runId);
         if (projectId is null)
         {
             world.Held.AddProject(project);
@@ -484,7 +515,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
 
     /// <summary>Stops the upstream, the container and removes the artifact folder; for a rig that holds the Test Settings lock, also removes the tenant's provider keys and releases the lock.</summary>
     /// <returns>A task that completes when everything is released.</returns>
-    /// <remarks>Steps: 1. Dispose the upstream and the container. 2. Delete the artifact folder. 3. When a lock is held (in a finally): delete the provider keys, then dispose the row set (purges rows, resets the tenant, releases the lock).</remarks>
+    /// <remarks>Steps: 1. Dispose the upstream and the container. 2. Delete the artifact folder. 3. Cancel the runs the rig's world seeded. 4. When a lock is held (in a finally): delete the provider keys, then dispose the row set (purges rows, resets the tenant, releases the lock).</remarks>
     public async ValueTask DisposeAsync()
     {
         try
@@ -498,6 +529,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         }
         finally
         {
+            await CancelSeededRunsAsync(World);
             if (Hold is not null)
             {
                 try
