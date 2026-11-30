@@ -51,6 +51,7 @@ var builder = WebApplication.CreateBuilder(args);
 // solution-wide. NLog replaces the default provider entirely.
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
+AgentPlatform.HostLogging.HostLoggingSetup.Apply(builder.Environment.IsDevelopment()); // async targets are flushed by LogManager.Shutdown on exit; console only in Development (build-scale-baseline).
 
 // VS-04: the vault overlay runs BEFORE AddPlatformTelemetry, which binds Observability:Otlp:Headers while registering; a vault-held
 // OTLP header must already be in configuration by then.
@@ -338,7 +339,15 @@ AgentPlatform.PlatformApi.QueueDispatchEndpoints.MapQueueDispatchEndpoints(app);
 // Explicitly anonymous: the health endpoint (real-dependency checks, no data).
 app.MapHealthChecks("/health").AllowAnonymous();
 
-app.Run();
+// A graceful stop returns from Run; the finally flushes the async NLog queues (the ProcessExit hook covers the rest).
+try
+{
+    app.Run();
+}
+finally
+{
+    NLog.LogManager.Shutdown();
+}
 
 /// <summary>
 /// Exposes the generated <c>Program</c> class to <c>WebApplicationFactory&lt;Program&gt;</c> in the integration test

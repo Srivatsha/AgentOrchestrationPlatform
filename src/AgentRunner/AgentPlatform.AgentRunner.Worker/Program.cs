@@ -21,6 +21,7 @@ var builder = Host.CreateApplicationBuilder(args);
 // sees ILogger<T>.
 builder.Logging.ClearProviders();
 builder.Logging.AddNLog();
+AgentPlatform.HostLogging.HostLoggingSetup.Apply(builder.Environment.IsDevelopment()); // async targets are flushed by LogManager.Shutdown on exit; console only in Development (build-scale-baseline).
 
 // Service-token signing key: configured, or (Development only) generated once into the git-ignored dev key directory;
 // outside Development a missing key stops the host here, before any run needs a token. With Secrets:Provider set the key is read from the
@@ -63,4 +64,12 @@ if (AgentPlatform.AgentRunner.Infrastructure.Orchestration.ArtifactKeyMaintenanc
 
 if (AgentPlatform.AgentRunner.Infrastructure.Orchestration.DevDocumentReadCommand.IsRequested(args)) { Environment.ExitCode = await AgentPlatform.AgentRunner.Infrastructure.Orchestration.DevDocumentReadCommand.RunAsync(host.Services, args); return; } // Development-only PDF try-out (build-pdf-document-reading).
 if (AgentPlatform.AgentRunner.Infrastructure.Orchestration.DevTableReadCommand.IsRequested(args)) { Environment.ExitCode = await AgentPlatform.AgentRunner.Infrastructure.Orchestration.DevTableReadCommand.RunAsync(host.Services, args); return; } // Development-only CSV/xlsx try-out (build-tabular-file-reading T3).
-host.Run();
+// A graceful stop returns from Run; the finally flushes the async NLog queues (the ProcessExit hook also covers the early-return commands above).
+try
+{
+    host.Run();
+}
+finally
+{
+    NLog.LogManager.Shutdown();
+}
