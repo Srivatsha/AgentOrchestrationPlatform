@@ -82,6 +82,12 @@ public sealed class PersonaTenant
         Users = users;
     }
 
+    /// <summary>Wraps a fixed tenant and a label-to-user map (used by <see cref="HeldTenants"/>).</summary>
+    /// <param name="tenantId">The fixed tenant.</param>
+    /// <param name="users">User id by persona label.</param>
+    /// <returns>The persona tenant.</returns>
+    public static PersonaTenant ForUsers(Guid tenantId, Dictionary<string, Guid> users) => new(tenantId, users);
+
     /// <summary>The tenant every user belongs to.</summary>
     public Guid TenantId { get; }
 
