@@ -152,6 +152,13 @@ internal static class TextFormats
     /// <returns>The trimmed text.</returns>
     public static string TrimAscii(string text) => text.Trim(' ', '\t', '\r', '\n');
 
+    /// <summary>Shifts every character in a range by a fixed amount and leaves all others alone (the shared body of ToUpperAscii and ToLowerAscii).</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="from">The first character of the range to shift.</param>
+    /// <param name="to">The last character of the range to shift.</param>
+    /// <param name="shift">The amount added to each character in the range (-32 turns a to z into A to Z; 32 the reverse).</param>
+    /// <returns>The mapped text (always a new string).</returns>
+    /// <remarks>Steps: copy the characters; add the shift to those between from and to inclusive; surrogates and all other characters pass through unchanged.</remarks>
     private static string Map(string text, char from, char to, int shift)
     {
         var chars = text.ToCharArray();

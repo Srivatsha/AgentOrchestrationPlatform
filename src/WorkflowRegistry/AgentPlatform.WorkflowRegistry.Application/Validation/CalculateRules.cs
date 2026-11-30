@@ -122,5 +122,8 @@ public static class CalculateRules
         }
     }
 
+    /// <summary>The quoted name of a node for a message: its display name, or its id when it has none.</summary>
+    /// <param name="node">The node.</param>
+    /// <returns>The name in single quotes.</returns>
     private static string Name(GraphNode node) => $"'{(string.IsNullOrWhiteSpace(node.DisplayName) ? node.NodeId : node.DisplayName)}'";
 }

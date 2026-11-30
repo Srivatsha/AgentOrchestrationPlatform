@@ -8,6 +8,7 @@ namespace AgentPlatform.AgentRunner.Tests.Unit;
 using System.Text.Json;
 using AgentPlatform.AgentRunner.Application.Bindings;
 using AgentPlatform.AgentRunner.Application.Models;
+using AgentPlatform.AgentRunner.Application.Services;
 using AgentPlatform.AgentRunner.Domain.Enums;
 using AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
 using AgentPlatform.Expressions.Application;
@@ -321,4 +322,133 @@ public sealed class CalculateStepTests
 
     private static void Infrastructure_Options_Parse(params (string Key, string Value)[] properties) =>
         AgentPlatform.AgentRunner.Infrastructure.Options.DecisionNodeOptions.FromProperties(properties.ToDictionary(p => p.Key, p => p.Value));
+
+    // ------------------------------------------------------------------ revision cycle 1: security review S1, S3, S5, S6 and QA Q9
+
+    /// <summary>S1: the reported worst case (10,000 rows, 50 lines of 490 products) is a Validation failure (TooMuchWork) well inside a generous bound, not a long CPU burn.</summary>
+    [Fact]
+    public async Task Executor_WorstCaseCpuShape_FailsQuickly_WithTooMuchWork()
+    {
+        var rows = "[" + string.Join(",", Enumerable.Repeat("{\"a\":1}", 10_000)) + "]";
+        var product = string.Join("*", Enumerable.Repeat("r.a", 490));
+        var values = string.Join("\n", Enumerable.Range(1, 50).Select(i => $"x{i} = {{{{nodes.src.output.rows}}}}.Sum(r => {product})"));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = await RunAsync(values, Scope(("src", "{\"rows\":" + rows + "}")));
+        watch.Stop();
+
+        Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
+        Assert.Contains("units of work", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), "took " + watch.Elapsed);
+    }
+
+    /// <summary>A calculator that never finishes on its own: it waits for the token, then reports TimedOut like the engine does.</summary>
+    private sealed class WaitsForTheToken : IExpressionCalculator
+    {
+        public CalculationOutcome Calculate(string? expressions, IReadOnlyDictionary<string, string> bindingJsonByReference, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(30));
+            var failure = new AgentPlatform.Expressions.Domain.ExpressionFailure(1, null, AgentPlatform.Expressions.Domain.ReasonCodes.TimedOut, "Line 1: the calculation took too long and was stopped.");
+            return new CalculationOutcome(false, null, Array.Empty<AgentPlatform.Expressions.Domain.NamedValue>(), failure);
+        }
+    }
+
+    /// <summary>S1 backstop: past the wall-clock deadline the step is a Validation failure naming the reason; a real cancellation of the activity propagates instead.</summary>
+    [Fact]
+    public async Task Executor_Deadline_IsAValidationFailure_AndRealCancellationPropagates()
+    {
+        var executor = new CalculateNodeExecutor(new WaitsForTheToken()) { Deadline = TimeSpan.FromMilliseconds(100) };
+        var properties = new Dictionary<string, string> { ["Values"] = "a = 1" };
+        var timedOut = await executor.ExecuteAsync(Context(properties), default);
+        Assert.Equal(NodeErrorCategory.Validation, timedOut.ErrorCategory);
+        Assert.Contains("took too long", timedOut.ErrorMessage, StringComparison.Ordinal);
+
+        using var cancelled = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new CalculateNodeExecutor(new WaitsForTheToken()) { Deadline = TimeSpan.FromSeconds(30) }.ExecuteAsync(Context(properties), cancelled.Token));
+    }
+
+    /// <summary>S3: a lone surrogate in a bound value (a string, or a field of a row) fails the line that uses it as a Validation failure; nothing is thrown from the activity.</summary>
+    [Theory]
+    [InlineData("{\"s\":\"\\ud800\"}", "a = {{nodes.src.output.s}}")]
+    [InlineData("{\"s\":\"x\\udc00\"}", "a = 1\nb = {{nodes.src.output.s}}")]
+    [InlineData("{\"rows\":[{\"a\":\"\\udc00x\"}]}", "a = count({{nodes.src.output.rows}})")]
+    public async Task Executor_LoneSurrogateInABoundValue_IsAValidationFailure_NamingTheLine(string output, string values)
+    {
+        var result = await RunAsync(values, Scope(("src", output)));
+
+        Assert.Equal(NodeExecutionStatus.Failed, result.Status);
+        Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
+        Assert.Contains($"Line {(values.Contains("b =", StringComparison.Ordinal) ? 2 : 1)}: ", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("not valid Unicode", result.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    /// <summary>S3: the two-value Decision refuses a lone surrogate on either side with a Validation failure, never an exception.</summary>
+    [Fact]
+    public async Task Decision_TwoValues_LoneSurrogate_FailsWithValidation()
+    {
+        var right = await DecideAsync("{\"variance\":\"abc\"}", "Equals", "{{nodes.x.output.s}}", Scope(("x", "{\"s\":\"\\ud800\"}")));
+        Assert.Equal(NodeErrorCategory.Validation, right.ErrorCategory);
+        Assert.Contains("not valid Unicode", right.ErrorMessage, StringComparison.Ordinal);
+
+        var left = await DecideAsync("{\"variance\":\"\\udc00x\"}", "Equals", "{{nodes.x.output.s}}", Scope(("x", "{\"s\":\"abc\"}")));
+        Assert.Equal(NodeErrorCategory.Validation, left.ErrorCategory);
+
+        var direct = DecisionTwoValueComparison.Evaluate("{\"v\":\"\\udc00\"}", "v", DecisionComparisonOperator.Equals, "\"\\ud800\"");
+        Assert.False(direct.Ok);
+    }
+
+    /// <summary>S5: an authored CompareWithResolved or ValuesResolved is never trusted; only what the orchestrator resolves reaches the executor.</summary>
+    [Fact]
+    public async Task ReservedResolvedKeys_AreStrippedAndOverwritten()
+    {
+        // A Decision whose CompareWithBinding has no binding: the authored CompareWithResolved is removed, and the options refuse it.
+        var forged = new Dictionary<string, string> { ["Field"] = "v", ["Operator"] = "Equals", ["CompareWithBinding"] = "limit", ["CompareWithResolved"] = "5" };
+        Assert.True(NodeBindings.TryResolveForNode("decision", forged, Scope(), out var resolvedDecision, out _, out _));
+        Assert.False(resolvedDecision.ContainsKey("CompareWithResolved"));
+        Assert.Throws<InvalidOperationException>(() => AgentPlatform.AgentRunner.Infrastructure.Options.DecisionNodeOptions.FromProperties(resolvedDecision));
+        Assert.Throws<InvalidOperationException>(() => AgentPlatform.AgentRunner.Infrastructure.Options.DecisionNodeOptions.FromProperties(forged));
+
+        // A Calculate step: an authored ValuesResolved is removed when there are no references, and overwritten when there are.
+        var noReferences = new Dictionary<string, string> { ["Values"] = "a = 1", ["ValuesResolved"] = "{\"x\":{\"v\":999}}" };
+        Assert.True(NodeBindings.TryResolveForNode(CalculateNodeExecutor.NodeType, noReferences, Scope(), out var resolvedCalculate, out _, out _));
+        Assert.False(resolvedCalculate.ContainsKey("ValuesResolved"));
+
+        var scope = Scope(("po", "{\"price\":10}"));
+        var withReference = new Dictionary<string, string> { ["Values"] = "a = {{nodes.po.output.price}}", ["ValuesResolved"] = "{\"nodes.po.output.price\":{\"v\":999}}" };
+        Assert.True(NodeBindings.TryResolveForNode(CalculateNodeExecutor.NodeType, withReference, scope, out var overwritten, out _, out _));
+        var result = await Executor().ExecuteAsync(Context(overwritten), default);
+        Assert.Equal("{\"a\":10}", result.OutputPayloadJson);
+    }
+
+    /// <summary>S6 and S7: the total of resolved values is measured in UTF-8 bytes (non-ASCII text counts double) against the 512 KB cap; the value past the cap is recorded as not resolved.</summary>
+    [Fact]
+    public void ResolvedValues_TotalIsMeasuredInUtf8Bytes()
+    {
+        Assert.Equal(512 * 1024, CalculateBindings.MaxResolvedBytes);
+        var accented = "{\"s\":\"" + new string('\u00e9', 90_000) + "\"}";
+        var scope = Scope(("a", accented), ("b", accented), ("c", accented));
+        Assert.True(accented.Length * 3 < CalculateBindings.MaxResolvedBytes, "in characters the three values would fit");
+        Assert.True(CalculateBindings.TryResolve("x = {{nodes.a.output.s}}\ny = {{nodes.b.output.s}}\nz = {{nodes.c.output.s}}", scope, out var json));
+
+        using var document = JsonDocument.Parse(json!);
+        Assert.True(document.RootElement.GetProperty("nodes.a.output.s").TryGetProperty("v", out _));
+        Assert.True(document.RootElement.GetProperty("nodes.b.output.s").TryGetProperty("v", out _));
+        Assert.Contains("together are larger than", document.RootElement.GetProperty("nodes.c.output.s").GetProperty("e").GetString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Q9: when a Decision has both an ExpectedValue and a CompareWithBinding, the binding wins and the ExpectedValue is ignored.</summary>
+    [Fact]
+    public async Task Decision_BothExpectedValueAndCompareWithBinding_TheBindingWins()
+    {
+        var properties = new Dictionary<string, string>
+        {
+            ["Field"] = "variance", ["Operator"] = "Equals", ["ExpectedValue"] = "999", ["CompareWithBinding"] = "{{nodes.calc.output.tolerance}}"
+        };
+        Assert.True(NodeBindings.TryResolveForNode("decision", properties, Scope(("calc", "{\"tolerance\":5}")), out var resolved, out var previousOverride, out var error), error);
+        var context = DecisionContext(previousOverride ?? "{\"variance\":5}", resolved.Select(p => (p.Key, p.Value)).ToArray());
+        var matches = await new DecisionNodeExecutor().ExecuteAsync(context, default);
+        Assert.Equal(NodeExecutionStatus.Succeeded, matches.Status);
+
+        var differs = await new DecisionNodeExecutor().ExecuteAsync(DecisionContext("{\"variance\":999}", resolved.Select(p => (p.Key, p.Value)).ToArray()), default);
+        Assert.Equal(NodeExecutionStatus.Failed, differs.Status);
+    }
 }

@@ -197,6 +197,15 @@ public static class NodeBindings
 
         Dictionary<string, string>? copy = null;
 
+        // Security review S5: the keys the orchestrator itself adds (the resolved copies) are RESERVED. An authored value under one of them is never trusted: it is removed here, so
+        // only a value this method resolves can reach the executor (a Decision whose CompareWithBinding has no binding gets no CompareWithResolved at all).
+        var reservedKey = nodeType == CalculateBindings.NodeType ? CalculateBindings.ValuesKey + ResolvedSuffix : nodeType == "decision" ? DecisionCompareWithResolvedKey : null;
+        if (reservedKey is not null && properties.ContainsKey(reservedKey))
+        {
+            copy = new Dictionary<string, string>(properties, StringComparer.Ordinal);
+            copy.Remove(reservedKey);
+        }
+
         var bulk = nodeType == QueueAddNodeType && QueueBulkBinding.IsBulk(properties);
         foreach (var key in BindableKeys(nodeType))
         {

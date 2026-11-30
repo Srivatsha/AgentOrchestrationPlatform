@@ -8,7 +8,8 @@
 //     may be compared with text that is a plain decimal number.
 //   * Equals and NotEquals between values that still cannot be compared (a boolean with the text "true", an object) fall back to the old rule: the values' text, ignoring case.
 //   * An ordering comparison (> >= < <=) between values that cannot be compared is a failure naming the reason, never a silent yes or no.
-// A failure message names the reason only, never a value.
+// A failure message names the reason only, never a value. Nothing is ever thrown for bad data: a lone UTF-16 surrogate in either side is reported by the shared JSON bridge
+// (the text is not valid Unicode), and any other unexpected exception is caught and returned as a fixed "internal error" failure with no exception text.
 
 using System.Text.Json;
 using AgentPlatform.Expressions.Domain;
@@ -36,8 +37,28 @@ public static class DecisionTwoValueComparison
     /// 2. Convert both sides to engine values (null, an object, or an out-of-range number is a failure naming which side).
     /// 3. Compare with the shared ValueComparer (ignore case, numeric text allowed).
     /// 4. For Equals and NotEquals that could not be compared, fall back to the text of both values, ignoring case; for an ordering comparison, fail.
+    /// 5. Any unexpected exception becomes a fixed internal-error failure (no exception text).
     /// </remarks>
     public static DecisionTwoValueResult Evaluate(string? previousOutputPayloadJson, string fieldName, DecisionComparisonOperator comparisonOperator, string compareWithJson)
+    {
+        try
+        {
+            return EvaluateCore(previousOutputPayloadJson, fieldName, comparisonOperator, compareWithJson);
+        }
+        catch (Exception)
+        {
+            return Fail("an unexpected internal error stopped the comparison.");
+        }
+    }
+
+    /// <summary>The comparison itself; see <see cref="Evaluate"/> (which wraps it so nothing is thrown).</summary>
+    /// <param name="previousOutputPayloadJson">The preceding node's output JSON.</param>
+    /// <param name="fieldName">The property to read.</param>
+    /// <param name="comparisonOperator">Which comparison to apply.</param>
+    /// <param name="compareWithJson">The other value's raw JSON.</param>
+    /// <returns>The answer, or a failure with a plain message.</returns>
+    /// <remarks>Steps: read the field; convert both sides with the shared JSON bridge; compare with the shared comparer; fall back to the case-insensitive text rule for Equals and NotEquals.</remarks>
+    private static DecisionTwoValueResult EvaluateCore(string? previousOutputPayloadJson, string fieldName, DecisionComparisonOperator comparisonOperator, string compareWithJson)
     {
         if (string.IsNullOrWhiteSpace(previousOutputPayloadJson))
         {
@@ -97,19 +118,43 @@ public static class DecisionTwoValueComparison
         return Fail($"the two values cannot be compared with {comparisonOperator}: they are not both numbers, both dates or both text.");
     }
 
+    /// <summary>Builds the failed result: the fixed prefix "Decision cannot compare two values: " and a reason that never holds a value.</summary>
+    /// <param name="reason">The reason sentence.</param>
+    /// <returns>The failed result.</returns>
     private static DecisionTwoValueResult Fail(string reason) => new(false, false, "Decision cannot compare two values: " + reason);
 
+    /// <summary>Parses the other value's JSON into a standalone element (for the text fallback of Equals and NotEquals).</summary>
+    /// <param name="json">The raw JSON.</param>
+    /// <returns>A clone of the root element, valid after the document is disposed.</returns>
     private static JsonElement RightElement(string json)
     {
         using var document = JsonDocument.Parse(json);
         return document.RootElement.Clone();
     }
 
-    private static string Render(JsonElement element) => element.ValueKind switch
+    /// <summary>The text of a JSON value for the text fallback: a string as itself, true and false as words, anything else as its raw JSON.</summary>
+    /// <param name="element">The element.</param>
+    /// <returns>The text; a string that cannot be decoded (a lone surrogate) is rendered as its raw JSON, so this never throws.</returns>
+    private static string Render(JsonElement element)
     {
-        JsonValueKind.String => element.GetString() ?? string.Empty,
-        JsonValueKind.True => "true",
-        JsonValueKind.False => "false",
-        _ => element.GetRawText()
-    };
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.String:
+                try
+                {
+                    return element.GetString() ?? string.Empty;
+                }
+                catch (InvalidOperationException)
+                {
+                    return element.GetRawText();
+                }
+
+            case JsonValueKind.True:
+                return "true";
+            case JsonValueKind.False:
+                return "false";
+            default:
+                return element.GetRawText();
+        }
+    }
 }

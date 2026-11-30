@@ -23,6 +23,10 @@ public sealed class WorkBudgetTests
     /// <param name="output">The test output.</param>
     public WorkBudgetTests(ITestOutputHelper output) => _output = output;
 
+    /// <summary>Builds a list binding of identical rows through the JSON bridge.</summary>
+    /// <param name="count">The number of rows.</param>
+    /// <param name="json">One row's JSON.</param>
+    /// <returns>The list binding.</returns>
     private static BindingValue Rows(int count, string json = "{\"a\":1,\"b\":1}")
     {
         var builder = new StringBuilder("[");
@@ -34,8 +38,16 @@ public sealed class WorkBudgetTests
         return JsonValues.FromJson(builder.Append(']').ToString());
     }
 
+    /// <summary>Builds <paramref name="count"/> lines named x1 to xN, each with the expression the function returns for its number.</summary>
+    /// <param name="count">The number of lines.</param>
+    /// <param name="line">The expression for line i.</param>
+    /// <returns>The step text.</returns>
     private static string Lines(int count, Func<int, string> line) => string.Join("\n", Enumerable.Range(1, count).Select(i => "x" + i + " = " + line(i)));
 
+    /// <summary>Evaluates a step text, timing it and writing the outcome to the test output.</summary>
+    /// <param name="text">The step text.</param>
+    /// <param name="bindings">The bindings.</param>
+    /// <returns>The result and the elapsed time.</returns>
     private (EvaluationResult Result, TimeSpan Elapsed) Run(string text, Dictionary<string, BindingValue> bindings)
     {
         var watch = Stopwatch.StartNew();
@@ -219,6 +231,51 @@ public sealed class WorkBudgetTests
         Assert.Equal(ReasonCodes.InvalidText, outcome.Failure!.Code);
         Assert.Equal(2, outcome.Failure.Line);
         Assert.StartsWith("Line 2: ", outcome.Failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A bindings dictionary that throws when read: the calculator returns the InternalError failure with a fixed message (no exception text) instead of throwing.</summary>
+    private sealed class ThrowingBindings : IReadOnlyDictionary<string, string>
+    {
+        /// <summary>Always throws.</summary>
+        /// <param name="key">Ignored.</param>
+        public string this[string key] => throw new InvalidOperationException("SECRET-DETAIL");
+
+        /// <summary>Always throws.</summary>
+        public IEnumerable<string> Keys => throw new InvalidOperationException("SECRET-DETAIL");
+
+        /// <summary>Always throws.</summary>
+        public IEnumerable<string> Values => throw new InvalidOperationException("SECRET-DETAIL");
+
+        /// <summary>Reports one entry so the calculator tries to read it.</summary>
+        public int Count => 1;
+
+        /// <summary>Always true.</summary>
+        /// <param name="key">Ignored.</param>
+        /// <returns>True.</returns>
+        public bool ContainsKey(string key) => true;
+
+        /// <summary>Always throws.</summary>
+        /// <returns>Never returns.</returns>
+        public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => throw new InvalidOperationException("SECRET-DETAIL");
+
+        /// <summary>Always throws.</summary>
+        /// <param name="key">Ignored.</param>
+        /// <param name="value">Never set.</param>
+        /// <returns>Never returns.</returns>
+        public bool TryGetValue(string key, out string value) => throw new InvalidOperationException("SECRET-DETAIL");
+
+        /// <inheritdoc/>
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>S3: any unexpected exception inside the calculator becomes a typed InternalError failure whose message never carries the exception's text.</summary>
+    [Fact]
+    public void Calculator_UnexpectedException_IsInternalError_WithNoExceptionText()
+    {
+        var outcome = new ExpressionCalculator(NullLogger<ExpressionCalculator>.Instance).Calculate("a = 1", new ThrowingBindings());
+        Assert.False(outcome.Succeeded);
+        Assert.Equal(ReasonCodes.InternalError, outcome.Failure!.Code);
+        Assert.DoesNotContain("SECRET-DETAIL", outcome.Failure.Message, StringComparison.Ordinal);
     }
 
     /// <summary>A literal lone surrogate in an expression's text is InvalidCharacter, and a valid pair is accepted.</summary>

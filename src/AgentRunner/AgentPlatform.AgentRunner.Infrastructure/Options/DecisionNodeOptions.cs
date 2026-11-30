@@ -5,6 +5,7 @@
 // logic this options type merely parses configuration for.
 namespace AgentPlatform.AgentRunner.Infrastructure.Options;
 
+using AgentPlatform.AgentRunner.Application.Bindings;
 using AgentPlatform.AgentRunner.Application.Services;
 
 /// <summary>Parses a <c>"decision"</c> node's <c>Properties</c> into strongly-typed fields.</summary>
@@ -46,7 +47,10 @@ public sealed class DecisionNodeOptions
         string? compareWithResolved = null;
         if (compareWithBinding is not null)
         {
-            if (!properties.TryGetValue("CompareWithResolved", out compareWithResolved) || string.IsNullOrWhiteSpace(compareWithResolved))
+            // Security review S5: the resolved value is only used when CompareWithBinding is exactly one binding (the orchestrator, which alone writes CompareWithResolved, resolves it
+            // only then, and removes any authored CompareWithResolved). Precedence (QA Q9): when both ExpectedValue and CompareWithBinding are set, the binding wins and ExpectedValue is ignored.
+            if (!BindingTemplate.TryParse(compareWithBinding.Trim(), out var compareTemplate, out _) || !compareTemplate.IsSingleReference
+                || !properties.TryGetValue("CompareWithResolved", out compareWithResolved) || string.IsNullOrWhiteSpace(compareWithResolved))
             {
                 throw new InvalidOperationException("A 'decision' node's 'CompareWithBinding' must be exactly one binding, such as {{nodes.step.output.value}}, resolved before the node runs.");
             }

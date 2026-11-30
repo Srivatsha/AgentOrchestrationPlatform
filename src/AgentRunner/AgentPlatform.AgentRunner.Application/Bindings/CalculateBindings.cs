@@ -9,7 +9,7 @@
 //
 // A reference that does not resolve is recorded as data ("e") instead of failing the node here, so the step can fail with the LINE number and a stable reason code
 // (MissingValue) like every other Calculate failure. Credential assets are refused by BindingResolver exactly as everywhere else, and their message never carries a value.
-// Values may be larger than an ordinary property (a list of up to 10,000 rows), so each is capped at the retained-output size and all of them together at MaxResolvedBytes.
+// Values may be larger than an ordinary property (a list of up to 10,000 rows), so each is capped at the retained-output size and all of them together at MaxResolvedBytes (512 KB of UTF-8; each value is at most 256 KB, the retained-output size).
 
 using System.Text;
 using System.Text.Json;
@@ -26,8 +26,8 @@ public static class CalculateBindings
     /// <summary>The property holding the lines ("Values to calculate").</summary>
     public const string ValuesKey = "Values";
 
-    /// <summary>Largest total size of all resolved binding values handed to one Calculate step.</summary>
-    public const int MaxResolvedBytes = 1024 * 1024;
+    /// <summary>Largest total size of all resolved binding values handed to one Calculate step, in UTF-8 bytes (security review S6 and S7: bytes, not characters; lowered from 1 MB to 512 KB).</summary>
+    public const int MaxResolvedBytes = 512 * 1024;
 
     /// <summary>Every binding reference the expressions use, parsed (a reference that does not parse as a binding path is left out here and is reported when it is resolved).</summary>
     /// <param name="values">The "Values" text.</param>
@@ -53,7 +53,7 @@ public static class CalculateBindings
     /// Steps:
     /// 1. Ask the engine for the references with their text; distinct texts are resolved once.
     /// 2. Parse each as a binding path; resolve it through BindingResolver (keeping JSON types) with the larger per-value cap; a failure is recorded as { "e": message }.
-    /// 3. Stop adding values once the total reaches MaxResolvedBytes (the rest are recorded as not resolved), so activity input stays bounded.
+    /// 3. Stop adding values once the total reaches MaxResolvedBytes, measured in UTF-8 bytes (the rest are recorded as not resolved), so activity input stays bounded.
     /// </remarks>
     public static bool TryResolve(string? values, BindingScope scope, out string? resolvedJson)
     {
@@ -77,13 +77,13 @@ public static class CalculateBindings
                 {
                     writer.WriteString("e", error);
                 }
-                else if (total + json.Length > MaxResolvedBytes)
+                else if (total + Encoding.UTF8.GetByteCount(json) > MaxResolvedBytes)
                 {
                     writer.WriteString("e", $"{{{{{text}}}}}: the values of this step together are larger than {MaxResolvedBytes} bytes.");
                 }
                 else
                 {
-                    total += json.Length;
+                    total += Encoding.UTF8.GetByteCount(json);
                     writer.WritePropertyName("v");
                     writer.WriteRawValue(json);
                 }
@@ -98,6 +98,13 @@ public static class CalculateBindings
         return true;
     }
 
+    /// <summary>Resolves one reference to the raw JSON of its value.</summary>
+    /// <param name="text">The reference text between the braces.</param>
+    /// <param name="scope">What bindings may read.</param>
+    /// <param name="json">The value's raw JSON on success ("null" otherwise).</param>
+    /// <param name="error">The reason it did not resolve (never a value).</param>
+    /// <returns>True when the reference resolved.</returns>
+    /// <remarks>Steps: wrap the text as a binding and require exactly one reference; evaluate it through BindingResolver with the retained-output cap (256 KB); take the value's raw JSON.</remarks>
     private static bool TryResolveOne(string text, BindingScope scope, out string json, out string error)
     {
         json = "null";

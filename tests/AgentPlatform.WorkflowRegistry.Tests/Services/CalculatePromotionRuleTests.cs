@@ -150,6 +150,14 @@ public sealed class CalculatePromotionRuleTests
         Assert.Empty(issues);
     }
 
+    /// <summary>Q9: a Decision with both an ExpectedValue and a CompareWithBinding is allowed; the binding wins at run time (documented), so promotion raises no issue.</summary>
+    [Fact]
+    public void Decision_BothExpectedValueAndCompareWithBinding_IsAllowed_TheBindingWins()
+    {
+        var issues = Issues(Graph("t = 1", ("Field", "v"), ("Operator", "Equals"), ("ExpectedValue", "5"), ("CompareWithBinding", "{{nodes.src.output.limit}}")));
+        Assert.Empty(issues);
+    }
+
     /// <summary>A decision with neither a fixed value nor a compare-with is still refused (MISSING_REQUIRED_PROPERTY for ExpectedValue), as before.</summary>
     [Fact]
     public void Decision_WithNeitherValue_IsStillRefused()
