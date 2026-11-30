@@ -470,6 +470,8 @@ public static class SqlTestSupport
                     WHERE v.WorkflowId IN ({Literals(batch)}) AND r.RunId NOT IN (SELECT RunId FROM #r);").ConfigureAwait(false);
             }
 
+            // security.CredentialAuditLog is deleted here only because tests connect as dbo (the application role is DENY DELETE on it). Test database only
+            // (TestDatabase.cs refuses AgentPlatformDev); audit.* is never touched.
             foreach (var table in new[]
             {
                 "observability.CostLedger", "execution.RunInputs", "execution.RunOutputs", "execution.RunCancellationRequests", "execution.NodeExecutionLog",
