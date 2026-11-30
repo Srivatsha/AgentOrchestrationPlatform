@@ -1,6 +1,7 @@
 // File: VectorTests.cs
 // Runs the shared test vectors (src/Expressions/test-vectors/expression-vectors.json) against the C# engine. The TypeScript port in Workflow Studio loads the same
-// file, so passing here and there means the two agree. Vector format and the generator forms (concat, repeat, lines) are documented in src/Expressions/GRAMMAR.md.
+// file, so passing here and there means the two agree. Vector format and the generator forms (concat, repeat, lines, templateConcat, codeUnit, json bindings) are documented in
+// src/Expressions/GRAMMAR.md. The sibling file expression-vectors.meta.json holds the exact counts, which the first test pins (a vector cannot be dropped silently).
 
 using System.Globalization;
 using System.Text;
@@ -20,17 +21,28 @@ public sealed class VectorTests
         return document.RootElement.EnumerateArray().Select(e => e.Clone()).ToArray();
     });
 
+    private static readonly Lazy<JsonElement> Meta = new(() =>
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Vectors", "expression-vectors.meta.json");
+        return JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8)).RootElement.Clone();
+    });
+
     /// <summary>The vector indexes, one test case each (the display text is the vector's name).</summary>
     /// <returns>Rows of (index).</returns>
     public static IEnumerable<object[]> Indexes() => Enumerable.Range(0, Vectors.Value.Length).Select(i => new object[] { i });
 
-    /// <summary>The file has the vectors the brief requires, and unique names.</summary>
+    /// <summary>The file has exactly the number of vectors the meta file states (all, evaluate and validate), and unique names.</summary>
+    /// <remarks>Steps: count the vectors by kind; compare with the meta file's vectorCount, evaluateCount and validateCount; check the names are unique. Adding or removing a vector means updating the meta file in the same commit.</remarks>
     [Fact]
-    public void VectorFile_IsComplete_AndNamesAreUnique()
+    public void VectorFile_HasTheExactCounts_AndNamesAreUnique()
     {
         var names = Vectors.Value.Select(v => v.GetProperty("name").GetString()!).ToList();
-        Assert.True(names.Count >= 300, "expected a large vector set, found " + names.Count);
+        var validate = Vectors.Value.Count(v => v.TryGetProperty("kind", out var kind) && kind.GetString() == "validate");
+        Assert.Equal(Meta.Value.GetProperty("vectorCount").GetInt32(), names.Count);
+        Assert.Equal(Meta.Value.GetProperty("validateCount").GetInt32(), validate);
+        Assert.Equal(Meta.Value.GetProperty("evaluateCount").GetInt32(), names.Count - validate);
         Assert.Equal(names.Count, names.Distinct().Count());
+        Assert.True(names.Count >= 300, "expected a large vector set, found " + names.Count);
     }
 
     /// <summary>Runs one vector.</summary>
@@ -190,7 +202,7 @@ public sealed class VectorTests
             {
                 var spec = item.GetProperty("lines");
                 var count = spec.GetProperty("count").GetInt32();
-                var template = spec.GetProperty("template").GetString()!;
+                var template = spec.TryGetProperty("template", out var plain) ? plain.GetString()! : Concat(spec.GetProperty("templateConcat"));
                 for (var i = 1; i <= count; i++)
                 {
                     result.Add(template.Replace("{i}", i.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
@@ -209,6 +221,10 @@ public sealed class VectorTests
             if (part.ValueKind == JsonValueKind.String)
             {
                 builder.Append(part.GetString());
+            }
+            else if (part.TryGetProperty("codeUnit", out var codeUnit))
+            {
+                builder.Append((char)codeUnit.GetInt32());
             }
             else
             {
@@ -236,6 +252,16 @@ public sealed class VectorTests
 
     private static BindingValue ReadBinding(JsonElement binding)
     {
+        if (binding.TryGetProperty("json", out var json))
+        {
+            return JsonValues.FromJson(json.GetString()!);
+        }
+
+        if (binding.TryGetProperty("jsonConcat", out var jsonConcat))
+        {
+            return JsonValues.FromJson(Concat(jsonConcat));
+        }
+
         if (binding.TryGetProperty("error", out var error))
         {
             return BindingValue.Failed(error.GetString()!);

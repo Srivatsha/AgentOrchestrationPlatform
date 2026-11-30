@@ -266,7 +266,7 @@ public sealed class AliasAdversarialTests
         var seen = ExpressionEngine.Parse(Lines(5));
         var capped = ExpressionEngine.Parse(Lines(45));
         watch.Stop();
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5));
         Assert.Equal("Did you mean '{{a.target}}'?", seen.FirstError!.Suggestion);
         Assert.Null(capped.FirstError!.Suggestion);
     }

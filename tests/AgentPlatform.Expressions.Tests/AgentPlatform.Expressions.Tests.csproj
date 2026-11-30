@@ -23,6 +23,7 @@
   <ItemGroup>
     <!-- The shared vector file, also loaded by the TypeScript port in Workflow Studio. -->
     <Content Include="..\..\src\Expressions\test-vectors\expression-vectors.json" Link="Vectors\expression-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\src\Expressions\test-vectors\expression-vectors.meta.json" Link="Vectors\expression-vectors.meta.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
