@@ -120,7 +120,9 @@ public sealed class ConnectorDefinitionServiceTests
     [InlineData("secret")]
     public async Task RefusedManifest_WritesNoRow_AndNeverEchoesTheSecret(string kind)
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        // The "no row written" check counts the tenant's definitions before and after, so no other test may create one meanwhile: the test holds Test Settings.
+        await using var held = await HoldSecondTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(FixedTestData.TestSettings);
         const string Secret = "Bearer sk-live-do-not-echo-0123456789";
         var manifest = Manifest(m =>
         {
@@ -321,7 +323,9 @@ public sealed class ConnectorDefinitionServiceTests
     [Fact]
     public async Task OpenApiImport_ThroughTheService()
     {
-        var (_, maker, _) = await NewTenantAsync();
+        // The "nothing created" check counts the tenant's definitions before and after, so no other test may create one meanwhile: the test holds Test Settings.
+        await using var held = await HoldSecondTenantAsync();
+        var (_, maker, _) = await NewTenantAsync(FixedTestData.TestSettings);
         var json = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "petstore.openapi.json"));
         var yaml = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "petstore.openapi.yaml"));
 
