@@ -1,4 +1,4 @@
-// File: canvasReadability.test.ts
+﻿// File: canvasReadability.test.ts
 // Geometry tests for the canvas readability fix (2026-11-29): text stays inside its node, words sit clear of nodes, captions
 // and each other, lines never run through a box that is not theirs, On error lines into one end share one lane and enter it
 // once, a decision's words stay inside its diamond, and a For Each saved through the API is framed around its whole body.
@@ -10,6 +10,7 @@ import { deriveLoopMemberships } from '../../domain/loops/loopMembership';
 import { buildNodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { WorkflowGraph } from '../../domain/types';
 import { findCycles } from '../../domain/validation/cycles';
+import { resolverGraph } from './resolverGraph';
 import { apiForEachGraph, decisionChainGraph, performerGraph, twoApprovalsGraph } from './canvasFixtures';
 import { studioEdgeStyle } from './edgeStyle';
 import { computeLayout, type LayoutDirection } from './layout';
@@ -50,6 +51,7 @@ const FIXTURES: ReadonlyArray<readonly [string, () => WorkflowGraph]> = [
   ['api for-each', apiForEachGraph],
   ['decision chain', decisionChainGraph],
   ['two approvals', twoApprovalsGraph],
+  ['exception resolver', resolverGraph],
 ];
 const DIRECTIONS: readonly LayoutDirection[] = ['vertical', 'horizontal'];
 
@@ -185,3 +187,4 @@ describe('a For Each saved through the API', () => {
     }
   });
 });
+
