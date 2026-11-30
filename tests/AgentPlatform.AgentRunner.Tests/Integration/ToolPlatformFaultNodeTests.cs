@@ -7,6 +7,7 @@
 //   * with node MaxAttempts 3 the REAL DTF policy attempts it three times (each attempt is a fresh agent run and so a fresh browser) and then routes to the OnFailure handler;
 //   * with no retries and no handler the run ends with the node failed.
 // Needs the SQL Server test database (AGENTPLATFORM_TEST_DATABASE=AgentPlatformOwnerTest).
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 

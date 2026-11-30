@@ -22,8 +22,9 @@ public sealed class RegistryWorkflowGraphSourceRealDbTests
     [Fact]
     public async Task GetGraphAsync_RealSeededVersion_ReturnsCorrectGraphAndTenant()
     {
+        await using var rows = new SqlTestSupport.RowSet();
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"agentrunner-it-{Guid.NewGuid():N}");
+        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, "Test Main"); // fixed tenant (queue step 16); the row set removes the workflow again
 
         var graphJson = SqlTestSupport.BuildGraphDocumentJson(
             "Start",
@@ -34,7 +35,7 @@ public sealed class RegistryWorkflowGraphSourceRealDbTests
             },
             new[] { new SqlTestSupport.GraphEdgeSeed("e1", "Start", "End", "Always") });
 
-        var workflowVersionId = await SqlTestSupport.SeedWorkflowVersionAsync(connection, tenantId, $"agentrunner-it-workflow-{Guid.NewGuid():N}", graphJson);
+        var workflowVersionId = await SqlTestSupport.SeedWorkflowVersionAsync(connection, tenantId, $"agentrunner-it-workflow-{Guid.NewGuid():N}", graphJson, rows);
 
         var sut = new RegistryWorkflowGraphSource(SqlTestSupport.ConnectionString, NullLogger<RegistryWorkflowGraphSource>.Instance);
 

@@ -254,3 +254,5 @@ No chunk has received an `Escalated` verdict (a spec-level problem, not an imple
 | extract_table grids (step 17c) | 10 | MERGED to master 18eade24 2026-11-29 (owner approval) | Grids, merged cells, virtualization, shadow DOM; two revision cycles, Security and QA Approved |
 
 | build-send-email-step (step 14) | 10 | MERGED to master da8cc043 2026-11-29 (owner approval; migrations 0078-0079) | Send email step; Security and QA Approved after two cycles plus owner-approved F8 and null guard |
+
+| build-standard-test-users (step 16 item 1) | 10 | MERGED to master c2a710ef 2026-11-30 (owner approval; migration 0080) | Operator persona, fixed test data, guard test, cleanup tst- pass; Security Approved, QA Approved on verification; follow-up 16c |

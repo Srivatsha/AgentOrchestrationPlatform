@@ -41,12 +41,13 @@ public sealed class ProjectMembershipEnforcementTests : IClassFixture<Permission
     /// <param name="factory">The real Registry host.</param>
     public ProjectMembershipEnforcementTests(PermissionEnforcementIntegrationTests.RegistryFactory factory) => _factory = factory;
 
-    /// <summary>Seeds the tenant, users (Admin, Author, Approver, Project Owner, Viewer), projects, members, workflows and one draft per project workflow.</summary>
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Holds Test Settings (persona grants stripped) and seeds the users (Admin, Author, Approver, Project Owner, Viewer) from its fixed users, projects, members, workflows and one draft per project workflow.</summary>
     public async Task InitializeAsync()
     {
-        _tenantId = Guid.NewGuid();
-        await ExecAsync("INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion) VALUES (@T, @N, 'US'); INSERT INTO tenancy.TenantQuotas (TenantId) VALUES (@T);",
-            ("@T", _tenantId), ("@N", $"RegistryMember {_tenantId:N}"));
+        _hold = await TestTenantHold.AcquireAsync();
+        _tenantId = FixedTestData.TestSettings;
         foreach (var persona in new[] { "Admin", "Author", "Approver", "Project Owner", "Viewer" })
         {
             _user[persona] = await CreateUserAsync(persona);
@@ -68,8 +69,8 @@ public sealed class ProjectMembershipEnforcementTests : IClassFixture<Permission
         await NewDraftAsync(_wfNone);
     }
 
-    /// <summary>Nothing to clean up (throwaway tenant).</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the tenant hold, which purges the workflows and versions and whose reset removes the projects, members and grants.</summary>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
 
     /// <summary>Read routes: member 200, no-project workflow 200, Admin without membership 200, non-member the same empty 404 as a missing workflow.</summary>
     [Theory]
@@ -231,12 +232,12 @@ public sealed class ProjectMembershipEnforcementTests : IClassFixture<Permission
         return Convert.ToInt32(await command.ExecuteScalarAsync());
     }
 
-    /// <summary>Creates a tenant member holding the persona.</summary>
+    /// <summary>Hands out the next fixed Test Settings user and grants it the persona (the grant is removed by the lock's reset).</summary>
     private async Task<Guid> CreateUserAsync(string persona)
     {
-        var id = Guid.NewGuid();
-        await ExecAsync("INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@U, @E, @S, @D); INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@T, @U); INSERT INTO tenancy.TenantUserRoles (TenantId, UserId, RoleId) SELECT @T, @U, RoleId FROM tenancy.Roles WHERE Name = @P;",
-            ("@U", id), ("@E", $"{id:N}@registry.member.tests.local"), ("@S", $"registry-member-{id:N}"), ("@D", $"Member {persona}"), ("@T", _tenantId), ("@P", persona));
+        var id = _hold.NextUser(_tenantId);
+        await ExecAsync("INSERT INTO tenancy.TenantUserRoles (TenantId, UserId, RoleId) SELECT @T, @U, RoleId FROM tenancy.Roles WHERE Name = @P;",
+            ("@U", id), ("@T", _tenantId), ("@P", persona));
         return id;
     }
 

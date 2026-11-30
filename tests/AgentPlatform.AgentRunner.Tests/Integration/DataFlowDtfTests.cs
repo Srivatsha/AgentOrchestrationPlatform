@@ -61,7 +61,13 @@ public sealed class DataFlowHostFixture : IAsyncLifetime
     /// <summary>The running host.</summary>
     public InProcessDtfHost Host { get; private set; } = null!;
 
-    /// <summary>The tenant owning every seeded workflow and asset.</summary>
+    /// <summary>
+    /// The rows the class seeds. The fixture holds the Test Isolation lock for its whole life: its tenant-level assets have fixed names that the workflows bind
+    /// ("ApiBase", "Limit", ...), so no other test may add or read assets in that tenant meanwhile (queue step 16).
+    /// </summary>
+    public SqlTestSupport.RowSet Rows { get; private set; } = null!;
+
+    /// <summary>The fixed Test Isolation tenant, which owns every seeded workflow and asset while the fixture holds its lock.</summary>
     public Guid TenantId { get; private set; }
 
     /// <summary>A project in that tenant, for project-overrides-tenant asset tests.</summary>
@@ -70,10 +76,12 @@ public sealed class DataFlowHostFixture : IAsyncLifetime
     /// <inheritdoc />
     public async Task InitializeAsync()
     {
+        Rows = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestIsolation);
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        TenantId = await SqlTestSupport.SeedTenantAsync(connection, $"df-it-{Guid.NewGuid():N}");
-        var userId = await SqlTestSupport.SeedUserAsync(connection, TenantId, "data-flow tester");
+        TenantId = FixedTestData.TestIsolation;
+        var userId = FixedTestData.Users.IsolationAuthor;
         ProjectId = Guid.NewGuid();
+        Rows.AddProject(ProjectId);
 
         await using (var command = connection.CreateCommand())
         {
@@ -102,6 +110,7 @@ public sealed class DataFlowHostFixture : IAsyncLifetime
         SqlConnection connection, Guid? projectId, string name, byte typeId,
         string? textValue = null, long? integerValue = null, string? jsonValue = null, string? credentialTarget = null, string? credentialScope = null)
     {
+        Rows.AddAssets(TenantId, name);
         await using var command = connection.CreateCommand();
         command.CommandText =
             "INSERT INTO assets.Assets (TenantId, ProjectId, Name, AssetTypeId, TextValue, IntegerValue, JsonValue, CredentialTargetType, CredentialScopeName) " +
@@ -119,7 +128,11 @@ public sealed class DataFlowHostFixture : IAsyncLifetime
     }
 
     /// <inheritdoc />
-    public async Task DisposeAsync() => await Host.DisposeAsync();
+    public async Task DisposeAsync()
+    {
+        await Host.DisposeAsync();
+        await Rows.DisposeAsync();
+    }
 }
 
 /// <summary>DTF-backed behavioural tests for bindings, transform, for-each / fork scoping and assets.</summary>
@@ -137,7 +150,7 @@ public sealed class DataFlowDtfTests : IClassFixture<DataFlowHostFixture>
         string start, IReadOnlyList<SqlTestSupport.GraphNodeSeed> nodes, IReadOnlyList<SqlTestSupport.GraphEdgeSeed> edges, bool inProject = false)
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var (workflowId, versionId) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), start, nodes, edges);
+        var (workflowId, versionId) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), start, nodes, edges, rows: _fx.Rows);
         if (inProject)
         {
             await using var command = connection.CreateCommand();
@@ -197,7 +210,7 @@ public sealed class DataFlowDtfTests : IClassFixture<DataFlowHostFixture>
     {
         var (runId, ver) = await SeedAsync("end", new[] { N("end", "terminal") }, Array.Empty<SqlTestSupport.GraphEdgeSeed>());
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, _fx.TenantId, ver);
+        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, _fx.TenantId, ver, _fx.Rows);
         await using (var queue = connection.CreateCommand())
         {
             queue.CommandText = "UPDATE execution.RunHistory SET Status = 'Queued', StartedAt = NULL WHERE RunId = @R;";
@@ -225,10 +238,10 @@ public sealed class DataFlowDtfTests : IClassFixture<DataFlowHostFixture>
         var childWf = Guid.NewGuid();
         var parentWf = Guid.NewGuid();
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        await SeedWorkflowAsync(connection, _fx.TenantId, childWf, "cend", new[] { N("cend", "terminal") }, Array.Empty<SqlTestSupport.GraphEdgeSeed>());
+        await SeedWorkflowAsync(connection, _fx.TenantId, childWf, "cend", new[] { N("cend", "terminal") }, Array.Empty<SqlTestSupport.GraphEdgeSeed>(), rows: _fx.Rows);
         var (_, parentVer) = await SeedWorkflowAsync(connection, _fx.TenantId, parentWf, "call",
             new[] { N("call", "workflow.call", ("TargetWorkflowId", childWf.ToString())), N("end", "terminal") },
-            new[] { E("call", "end", "OnSuccess") });
+            new[] { E("call", "end", "OnSuccess") }, rows: _fx.Rows);
         await using (var move = connection.CreateCommand())
         {
             move.CommandText = "UPDATE registry.WorkflowDefinitions SET ProjectId = @P WHERE WorkflowId = @W;";

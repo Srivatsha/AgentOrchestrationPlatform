@@ -11,6 +11,8 @@
 //     failure code, attributes counts only; the file name, headers and values never reach the audit trail or the logs;
 //   * nothing stored (no artifact rows, no artifact writer in the host: C49), and the source of the route reads no form and no file name.
 // The limiter, the filter and the options parser also have unit tests at the end.
+// Queue step 16: every test holds the fixed Test Settings tenant through HeldTenants (InitializeAsync and DisposeAsync; the cross-tenant test also takes Test Isolation, after Settings): the preview
+// audit rows, the denial rows and the artifact counts are read per tenant, so the audit reads start at the time of the hold and the tenant is exclusive. Project names carry the "tst-" prefix.
 
 using System.IO.Compression;
 using System.Net;
@@ -51,6 +53,7 @@ public sealed class TablePreviewHttpTests : IClassFixture<PrincipalKindHttpTests
     private readonly PrincipalKindHttpTests.PlatformFactory _fixture;
     private readonly CapturingLoggerProvider _logs = new();
     private readonly WebApplicationFactory<Program> _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _tenant = null!;
     private Guid _project;
 
@@ -62,18 +65,20 @@ public sealed class TablePreviewHttpTests : IClassFixture<PrincipalKindHttpTests
         _factory = Variant();
     }
 
-    /// <summary>Seeds a tenant with one user per persona and a project whose members are the Author and the Viewer.</summary>
+    /// <summary>Holds the fixed Test Settings tenant (one user per persona) and seeds a project whose members are the Author, the Viewer and the Project Owner.</summary>
     public async Task InitializeAsync()
     {
-        _tenant = await PersonaTenant.CreateAsync();
+        _held = await HeldTenants.AcquireAsync();
+        _tenant = _held.Tenant;
         _project = await NewProjectAsync(_tenant);
         await AddMemberAsync(_tenant, _project, _tenant.Users["Author"], "Author");
         await AddMemberAsync(_tenant, _project, _tenant.Users["Viewer"], "Viewer");
         await AddMemberAsync(_tenant, _project, _tenant.Users["Project Owner"], "Project Owner");
     }
 
-    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenant (its workflow, run and artifact rows are purged and the tenant is reset).</summary>
+    /// <returns>A task that completes when the lock is released.</returns>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     // ------------------------------------------------------------------ helpers
 
@@ -113,7 +118,7 @@ public sealed class TablePreviewHttpTests : IClassFixture<PrincipalKindHttpTests
     {
         var id = Guid.NewGuid();
         await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 1, @U, SYSUTCDATETIME());",
-            ("@P", id), ("@T", tenant.TenantId), ("@N", $"tp-{id:N}"), ("@U", tenant.Users["Admin"]));
+            ("@P", id), ("@T", tenant.TenantId), ("@N", FixedTestData.UniqueName("tp")), ("@U", tenant.Users["Admin"]));
         return id;
     }
 
@@ -197,13 +202,14 @@ public sealed class TablePreviewHttpTests : IClassFixture<PrincipalKindHttpTests
     }
 
     /// <summary>Reads the audit rows of the preview event type for a tenant.</summary>
-    private static async Task<List<(string Outcome, string? Reason, string Attributes, Guid? ProjectId)>> AuditAsync(Guid tenantId)
+    private async Task<List<(string Outcome, string? Reason, string Attributes, Guid? ProjectId)>> AuditAsync(Guid tenantId)
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT Outcome, ReasonCode, Attributes, ProjectId FROM audit.AuditEvents WHERE TenantId = @T AND EventType = 'table.preview.read' ORDER BY Sequence;";
+        command.CommandText = "SELECT Outcome, ReasonCode, Attributes, ProjectId FROM audit.AuditEvents WHERE TenantId = @T AND OccurredAtUtc >= @Since AND EventType = 'table.preview.read' ORDER BY Sequence;";
         command.Parameters.AddWithValue("@T", tenantId);
+        command.Parameters.AddWithValue("@Since", _held.AuditSince);
         var rows = new List<(string, string?, string, Guid?)>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
@@ -215,13 +221,14 @@ public sealed class TablePreviewHttpTests : IClassFixture<PrincipalKindHttpTests
     }
 
     /// <summary>Every audit text of a tenant joined, to prove a string never reached the trail.</summary>
-    private static async Task<string> AllAuditTextAsync(Guid tenantId)
+    private async Task<string> AllAuditTextAsync(Guid tenantId)
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT CONCAT(EventType, '|', ReasonCode, '|', Attributes) FROM audit.AuditEvents WHERE TenantId = @T;";
+        command.CommandText = "SELECT CONCAT(EventType, '|', ReasonCode, '|', Attributes) FROM audit.AuditEvents WHERE TenantId = @T AND OccurredAtUtc >= @Since;";
         command.Parameters.AddWithValue("@T", tenantId);
+        command.Parameters.AddWithValue("@Since", _held.AuditSince);
         var sb = new StringBuilder();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
@@ -498,10 +505,11 @@ public sealed class TablePreviewHttpTests : IClassFixture<PrincipalKindHttpTests
     [Fact]
     public async Task NonMember_404()
     {
-        var other = await PersonaTenant.CreateAsync();
+        await using var isolation = await TestSupport.IsolationLock.AcquireAsync(); // lock order: Settings (held by the class), then Isolation
+        var other = await PersonaTenant.CreateIsolationAsync();
         var foreign = await NewProjectAsync(other);
         var memberless = await NewProjectAsync(_tenant);
-        var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Author");
+        var second = await _held.SpareUserAsync("Author");
         _tenant.Users["Author2"] = second;
         using var author = await _tenant.ClientAsync(_factory, "Author");
         using var nonMember = await _tenant.ClientAsync(_factory, "Author2");
@@ -540,7 +548,7 @@ public sealed class TablePreviewHttpTests : IClassFixture<PrincipalKindHttpTests
         var deadline = DateTime.UtcNow.AddSeconds(20);
         while (true)
         {
-            denied = (await AuditRows.QueryAsync("EventType = 'access.authorization.denied' AND TenantId = @t", ("@t", _tenant.TenantId)))
+            denied = (await AuditRows.QueryAsync("EventType = 'access.authorization.denied' AND TenantId = @t AND OccurredAtUtc >= @since", ("@t", _tenant.TenantId), ("@since", _held.AuditSince)))
                 .Where(r => r.Attributes.Contains("\"permission\":\"workflows.author\"", StringComparison.Ordinal) && r.Attributes.Contains("table-preview", StringComparison.Ordinal))
                 .ToList();
             if (denied.Count > 0 || DateTime.UtcNow > deadline)

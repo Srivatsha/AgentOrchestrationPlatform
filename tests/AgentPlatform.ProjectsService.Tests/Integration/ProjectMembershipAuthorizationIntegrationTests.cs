@@ -27,8 +27,8 @@ public sealed class ProjectMembershipAuthorizationIntegrationTests
     [Fact]
     public async Task AddMemberAsync_UnauthorizedCaller_RejectedServerSide_AndNoRowIsPersisted()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT MembershipAuthz {Guid.NewGuid():N}");
         var ownerId = await TestSupport.SeedUserAsync(connection, tenantId, "Project Owner");
@@ -66,8 +66,8 @@ public sealed class ProjectMembershipAuthorizationIntegrationTests
     [Fact]
     public async Task AddMemberAsync_AuthorizedCaller_PersistsARealRow_ThenRemoveMemberAsync_DeletesIt()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT MembershipHappy {Guid.NewGuid():N}");
         var ownerId = await TestSupport.SeedUserAsync(connection, tenantId, "Project Owner");

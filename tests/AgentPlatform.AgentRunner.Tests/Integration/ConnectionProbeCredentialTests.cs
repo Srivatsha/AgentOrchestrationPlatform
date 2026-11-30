@@ -4,6 +4,7 @@
 // HTTP_STATUS 401 or 403 (the target rejected it: "unauthorised") and CONNECT_FAILED (unreachable). Whatever the target sends back (body, headers, an echo of
 // the key) and the credential itself never appear in the result, which is a code, a status number and the elapsed time. The result type has no member that
 // could hold them. NOTE: the Runner's test worker does not lease yet; the Broker's lease needs a run and a connection test has none (see the hand-back).
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using System.Net;
 using AgentPlatform.AgentRunner.Tests.TestSupport;

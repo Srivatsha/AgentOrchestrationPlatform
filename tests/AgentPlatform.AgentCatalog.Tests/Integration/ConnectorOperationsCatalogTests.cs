@@ -280,7 +280,7 @@ public sealed class ConnectorOperationsCatalogTests
     [Fact]
     public async Task RegistryColumns_HaveTheDocumentedShape()
     {
-        await CreateTenantAsync(); // ensures the HttpApi row exists even on a database seeded without the dev seed
+        await MainTenantAsync(); // ensures the HttpApi row exists even on a database seeded without the dev seed
         Assert.Equal("HttpApi", (await RowsAsync("SELECT EngineType FROM connectors.ConnectorRegistry WHERE ConnectorType = 'HttpApi';")).Single());
         var shape = await RowsAsync("SELECT name + '|' + CASE is_nullable WHEN 1 THEN 'null' ELSE 'notnull' END FROM sys.columns WHERE object_id = OBJECT_ID('connectors.ConnectorRegistry') AND name IN ('EngineType','Source','TenantId') ORDER BY name;");
         Assert.Equal(new[] { "EngineType|notnull", "Source|notnull", "TenantId|null" }, shape);
@@ -297,8 +297,8 @@ public sealed class ConnectorOperationsCatalogTests
         Assert.Equal(547, (await FailsAsync("INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version, EngineType, Source) VALUES ('BadSource', 'x', '1', 'X', 'Elsewhere');")).Number);
         Assert.Equal(547, (await FailsAsync("INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version, EngineType, Source, TenantId) VALUES ('BadTenant', 'x', '1', 'X', 'Definition', NEWID());")).Number);
 
-        var tenant = await CreateTenantAsync();
-        var type = "TenantCustom" + Guid.NewGuid().ToString("N")[..8];
+        var tenant = await MainTenantAsync();
+        var type = FixedTestData.UniqueName("TenantCustom");
         try
         {
             await ExecAsync("INSERT INTO connectors.ConnectorRegistry (ConnectorType, DisplayName, Version, EngineType, Source, TenantId) VALUES (@C, 'x', '1', 'HttpApi', 'Definition', @T);", ("@C", type), ("@T", tenant));
@@ -308,7 +308,6 @@ public sealed class ConnectorOperationsCatalogTests
         finally
         {
             await ExecAsync("DELETE FROM connectors.ConnectorRegistry WHERE ConnectorType = @C;", ("@C", type));
-            await ExecAsync("DELETE FROM tenancy.Tenants WHERE TenantId = @T;", ("@T", tenant));
         }
     }
 
@@ -400,7 +399,7 @@ public sealed class ConnectorOperationsCatalogTests
     [Fact]
     public async Task ToolVersion_OperationKey_ForeignKey()
     {
-        var (tenant, user) = (await CreateTenantAsync(), await CreateUserAsync());
+        var (tenant, user) = (await MainTenantAsync(), FixedUser(6));
         var withNull = await InsertDraftAsync(tenant, user, null);
         Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolVersionId = @V AND ConnectorOperationKey IS NOT NULL;", ("@V", withNull)));
         var withKey = await InsertDraftAsync(tenant, user, "request");
@@ -416,7 +415,7 @@ public sealed class ConnectorOperationsCatalogTests
     [Fact]
     public async Task ToolVersion_OperationKey_IsFrozenOncePublished()
     {
-        var (tenant, user) = (await CreateTenantAsync(), await CreateUserAsync());
+        var (tenant, user) = (await MainTenantAsync(), FixedUser(6));
         var id = await InsertDraftAsync(tenant, user, null);
         await ExecAsync("UPDATE agents.ToolVersions SET ConnectorOperationKey = 'request' WHERE ToolVersionId = @V;", ("@V", id));
         await ExecAsync(
@@ -432,7 +431,7 @@ public sealed class ConnectorOperationsCatalogTests
     [Fact]
     public async Task ToolVersion_OperationKey_CannotChangeWhilePublishing()
     {
-        var (tenant, user) = (await CreateTenantAsync(), await CreateUserAsync());
+        var (tenant, user) = (await MainTenantAsync(), FixedUser(6));
         var id = await InsertDraftAsync(tenant, user, null);
         var error = await FailsAsync(
             "UPDATE tv SET Status = 'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME(), CapturedToolName = t.Name, CapturedToolDescription = t.Description, ConnectorOperationKey = 'request' FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE tv.ToolVersionId = @V;",
@@ -450,7 +449,7 @@ public sealed class ConnectorOperationsCatalogTests
     [Fact]
     public async Task Migration_IsRerunnable()
     {
-        await CreateTenantAsync(); // arranges the Builtin HttpApi row and its 'request' operation
+        await MainTenantAsync(); // arranges the Builtin HttpApi row and its 'request' operation
         const string lockHttpApi = "SELECT COUNT(*) FROM connectors.ConnectorOperations WITH (UPDLOCK, HOLDLOCK) WHERE ConnectorType = 'HttpApi'; SELECT COUNT(*) FROM connectors.ConnectorRegistry WITH (UPDLOCK, HOLDLOCK) WHERE ConnectorType = 'HttpApi';";
         // Scope: the seeded Migration rows of the seeded types (and any retired Mainframe3270 row), plus HttpApi (locked above). Throwaway connectors of other
         // processes are outside both sets.

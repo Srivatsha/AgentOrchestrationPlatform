@@ -18,8 +18,12 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 /// <summary>The tenant scope rule through the real store and services.</summary>
 public sealed class TenantScopeAllowedTests
 {
-    private static string NewScope() => "t" + Guid.NewGuid().ToString("N")[..12];
+    private static string NewScope() => FixedTestData.UniqueName("t");
 
+    /// <summary>Registers a tenant credential scope row (unique name; removed by key when the test process ends).</summary>
+    /// <param name="tenant">The tenant that registers it.</param>
+    /// <param name="target">The credential target type.</param>
+    /// <param name="scope">The scope name.</param>
     private static async Task RegisterAsync(Guid tenant, string target, string scope)
     {
         await using var connection = new SqlConnection(ConnectionString);
@@ -29,16 +33,17 @@ public sealed class TenantScopeAllowedTests
         command.Parameters.AddWithValue("@T", tenant);
         command.Parameters.AddWithValue("@Ty", target);
         command.Parameters.AddWithValue("@S", scope);
-        command.Parameters.AddWithValue("@U", await CreateUserAsync());
+        command.Parameters.AddWithValue("@U", FixedUser(0));
         await command.ExecuteNonQueryAsync();
+        TrackCleanup("DELETE FROM security.TenantCredentialScopes WHERE TenantId = @T AND TargetType = @Ty AND ScopeName = @S;", ("@T", tenant), ("@Ty", target), ("@S", scope));
     }
 
     /// <summary>The store allows the platform list and the tenant's own row, and nothing else.</summary>
     [Fact]
     public async Task IsScopeAllowed_PlatformList_OwnRow_NeverAnotherTenantsRow()
     {
-        var mine = await CreateTenantAsync();
-        var other = await CreateTenantAsync();
+        var mine = await MainTenantAsync();
+        var other = await OtherTenantAsync();
         var scope = NewScope();
         await RegisterAsync(other, "Mailbox", scope);
         var store = new SqlConnectionStore(ConnectionString);
@@ -74,8 +79,8 @@ public sealed class TenantScopeAllowedTests
     {
         var (maker, _) = await MailboxWizardSupport.NewTenantAsync("imap");
         var scope = NewScope();
-        await RegisterAsync(await CreateTenantAsync(), "Mailbox", scope);
-        var name = "mbx-" + Guid.NewGuid().ToString("N")[..10];
+        await RegisterAsync(await OtherTenantAsync(), "Mailbox", scope);
+        var name = FixedTestData.UniqueName("mbx");
 
         var error = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Wizard.SaveDraftAsync(MailboxWizardSupport.Save(name: name, scope: scope), default));
 

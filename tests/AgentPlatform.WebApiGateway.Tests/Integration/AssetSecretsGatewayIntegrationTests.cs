@@ -22,11 +22,23 @@ using Xunit;
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
 
 /// <summary>Secret Text assets over the real Gateway.</summary>
-public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>
+public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>, IAsyncLifetime
 {
     private const string SecretValue = "gw-secret-VALUE-77aa";
 
     private readonly AuthAndHealthIntegrationTests.GatewayFactory _factory;
+    private TestSupport.IsolationLock _lock = null!;
+
+    /// <summary>
+    /// Locks the fixed Test Settings tenant: the tests create tenant-wide assets by fixed names (create-only, so a second creation of "TenantToken" would be
+    /// refused), which needs a tenant that is this test's alone.
+    /// </summary>
+    /// <remarks>Steps: 1. Take the Settings lock (the purge removes assets a crashed holder left).</remarks>
+    public async Task InitializeAsync() => _lock = await TestSupport.IsolationLock.AcquireAsync(FixedTestData.TestSettings);
+
+    /// <summary>Removes the assets the test created and releases the Settings lock (its reset removes the projects).</summary>
+    /// <returns>A task that completes when the lock is released.</returns>
+    public async Task DisposeAsync() => await _lock.DisposeAsync();
 
     /// <summary>Creates the class over the shared real host.</summary>
     /// <param name="factory">The real Gateway host.</param>
@@ -93,7 +105,7 @@ public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndH
     [Fact]
     public async Task SecretAsset_IsWithheld_OnEveryReadPath_AndContractFieldsArePresent()
     {
-        var (tenantId, userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        var (tenantId, userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
         var projectId = await SeedProjectAsync(tenantId, userId);
         using var client = await ClientAsync(userId, tenantId);
 
@@ -125,8 +137,8 @@ public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndH
     [Fact]
     public async Task Viewer_SeesWithheld_AndCannotWrite()
     {
-        var (tenantId, adminId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
-        var viewerId = await TestSupport.CreateUserWithPersonaAsync(tenantId, "Viewer");
+        var (tenantId, adminId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
+        var viewerId = FixedTestData.Users.SettingsViewer;
         using var admin = await ClientAsync(adminId, tenantId);
         using var viewer = await ClientAsync(viewerId, tenantId);
         await PutAsync(admin, "Token", null, "Text", SecretValue, isSecret: true, createOnly: true);
@@ -147,7 +159,7 @@ public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndH
     [InlineData("Credential")]
     public async Task IsSecret_OnANonTextType_Is400(string type)
     {
-        var (tenantId, userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        var (tenantId, userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
         using var client = await ClientAsync(userId, tenantId);
 
         var response = await client.PutAsJsonAsync("/api/v1/assets", new
@@ -167,7 +179,7 @@ public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndH
     [Fact]
     public async Task Edit_ReplacesOrKeepsTheValue_AndCreateNeedsOne()
     {
-        var (tenantId, userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        var (tenantId, userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
         using var client = await ClientAsync(userId, tenantId);
 
         Assert.Equal(HttpStatusCode.BadRequest, (await PutAsync(client, "Token", null, "Text", null, isSecret: true, createOnly: true)).StatusCode);
@@ -185,7 +197,7 @@ public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndH
     [Fact]
     public async Task ShortSecretValue_Is400_WithTheFixedMessage()
     {
-        var (tenantId, userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        var (tenantId, userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
         using var client = await ClientAsync(userId, tenantId);
 
         var create = await PutAsync(client, "Token", null, "Text", "1234567", isSecret: true, createOnly: true);
@@ -208,7 +220,7 @@ public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndH
     [Fact]
     public async Task MissingIsSecret_KeepsTheStoredFlag()
     {
-        var (tenantId, userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        var (tenantId, userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
         using var client = await ClientAsync(userId, tenantId);
         await PutAsync(client, "Token", null, "Text", SecretValue, isSecret: true, createOnly: true);
 
@@ -228,7 +240,7 @@ public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndH
     [Fact]
     public async Task FlagOff_NeedsANewValue_AndFlagOn_KeepsTheValue()
     {
-        var (tenantId, userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        var (tenantId, userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
         using var client = await ClientAsync(userId, tenantId);
         await PutAsync(client, "Token", null, "Text", SecretValue, isSecret: true, createOnly: true);
 
@@ -252,8 +264,8 @@ public sealed class AssetSecretsGatewayIntegrationTests : IClassFixture<AuthAndH
     [Fact]
     public async Task ForeignTenant_SeesNothing_AndForeignProjectIs404LikeMissing()
     {
-        var (tenantId, userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
-        var (otherTenantId, otherUserId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
+        var (tenantId, userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
+        var (otherTenantId, otherUserId) = await TestSupport.CreateOtherTenantAsync();
         var projectId = await SeedProjectAsync(tenantId, userId);
         using var client = await ClientAsync(userId, tenantId);
         using var other = await ClientAsync(otherUserId, otherTenantId);

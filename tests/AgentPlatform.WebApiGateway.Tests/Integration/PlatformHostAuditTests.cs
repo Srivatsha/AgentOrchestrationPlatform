@@ -4,6 +4,7 @@
 // NO_ADMINISTRATOR), and the in-process trigger refuses an unknown trigger with a workflows.trigger.fired Denied row as the trigger-scheduler service.
 // QA-06: an enabled trigger of a promoted workflow, with the seeded permission, starts a run (one Granted row with the run id); a disabled trigger is
 // exactly TRIGGER_NOT_ENABLED; a host whose permission checker grants nothing gives exactly PermissionMissing.
+// Queue step 16: the tests work in the fixed Test Main tenant (shared, parallel); every audit read is scoped to the test's own workflow or run id, and the checker is the fixed Admin+Approver user.
 
 using System.Net.Http.Json;
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;

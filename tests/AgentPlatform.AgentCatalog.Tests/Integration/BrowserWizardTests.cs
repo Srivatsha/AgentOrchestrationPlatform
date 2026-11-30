@@ -67,28 +67,30 @@ internal static class BrowserWizardSupport
             new ConnectionService(connections, Policy, guard, NullLogger<ConnectionService>.Instance, new RecordingTestAudit(), null, new RecordingWizardAudit()));
     }
 
-    /// <summary>A fresh tenant with a maker and a checker.</summary>
-    public static async Task<(BrowserActor Maker, BrowserActor Checker)> NewTenantAsync(bool browserRegistered = true)
+    /// <summary>A fixed tenant (the held Test Settings tenant by default) with a maker and a checker, both fixed users.</summary>
+    /// <param name="inTenant">The fixed tenant to use (the callers pass the held tenant).</param>
+    /// <param name="browserRegistered">True when the Browser engine counts as registered.</param>
+    public static async Task<(BrowserActor Maker, BrowserActor Checker)> NewTenantAsync(Guid? inTenant = null, bool browserRegistered = true)
     {
-        var tenant = await CreateTenantAsync();
-        return (Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.MakerCodes, browserRegistered), Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.CheckerCodes, browserRegistered));
+        var tenant = await TenantAsync(inTenant ?? HeldTenant);
+        return (Act(tenant, UserFor(tenant, 0), ConnectionWizardSupport.MakerCodes, browserRegistered), Act(tenant, UserFor(tenant, 1), ConnectionWizardSupport.CheckerCodes, browserRegistered));
     }
 
     /// <summary>A save request for a Browser connection.</summary>
     public static WizardSaveRequest Save(string? name = null, Guid? connectionId = null, string? scope = Scope, BrowserDetailsInput? details = null) =>
-        new(connectionId, BrowserConnectionTypeRegistration.TypeKey, name ?? "web-" + Guid.NewGuid().ToString("N")[..10], "A portal", string.Empty,
+        new(connectionId, BrowserConnectionTypeRegistration.TypeKey, name ?? FixedTestData.UniqueName("web"), "A portal", string.Empty,
             scope is null ? null : "Browser", scope, null, null, null, null, null, Browser: details ?? new BrowserDetailsInput("https://" + AllowedHost + "/login"));
 }
 
 /// <summary>The Browser wizard: card, save, resume, approval, start-page test.</summary>
-public sealed class BrowserWizardTests
+public sealed class BrowserWizardTests : SettingsTenantTests
 {
     /// <summary>The Browser card is "coming soon" until a Runner registers Browser/playwright, then available with the declared form, the browserOpen test and no Discover options; a save before that is refused.</summary>
     [Fact]
     public async Task BrowserCard_AvailableOnlyWhenTheEngineIsRegistered_AndDeclaresItsForm()
     {
         var (without, _) = await BrowserWizardSupport.NewTenantAsync(browserRegistered: false);
-        var (with, _) = await BrowserWizardSupport.NewTenantAsync();
+        var (with, _) = await BrowserWizardSupport.NewTenantAsync(HeldTenant);
 
         var soon = (await without.Wizard.ListTypesAsync(default)).Single(c => c.TypeKey == "browser");
         Assert.Equal(("comingSoon", null, null), (soon.Status, soon.FormSchema, soon.Test));
@@ -109,7 +111,7 @@ public sealed class BrowserWizardTests
     [Fact]
     public async Task Save_CreatesOwnedDefinitionAndRevisionTogether_AndTheDetailsReadBack()
     {
-        var (maker, _) = await BrowserWizardSupport.NewTenantAsync();
+        var (maker, _) = await BrowserWizardSupport.NewTenantAsync(HeldTenant);
         var details = new BrowserDetailsInput("https://" + AllowedHost + "/login", "perNode", false, true, true, true);
 
         var saved = await maker.Wizard.SaveDraftAsync(BrowserWizardSupport.Save(details: details), default);
@@ -137,7 +139,7 @@ public sealed class BrowserWizardTests
     [Fact]
     public async Task Save_Defaults_AndNoScopeForAPublicSite()
     {
-        var (maker, _) = await BrowserWizardSupport.NewTenantAsync();
+        var (maker, _) = await BrowserWizardSupport.NewTenantAsync(HeldTenant);
 
         var saved = await maker.Wizard.SaveDraftAsync(BrowserWizardSupport.Save(scope: null), default);
 
@@ -152,8 +154,8 @@ public sealed class BrowserWizardTests
     [Fact]
     public async Task Details_Refused_AndNothingStored()
     {
-        var (maker, _) = await BrowserWizardSupport.NewTenantAsync();
-        var name = "refused-" + Guid.NewGuid().ToString("N")[..8];
+        var (maker, _) = await BrowserWizardSupport.NewTenantAsync(HeldTenant);
+        var name = FixedTestData.UniqueName("refused");
         var cases = new (BrowserDetailsInput? Input, string Code)[]
         {
             (null, "DETAILS_REQUIRED"),
@@ -182,7 +184,7 @@ public sealed class BrowserWizardTests
     [Fact]
     public async Task Approval_NoDiscover_SecondPersonOnly_PlainWordDiff()
     {
-        var (maker, checker) = await BrowserWizardSupport.NewTenantAsync();
+        var (maker, checker) = await BrowserWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(BrowserWizardSupport.Save(details: new BrowserDetailsInput("https://" + AllowedHost + "/login", "perNode", true, false, false, false)), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
 
@@ -210,7 +212,7 @@ public sealed class BrowserWizardTests
     [Fact]
     public async Task BrowserOpen_AcceptedForABrowserConnection_WithoutSubmission()
     {
-        var (maker, _) = await BrowserWizardSupport.NewTenantAsync();
+        var (maker, _) = await BrowserWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(BrowserWizardSupport.Save(), default);
 
         var test = await maker.Connections.RequestConnectionTestAsync(saved.ConnectionId, new ConnectionTestRequest(null, "browserOpen"), default);
@@ -224,7 +226,7 @@ public sealed class BrowserWizardTests
     [Fact]
     public async Task BrowserOpen_RefusedForAnotherEngine()
     {
-        var (tenant, maker, _) = await ConnectionWizardSupport.NewTenantAsync();
+        var (tenant, maker, _) = await ConnectionWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(ConnectionWizardSupport.Save(), default);
         var connections = BrowserWizardSupport.Act(tenant, maker.UserId, ConnectionWizardSupport.MakerCodes).Connections;
 
@@ -238,7 +240,7 @@ public sealed class BrowserWizardTests
     [Fact]
     public async Task CompletedBrowserOpen_ReadsBackWithSameOrigin()
     {
-        var (maker, _) = await BrowserWizardSupport.NewTenantAsync();
+        var (maker, _) = await BrowserWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(BrowserWizardSupport.Save(), default);
         var test = await maker.Connections.RequestConnectionTestAsync(saved.ConnectionId, new ConnectionTestRequest(null, "browserOpen"), default);
         await ExecAsync(

@@ -6,6 +6,8 @@
 //   - A task of a project the caller cannot reach never appears, and neither does another tenant's task.
 // Seed: tenant T has project A (the Approver is a member) and project B (nobody is). Pending tasks: role:Approver in A (mine),
 // user:<Author> in A (team only), role:Approver in B (hidden). A second tenant has its own project with a role:Approver task.
+// Queue step 16: every test holds the fixed Test Settings tenant (tenant T) and Test Isolation (the second tenant) through HeldTenants (InitializeAsync and DisposeAsync): the team inbox counts every
+// pending task of the tenant (the paging test expects exactly two), so the tenants must hold no other test's tasks.
 
 using System.Net;
 using System.Text.Json;
@@ -19,6 +21,7 @@ namespace AgentPlatform.WebApiGateway.Tests.Integration;
 public sealed class ApprovalsTeamScopeHttpTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>, IAsyncLifetime
 {
     private readonly WebApplicationFactory<Program> _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _t = null!;
     private PersonaTenant _other = null!;
     private Guid _mineA;
@@ -33,8 +36,9 @@ public sealed class ApprovalsTeamScopeHttpTests : IClassFixture<AuthAndHealthInt
     /// <summary>Seeds both tenants, the projects, the memberships and the pending tasks.</summary>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateAsync();
-        _other = await PersonaTenant.CreateAsync();
+        _held = await HeldTenants.AcquireAsync(withOther: true);
+        _t = _held.Tenant;
+        _other = _held.Other!;
         var projectA = await NewProjectAsync(_t, "A");
         var projectB = await NewProjectAsync(_t, "B");
         var otherProject = await NewProjectAsync(_other, "O");
@@ -48,8 +52,8 @@ public sealed class ApprovalsTeamScopeHttpTests : IClassFixture<AuthAndHealthInt
         _otherTenantTask = await NewTaskAsync(_other, otherProject, "role:Approver");
     }
 
-    /// <summary>Nothing to clean up (throwaway tenants).</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenants (workflow, run and approval rows are purged and both tenants are reset).</summary>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     /// <summary>No scope and scope=mine behave identically: only the caller's own task, none of the others.</summary>
     [Theory]

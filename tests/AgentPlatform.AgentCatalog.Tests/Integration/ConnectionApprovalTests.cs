@@ -20,11 +20,11 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectionWizardSuppor
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>The one approval of a connection.</summary>
-public sealed class ConnectionApprovalTests
+public sealed class ConnectionApprovalTests : SettingsTenantTests
 {
     private static async Task<(Guid TenantId, WizardActor Maker, WizardActor Checker, WizardSaveResult Saved, SubmissionRecord Submission)> SubmittedAsync(string? scope = null)
     {
-        var (tenant, maker, checker) = await NewTenantAsync();
+        var (tenant, maker, checker) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(scope: scope), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         return (tenant, maker, checker, saved, submission);
@@ -55,10 +55,10 @@ public sealed class ConnectionApprovalTests
     [Fact]
     public async Task CoEditor_Refused()
     {
-        var (_, a, _) = await NewTenantAsync();
+        var (_, a, _) = await NewTenantAsync(HeldTenant);
         var b = await AnotherAsync(a, CheckerCodes);
         var saved = await a.Wizard.SaveDraftAsync(Save(), default);
-        await b.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: "edited-" + Guid.NewGuid().ToString("N")[..6]), default);
+        await b.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("edited")), default);
         var submission = await a.Approvals.SubmitAsync(saved.ConnectionId, default);
         var (view, token) = await LoadAsync(b, submission.SubmissionId);
 
@@ -148,10 +148,10 @@ public sealed class ConnectionApprovalTests
     [Fact]
     public async Task TriggerRefusesContributorActivation()
     {
-        var (_, a, _) = await NewTenantAsync();
+        var (_, a, _) = await NewTenantAsync(HeldTenant);
         var b = await AnotherAsync(a, CheckerCodes);
         var saved = await a.Wizard.SaveDraftAsync(Save(), default);
-        await b.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: "b-edit-" + Guid.NewGuid().ToString("N")[..6]), default); // the revision is now authored by B; A is a contributor but not the author
+        await b.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("b-edit")), default); // the revision is now authored by B; A is a contributor but not the author
         Assert.Equal(b.UserId, (await a.Connections.GetRevisionAsync(saved.RevisionId, default)).AuthoredBy);
 
         var activation = await Assert.ThrowsAsync<SqlException>(() => ConnectorFrameworkSupport.ActivateRevisionAsync(saved.RevisionId, a.UserId));
@@ -192,7 +192,7 @@ public sealed class ConnectionApprovalTests
         await Assert.ThrowsAsync<ConnectorMakerCheckerException>(() => submitterWithPublish.Approvals.ApproveAsync(submission.SubmissionId, token, EchoOf(view), default));
         await Assert.ThrowsAsync<AgentCatalogConflictException>(() => checker.Approvals.ApproveAsync(submission.SubmissionId, token, new ApprovalEcho("x", "y"), default));
         await checker.Approvals.ApproveAsync(submission.SubmissionId, token, EchoOf(view), default);
-        var second = await maker.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: "again-" + Guid.NewGuid().ToString("N")[..6]), default);
+        var second = await maker.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("again")), default);
         var resubmitted = await maker.Approvals.SubmitAsync(second.ConnectionId, default);
         await maker.Approvals.WithdrawAsync(resubmitted.SubmissionId, default);
 
@@ -259,7 +259,7 @@ public sealed class ConnectionApprovalTests
     [Fact]
     public async Task SubmissionView_HasDiffHostAndContributors()
     {
-        var (_, maker, checker) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(scope: "invoke", operations: new[] { Operation("keep_me", "/keep"), Operation("drop_me", "/drop"), Operation("move_me", "/before") }), default);
         var first = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var (view, token) = await LoadAsync(checker, first.SubmissionId);
@@ -296,7 +296,7 @@ public sealed class ConnectionApprovalTests
     public async Task Submission_IsTenantScoped()
     {
         var (_, maker, _, saved, submission) = await SubmittedAsync();
-        var (_, otherMaker, _) = await NewTenantAsync();
+        var (_, otherMaker, _) = await NewTenantAsync(FixedTestData.AcmeCorp);
 
         var latest = await maker.Approvals.GetLatestAsync(saved.ConnectionId, default);
 
@@ -309,7 +309,7 @@ public sealed class ConnectionApprovalTests
     /// <summary>A live connection (approved by someone else), so the owned definition has a Published version and no Draft version or revision.</summary>
     private static async Task<(Guid TenantId, WizardActor Maker, WizardSaveResult Saved, string Name)> LiveAsync()
     {
-        var (tenant, maker, checker) = await NewTenantAsync();
+        var (tenant, maker, checker) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);

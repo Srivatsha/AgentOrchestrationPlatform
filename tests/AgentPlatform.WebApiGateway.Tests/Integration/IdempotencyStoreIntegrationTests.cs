@@ -108,7 +108,7 @@ public sealed class IdempotencyStoreIntegrationTests : IAsyncLifetime
     public async Task TryReserveAsync_DifferentTenant_NeverSeesAnotherTenantsKey()
     {
         var (tenantA, _) = await TestSupport.CreateTestTenantAsync();
-        var (tenantB, _) = await TestSupport.CreateTestTenantAsync();
+        var (tenantB, _) = await TestSupport.CreateOtherTenantAsync();
         var sharedKeyString = Guid.NewGuid().ToString();
 
         await TestSupport.RunAsTenantAsync(_root, tenantA, async scoped =>

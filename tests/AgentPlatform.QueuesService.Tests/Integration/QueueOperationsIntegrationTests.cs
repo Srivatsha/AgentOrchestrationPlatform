@@ -87,10 +87,10 @@ public sealed class QueueOperationsIntegrationTests
             reader.IsDBNull(5) ? null : reader.GetString(5));
     }
 
-    /// <summary>Seeds a tenant, a user and a queue; returns their ids.</summary>
-    private static async Task<(Guid TenantId, Guid UserId, Guid QueueId)> SeedWorldAsync(SqlConnection connection, string label, int maxRetries = 3)
+    /// <summary>Picks the fixed tenant (Test Main, or Acme Corp when <paramref name="other"/> is true), one of its fixed users, and seeds a uniquely named queue; returns their ids.</summary>
+    private static async Task<(Guid TenantId, Guid UserId, Guid QueueId)> SeedWorldAsync(SqlConnection connection, string label, int maxRetries = 3, bool other = false)
     {
-        var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT {label} {Guid.NewGuid():N}");
+        var tenantId = other ? await TestSupport.SeedOtherTenantAsync(connection) : await TestSupport.SeedTenantAsync(connection, label);
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, $"{label} User");
         var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"{label} Queue {Guid.NewGuid():N}", maxRetries);
         return (tenantId, userId, queueId);
@@ -102,8 +102,8 @@ public sealed class QueueOperationsIntegrationTests
     [InlineData((byte)5)]
     public async Task RequeueItemAsync_FailedOrAbandoned_ResetsRetries_KeepsMessage_AndItemIsThenClaimable(byte statusId)
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantId, userId, queueId) = await SeedWorldAsync(connection, "Requeue");
         var itemId = await SeedItemAsync(connection, queueId, statusId, retryCount: 3, exception: "the last error");
 
@@ -132,8 +132,8 @@ public sealed class QueueOperationsIntegrationTests
     [Fact]
     public async Task RequeueItemAsync_WithoutPermission_Throws_AndNothingChanges()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantId, userId, queueId) = await SeedWorldAsync(connection, "RequeueDenied");
         var itemId = await SeedItemAsync(connection, queueId, 4);
         var before = await ReadAsync(connection, itemId);
@@ -156,8 +156,8 @@ public sealed class QueueOperationsIntegrationTests
     [InlineData((byte)3)]
     public async Task RequeueItemAsync_WrongState_ThrowsNotRequeueable_AndNothingChanges(byte statusId)
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantId, userId, queueId) = await SeedWorldAsync(connection, "RequeueWrongState");
         var itemId = await SeedItemAsync(connection, queueId, statusId, retryCount: 1);
         var before = await ReadAsync(connection, itemId);
@@ -176,10 +176,10 @@ public sealed class QueueOperationsIntegrationTests
     [Fact]
     public async Task RequeueItemAsync_UnknownForeignOrWrongQueueItem_AreIndistinguishableNotFound()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantA, userA, queueA) = await SeedWorldAsync(connection, "RequeueTenantA");
-        var (_, _, queueB) = await SeedWorldAsync(connection, "RequeueTenantB");
+        var (_, _, queueB) = await SeedWorldAsync(connection, "RequeueTenantB", other: true);
         var otherQueueA = await TestSupport.SeedQueueAsync(connection, tenantA, $"Other Queue {Guid.NewGuid():N}");
         var foreignItem = await SeedItemAsync(connection, queueB, 4);
         var ownItemInOtherQueue = await SeedItemAsync(connection, otherQueueA, 4);
@@ -203,8 +203,8 @@ public sealed class QueueOperationsIntegrationTests
     public async Task RequeueItemAsync_ParallelRequeuesOfOneItem_ExactlyOneWins()
     {
         const int Callers = 12;
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantId, userId, queueId) = await SeedWorldAsync(connection, "RequeueRace");
         var itemId = await SeedItemAsync(connection, queueId, 4, retryCount: 3);
 
@@ -243,8 +243,8 @@ public sealed class QueueOperationsIntegrationTests
 
         for (var trial = 0; trial < 5; trial++)
         {
-            await using var connection = new SqlConnection(TestSupport.ConnectionString);
-            await connection.OpenAsync();
+            await using var rows = await TestSupport.OpenRowsAsync();
+            var connection = rows.Connection;
             var (tenantId, userId, queueId) = await SeedWorldAsync(connection, "RequeueVsClaim");
             var itemId = await SeedItemAsync(connection, queueId, 5, retryCount: 4);
 
@@ -309,8 +309,8 @@ public sealed class QueueOperationsIntegrationTests
     [Fact]
     public async Task Sweep_RetriesLeft_ReturnsToNew_ClearsClaim_LateCompleteRefused_AndIsClaimable()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantId, userId, queueId) = await SeedWorldAsync(connection, "SweepRetry", maxRetries: 3);
 
         var now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
@@ -344,8 +344,8 @@ public sealed class QueueOperationsIntegrationTests
     [Fact]
     public async Task Sweep_RetriesUsedUp_WritesAbandoned_KeepsClaim_AndLateCompleteFromDeadWorkerIsRefused()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantId, userId, queueId) = await SeedWorldAsync(connection, "SweepLate", maxRetries: 3);
 
         var now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
@@ -386,8 +386,8 @@ public sealed class QueueOperationsIntegrationTests
     [Fact]
     public async Task ListItemsPageAsync_StatusFilter_AndTotalCount_AndDetailFields()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantId, userId, queueId) = await SeedWorldAsync(connection, "ListFilter");
         for (var i = 0; i < 3; i++)
         {

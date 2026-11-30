@@ -25,7 +25,7 @@ public sealed class TenantOwnedConnectorTests
     /// <param name="body">Receives the throwaway connector type.</param>
     private static async Task WithTenantConnectorAsync(Guid tenant, Func<string, Task> body)
     {
-        var type = "TenantOwned" + Guid.NewGuid().ToString("N")[..10];
+        var type = FixedTestData.UniqueName("TenantOwned");
         try
         {
             await ExecAsync(
@@ -48,9 +48,9 @@ public sealed class TenantOwnedConnectorTests
     [Fact]
     public async Task ToolDraft_NamingATenantOwnedConnector_IsRefused()
     {
-        var tenant = await CreateTenantAsync();
-        var author = ActAs(tenant, await CreateUserAsync(), AuthorCodes);
-        var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, "t_" + Guid.NewGuid().ToString("N")[..10], "tenant connector test"), default);
+        var tenant = await MainTenantAsync();
+        var author = ActAs(tenant, UserFor(tenant, 6), AuthorCodes);
+        var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("t"), "tenant connector test"), default);
 
         await WithTenantConnectorAsync(tenant, async type =>
         {
@@ -65,10 +65,10 @@ public sealed class TenantOwnedConnectorTests
     [Fact]
     public async Task VersionPointingAtATenantOwnedConnector_ReadsUnresolved_AndIsRefusedAtPublish()
     {
-        var tenant = await CreateTenantAsync();
-        var author = ActAs(tenant, await CreateUserAsync(), AuthorCodes);
-        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
-        var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, "t_" + Guid.NewGuid().ToString("N")[..10], "tenant connector test"), default);
+        var tenant = await MainTenantAsync();
+        var author = ActAs(tenant, UserFor(tenant, 6), AuthorCodes);
+        var approver = ActAs(tenant, UserFor(tenant, 7), ApproverCodes);
+        var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("t"), "tenant connector test"), default);
         var versionId = await author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(), default);
 
         await WithTenantConnectorAsync(tenant, async type =>

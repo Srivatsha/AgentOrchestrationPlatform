@@ -6,6 +6,8 @@
 // They prove: the project is derived server-side from the workflow (never a client value) and the project's
 // own key goes out; the cost ledger row carries project, user and key reference; a chat with no workflow uses
 // the tenant default key with no project; and a foreign or missing workflow is a 404 that makes no call.
+// The tests set the tenant default provider key and read the newest cost ledger row, so they run in the fixed Test Settings tenant under
+// FixedTestData.LockAsync (queue step 16); each test removes the keys it set, and its project and workflows, when it ends. Acme Corp is the other tenant.
 
 using System.Net;
 using System.Security.Claims;
@@ -34,7 +36,10 @@ public sealed class StudioChatAttributionTests : IAsyncLifetime
     private const string AnthropicReply = "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}";
 
     private readonly CapturingNetwork _network = new();
+    private readonly FixedTestData.Scope _scope = FixedTestData.CreateScope();
+    private readonly List<Guid> _keyedProjects = new();
     private ServiceProvider _root = null!;
+    private FixedTestData.LockScope _lock = null!;
 
     /// <summary>Replaces the network to the provider and records the key header of each request.</summary>
     private sealed class CapturingNetwork : HttpMessageHandler
@@ -59,9 +64,11 @@ public sealed class StudioChatAttributionTests : IAsyncLifetime
         public string Classify(IReadOnlyList<AgentPlatform.LlmGateway.Application.Dtos.LlmMessage> messages) => "classification";
     }
 
-    /// <summary>Builds the real container with a generated key-encryption key and appsettings-style routing to Anthropic.</summary>
-    public Task InitializeAsync()
+    /// <summary>Takes the Test Settings lock, then builds the real container with a generated key-encryption key and appsettings-style routing to Anthropic.</summary>
+    /// <remarks>Steps: 1. Lock Test Settings (reset to its fixed state). 2. Build the container.</remarks>
+    public async Task InitializeAsync()
     {
+        _lock = await FixedTestData.LockAsync(FixedTestData.TestSettings);
         _root = TestSupport.BuildServiceProvider(
             new Dictionary<string, string?>
             {
@@ -70,14 +77,35 @@ public sealed class StudioChatAttributionTests : IAsyncLifetime
                 ["LlmRouting:DefaultChainsByComplexityHint:default:0:ModelId"] = "claude-sonnet-5-5"
             },
             services => services.AddHttpClient<AnthropicMessagesLlmProviderClient>().ConfigurePrimaryHttpMessageHandler(() => _network));
-        return Task.CompletedTask;
     }
 
-    /// <inheritdoc/>
-    public Task DisposeAsync()
+    /// <summary>Removes the provider keys this test set, then its workflows and project, and releases the Settings lock.</summary>
+    /// <remarks>
+    /// Steps: 1. Delete the tenant default key and each project key through the real key admin service (a key that is not there is fine).
+    /// 2. Remove the tracked workflows and project by id. 3. Dispose the container and release the lock (which resets the tenant).
+    /// </remarks>
+    public async Task DisposeAsync()
     {
-        _root.Dispose();
-        return Task.CompletedTask;
+        try
+        {
+            var tenantId = FixedTestData.TestSettings;
+            var userId = FixedTestData.Users.SettingsAdmin;
+            await TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>
+            {
+                var keys = scoped.GetRequiredService<IProviderKeyAdminService>();
+                await keys.DeleteAsync(new ProviderKeyScope(tenantId, null), "anthropic", userId, CancellationToken.None);
+                foreach (var projectId in _keyedProjects)
+                {
+                    await keys.DeleteAsync(new ProviderKeyScope(tenantId, projectId), "anthropic", userId, CancellationToken.None);
+                }
+            });
+            await _scope.DisposeAsync();
+        }
+        finally
+        {
+            _root.Dispose();
+            await _lock.DisposeAsync();
+        }
     }
 
     private static WorkflowStudioChatController BuildController(IServiceProvider scoped, Guid userId)
@@ -101,24 +129,27 @@ public sealed class StudioChatAttributionTests : IAsyncLifetime
             ControllerContext = ControllerTestHelpers.BuildContext(new FakeTenantContextAccessor(), new Claim("sub", userId.ToString())),
         };
 
-    private static async Task<Guid> CreateProjectAsync(Guid tenantId, Guid userId)
+    private async Task<Guid> CreateProjectAsync(Guid tenantId, Guid userId)
     {
         var projectId = Guid.NewGuid();
+        _scope.Track("projects.Projects", "ProjectId", projectId);
+        _keyedProjects.Add(projectId);
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = "INSERT INTO projects.Projects (ProjectId, TenantId, Name, Description, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 'chat attribution', 1, @U, SYSUTCDATETIME());";
         command.Parameters.AddWithValue("@P", projectId);
         command.Parameters.AddWithValue("@T", tenantId);
-        command.Parameters.AddWithValue("@N", $"chat-attr-{projectId:N}");
+        command.Parameters.AddWithValue("@N", FixedTestData.UniqueName("chat-attr"));
         command.Parameters.AddWithValue("@U", userId);
         await command.ExecuteNonQueryAsync();
         return projectId;
     }
 
-    private static async Task<Guid> CreateWorkflowAsync(Guid tenantId, Guid userId, Guid? projectId)
+    private async Task<Guid> CreateWorkflowAsync(Guid tenantId, Guid userId, Guid? projectId)
     {
         var workflowId = Guid.NewGuid();
+        _scope.Track("registry.WorkflowDefinitions", "WorkflowId", workflowId);
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
@@ -151,7 +182,7 @@ public sealed class StudioChatAttributionTests : IAsyncLifetime
     [Fact]
     public async Task Chat_WithWorkflow_UsesTheWorkflowsProjectKey_AndRecordsProjectUserAndKeyRef()
     {
-        var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
+        var (tenantId, userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
         var projectId = await CreateProjectAsync(tenantId, userId);
         var workflowId = await CreateWorkflowAsync(tenantId, userId, projectId);
 
@@ -177,7 +208,7 @@ public sealed class StudioChatAttributionTests : IAsyncLifetime
     [Fact]
     public async Task Chat_WithoutWorkflow_UsesTenantDefaultKey_NoProject()
     {
-        var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
+        var (tenantId, userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
 
         await TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>
         {
@@ -199,7 +230,7 @@ public sealed class StudioChatAttributionTests : IAsyncLifetime
     [Fact]
     public async Task Chat_WithNoKey_IsAnErrorResponse_WithNoNetworkCall()
     {
-        var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
+        var (tenantId, userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
 
         await TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>
         {
@@ -216,8 +247,8 @@ public sealed class StudioChatAttributionTests : IAsyncLifetime
     [Fact]
     public async Task Chat_ForeignOrMissingWorkflow_Is404_AndMakesNoCall()
     {
-        var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
-        var (otherTenantId, otherUserId) = await TestSupport.CreateTestTenantAsync();
+        var (tenantId, userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAdmin);
+        var (otherTenantId, otherUserId) = await TestSupport.CreateOtherTenantAsync();
         var foreignWorkflow = await CreateWorkflowAsync(otherTenantId, otherUserId, null);
 
         await TestSupport.RunAsTenantAsync(_root, tenantId, async scoped =>

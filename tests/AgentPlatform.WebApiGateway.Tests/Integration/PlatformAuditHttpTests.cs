@@ -12,6 +12,8 @@
 //         request is asserted 2xx); asset rows carry the asset id (PA-F09), the name digest only for a refused create with no id.
 //   T4  a spoofed X-Forwarded-For from an untrusted peer is NULL on a new event.
 //   Hash-chain verification passes over the rows written here.
+// Queue step 16: every test holds the fixed Test Settings tenant through HeldTenants (InitializeAsync and DisposeAsync): persona assignment, membership and provider-key writes change the tenant's grants and
+// settings (the lock's reset restores them) and the second Admin is the fixed Maker+Checker user granted the Admin persona. Every audit read stays scoped by the request's unique User-Agent marker.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -152,6 +154,7 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
     };
 
     private readonly AuthAndHealthIntegrationTests.GatewayFactory _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _t = null!;
     private long _firstSequence;
 
@@ -159,15 +162,17 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
     /// <param name="factory">The real Platform API host.</param>
     public PlatformAuditHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
-    /// <summary>Seeds a tenant with one user per persona and remembers the chain head.</summary>
+    /// <summary>Holds the fixed Test Settings tenant with one user per persona and remembers the chain head.</summary>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateAsync();
+        _held = await HeldTenants.AcquireAsync();
+        _t = _held.Tenant;
         _firstSequence = await PersonaTenant.ScalarAsync("SELECT ISNULL(MAX(Sequence), 0) + 1 FROM audit.AuditEvents WHERE ChainId = 1");
     }
 
-    /// <summary>Nothing to clean up (throwaway tenant; the audit table is append-only by design).</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenant (the audit table is append-only by design: the rows stay, and every read is scoped by a unique User-Agent marker).</summary>
+    /// <returns>A task that completes when the lock is released.</returns>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     private static string Marker() => "audit-test/" + Guid.NewGuid().ToString("N");
 
@@ -182,7 +187,7 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
     {
         var project = Guid.NewGuid();
         await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 1, @U, SYSUTCDATETIME());",
-            ("@P", project), ("@T", _t.TenantId), ("@N", $"audit-{project:N}"), ("@U", _t.Users["Admin"]));
+            ("@P", project), ("@T", _t.TenantId), ("@N", FixedTestData.UniqueName("audit")), ("@U", _t.Users["Admin"]));
         if (ownerUserId is { } owner)
         {
             await ExecAsync("INSERT INTO projects.ProjectMembers (ProjectId, UserId, RoleId, AddedAt, TenantId) SELECT @P, @U, RoleId, SYSUTCDATETIME(), @T FROM tenancy.Roles WHERE Name = 'Project Owner';",
@@ -319,7 +324,7 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
         var project = await InsertProjectAsync(_t.Users["Project Owner"]);
         var workflow = Guid.NewGuid();
         await ExecAsync("INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, CreatedBy, CreatedAt, ProjectId) VALUES (@W, @T, @N, @U, SYSUTCDATETIME(), @P);",
-            ("@W", workflow), ("@T", _t.TenantId), ("@N", $"audit-wf-{workflow:N}"), ("@U", _t.Users["Admin"]), ("@P", project));
+            ("@W", workflow), ("@T", _t.TenantId), ("@N", FixedTestData.UniqueName("audit-wf")), ("@U", _t.Users["Admin"]), ("@P", project));
         var marker = Marker();
         using var client = await ClientAsync(_factory, "Author", marker);
         using var hidden = await client.DeleteAsync($"/api/v1/workflows/{workflow}");
@@ -354,7 +359,9 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
         {
             var marker = Marker();
             using var client = await ClientAsync(_factory, "Admin", marker);
-            using var request = new HttpRequestMessage(new HttpMethod(route.Method), route.SamplePath);
+            // The audit read and export routes scan the tenant's whole (append-only) trail; the held tenant has a long one, so they are read from the time of the hold.
+            var path = route.SamplePath.StartsWith("/api/v1/audit/events", StringComparison.Ordinal) ? route.SamplePath + (route.SamplePath.Contains('?') ? "&" : "?") + _held.AuditFromQuery : route.SamplePath;
+            using var request = new HttpRequestMessage(new HttpMethod(route.Method), path);
             if (route.Method is "POST" or "PUT" or "PATCH")
             {
                 request.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");
@@ -420,7 +427,7 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
 
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM llm.TenantProviderKeys WHERE TenantId = @T", ("@T", _t.TenantId)));
 
-        using (var export = await client.GetAsync("/api/v1/audit/events/export"))
+        using (var export = await client.GetAsync("/api/v1/audit/events/export?" + _held.AuditFromQuery))
         {
             Assert.Equal(HttpStatusCode.ServiceUnavailable, export.StatusCode);
             Assert.DoesNotContain("Sequence", await export.Content.ReadAsStringAsync(), StringComparison.Ordinal);
@@ -449,7 +456,7 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
     {
         var marker = Marker();
         using var client = await ClientAsync(_factory, "Admin", marker);
-        var checkerId = await TestSupport.CreateUserWithPersonaAsync(_t.TenantId, "Admin");
+        var checkerId = await _held.SecondAsync("Admin");
         using var checker = _factory.CreateClient();
         var checkerToken = await checker.PostAsJsonAsync("/api/v1/dev-auth/token", new AgentPlatform.WebApiGateway.Api.Contracts.DevTokenHttpRequest(checkerId, _t.TenantId));
         checker.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await checkerToken.Content.ReadFromJsonAsync<AgentPlatform.WebApiGateway.Api.Contracts.DevTokenHttpResponse>())!.AccessToken);

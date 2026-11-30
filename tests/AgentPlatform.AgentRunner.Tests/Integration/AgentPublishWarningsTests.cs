@@ -18,7 +18,7 @@ public sealed class AgentPublishWarningsTests
 {
     private static async Task<Guid> PublishedWriteToolAsync(World world)
     {
-        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "writer_" + Guid.NewGuid().ToString("N")[..8], "Writes."), default);
+        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("writer"), "Writes."), default);
         var versionId = await world.Author.Tools.SaveDraftVersionAsync(
             toolId,
             new ToolDraft("HttpApi", "{\"method\":\"POST\",\"url\":\"https://example.test/api\"}", "{\"type\":\"object\",\"properties\":{}}", ToolSideEffect.Write, null, null),
@@ -30,7 +30,7 @@ public sealed class AgentPublishWarningsTests
 
     private static async Task<AgentPublishResult> PublishAgentAsync(World world, params Guid[] toolVersionIds)
     {
-        var agentId = await world.Author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "warn-" + Guid.NewGuid().ToString("N")[..8], "warning test"), default);
+        var agentId = await world.Author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("warn"), "warning test"), default);
         var versionId = await world.Author.Agents.SaveDraftVersionAsync(agentId, new AgentDraft("Use the tools.", null, 5, 8000, toolVersionIds, null, null), default);
         var rowVersion = (await world.Approver.AgentReader.GetVersionAsync(world.TenantId, versionId, default))!.RowVersion;
         return await world.Approver.Agents.PublishVersionAsync(versionId, rowVersion, default);

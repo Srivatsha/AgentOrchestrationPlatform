@@ -76,7 +76,7 @@ public sealed class ProjectMembershipService : IProjectMembershipService
     ///    tenant - see this file's header for why this runs before any existence check.
     /// 2. Resolve the target project within the ambient tenant; ProjectNotFoundException if it
     ///    does not exist there.
-    /// 3. Refuse a persona that is not Project Owner, Author, Approver or Viewer (never Admin).
+    /// 3. Refuse a persona that is not Project Owner, Author, Approver, Viewer or Operator (never Admin).
     /// 4. Upsert the membership grant via a single atomic MERGE (IProjectMemberStore.UpsertAsync) -
     ///    additive/idempotent, never a project-local role of its own (this chunk's Do-not list).
     /// </remarks>
@@ -91,7 +91,7 @@ public sealed class ProjectMembershipService : IProjectMembershipService
 
         await EnsureCallerCanAdministerAsync(projectId).ConfigureAwait(false);
 
-        // Allow-list (build-admin-users review N5): Project Owner, Author, Approver or Viewer by name; never Admin.
+        // Allow-list (build-admin-users review N5): Project Owner, Author, Approver, Viewer or Operator by name; never Admin.
         if (!await _store.IsAssignableMemberPersonaAsync(personaRoleId).ConfigureAwait(false))
         {
             throw new ProjectMemberPersonaNotAllowedException(personaRoleId);

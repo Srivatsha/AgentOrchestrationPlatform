@@ -54,6 +54,7 @@ public sealed class OpenTelemetryRunTraceTests : IAsyncLifetime
 
     private readonly SynchronizedSpanSink _spans = new();
     private readonly ExecutionLog _log = new();
+    private readonly SqlTestSupport.RowSet _rows = new(); // the workflows and runs this class seeds in the fixed Test Main tenant (queue step 16)
     private InProcessDtfHost _host = null!;
     private WebApplication _app = null!;
     private HttpClient _http = null!;
@@ -91,7 +92,7 @@ public sealed class OpenTelemetryRunTraceTests : IAsyncLifetime
     {
         await using (var connection = await SqlTestSupport.OpenConnectionAsync())
         {
-            _tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"otel-it-{Guid.NewGuid():N}");
+            _tenantId = await SqlTestSupport.SeedTenantAsync(connection, "Test Main");
         }
 
         _host = await InProcessDtfHost.StartAsync(new INodeExecutor[] { new EchoExecutor(_log), new LlmNodeExecutor() });
@@ -126,6 +127,7 @@ public sealed class OpenTelemetryRunTraceTests : IAsyncLifetime
         _http.Dispose();
         await _app.DisposeAsync();
         await _host.DisposeAsync();
+        await _rows.DisposeAsync();
     }
 
     /// <summary>
@@ -142,9 +144,9 @@ public sealed class OpenTelemetryRunTraceTests : IAsyncLifetime
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
         var (_, version) = await SeedWorkflowAsync(connection, _tenantId, Guid.NewGuid(), "echo1",
             new[] { N("echo1", "test.echo"), N("llm", "test.llm"), N("end", "terminal") },
-            new[] { E("echo1", "llm"), E("llm", "end") });
+            new[] { E("echo1", "llm"), E("llm", "end") }, rows: _rows);
         var runId = Guid.NewGuid();
-        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, _tenantId, version);
+        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, _tenantId, version, _rows);
         return (runId, version);
     }
 

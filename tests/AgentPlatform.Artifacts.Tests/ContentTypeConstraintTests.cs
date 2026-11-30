@@ -12,8 +12,18 @@ using Xunit;
 namespace AgentPlatform.Artifacts.Tests;
 
 /// <summary>Artifact content types.</summary>
-public sealed class ContentTypeConstraintTests
+public sealed class ContentTypeConstraintTests : IAsyncLifetime
 {
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Takes the exclusive hold on the Test Settings tenant and the Test Isolation tenant (the other tenant) for this test (strips persona grants, purges leftovers).</summary>
+    /// <returns>A task that completes when the locks are held.</returns>
+    public async Task InitializeAsync() => _hold = await TestTenantHold.AcquireAsync(withOther: true);
+
+    /// <summary>Releases the hold: purges the workflow, run, approval and asset rows this test made and lets the lock reset restore the fixed state.</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
+
     private static readonly byte[] Png = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01 };
     private static readonly byte[] Jpeg = { 0xFF, 0xD8, 0xFF, 0xE0, 0x00 };
     private static readonly byte[] Zip = { 0x50, 0x4B, 0x03, 0x04, 0x00 };

@@ -27,10 +27,14 @@ public sealed class ChatSessionProjectFromWorkflowHttpTests : IClassFixture<Auth
     /// <param name="factory">The real Gateway host.</param>
     public ChatSessionProjectFromWorkflowHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
-    /// <summary>Seeds a tenant: the Author is a member of projects A and B but not of a third, hidden project.</summary>
+    /// <summary>
+    /// Seeds projects in the fixed Test Main tenant: the Author is a member of projects A and B but not of a third, hidden project. The "Author" here is the fixed
+    /// Maker+Checker user, whom no other test creates chat sessions for, so the session count of that one user is this class's own.
+    /// </summary>
     public async Task InitializeAsync()
     {
         _t = await PersonaTenant.CreateAsync();
+        _t.Users["Author"] = FixedTestData.Users.MainMakerChecker;
         _projectA = await NewProjectAsync("csA");
         _projectB = await NewProjectAsync("csB");
         _hiddenProject = await NewProjectAsync("csH");
@@ -41,7 +45,7 @@ public sealed class ChatSessionProjectFromWorkflowHttpTests : IClassFixture<Auth
         _workflowHidden = await NewWorkflowAsync(_hiddenProject);
     }
 
-    /// <summary>Nothing to clean up (throwaway tenant).</summary>
+    /// <summary>Nothing to clean up here: the projects and workflows are uniquely named in the fixed tenant.</summary>
     public Task DisposeAsync() => Task.CompletedTask;
 
     /// <summary>A workflow of project A with a body naming member project B: the session is stored in A.</summary>
@@ -137,9 +141,9 @@ public sealed class ChatSessionProjectFromWorkflowHttpTests : IClassFixture<Auth
         return value is Guid g ? g : null;
     }
 
-    /// <summary>Counts the throwaway tenant's sessions.</summary>
+    /// <summary>Counts the sessions of the Author user (nobody else creates sessions for that user, so the count is stable while other tests run in the same tenant).</summary>
     private async Task<long> SessionCountAsync() =>
-        await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM studio.ChatSessions WHERE TenantId = @T", ("@T", _t.TenantId));
+        await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM studio.ChatSessions WHERE TenantId = @T AND OwnerUserId = @U", ("@T", _t.TenantId), ("@U", _t.Users["Author"]));
 
     /// <summary>Executes one parameterized statement.</summary>
     /// <param name="sql">The statement.</param>

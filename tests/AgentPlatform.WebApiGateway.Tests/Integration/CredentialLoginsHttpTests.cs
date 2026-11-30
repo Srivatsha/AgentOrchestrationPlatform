@@ -16,6 +16,9 @@
 //   * audit: credentials.login.created Granted rows (required, first) carry the target type, scope name and kind; a refusal is Denied with its fixed code; when the required audit write fails the answer is
 //     503 and nothing is created or queued.
 //   * host composition: CredentialLogins:Store is obsolete and ignored; CredentialLogins:VaultEntryForm is Static, DynamicRole or the host stops; no vault writer exists in the Platform API.
+// Queue step 16: every test holds the fixed Test Settings tenant (and Test Isolation as the second tenant where a test needs one) through HeldTenants, lazily on the first call of HeldAsync and released in
+// DisposeAsync: the subject is whole-tenant state (the credential scopes, assets and vault checks of the tenant, the per-user rate limits, the "-2" collision suffix), and the audit rows are read from
+// the time the hold was taken (audit rows are append-only and outlive the hold). Connection and definition rows the tests insert carry "tst-" names.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -43,8 +46,39 @@ using Xunit;
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
 
 /// <summary>The login routes over HTTP; see this file's header.</summary>
-public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpTests.PlatformFactory>, IDisposable
+public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpTests.PlatformFactory>, IDisposable, IAsyncLifetime
 {
+    private HeldTenants? _held;
+
+    /// <summary>Takes (once per test) the hold on Test Settings, and Test Isolation as the other tenant when asked; released in <see cref="DisposeAsync"/>.</summary>
+    /// <param name="withOther">True to hold Test Isolation too (it must be asked for by the first call of the test).</param>
+    /// <returns>The held tenants.</returns>
+    /// <exception cref="InvalidOperationException">The test asked for the other tenant after it took the hold without it.</exception>
+    private async Task<HeldTenants> HeldAsync(bool withOther = false)
+    {
+        _held ??= await HeldTenants.AcquireAsync(withOther);
+        if (withOther && _held.Other is null)
+        {
+            throw new InvalidOperationException("The test took the hold without the other tenant first; ask for it in the first call.");
+        }
+
+        return _held;
+    }
+
+    /// <summary>Nothing to arrange before a test: the hold is taken by the first call of <see cref="HeldAsync"/>.</summary>
+    /// <returns>A completed task.</returns>
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    /// <summary>Releases the hold the test took (the tenants are purged and reset), so a failing test still lets go of the locks.</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync()
+    {
+        if (_held is not null)
+        {
+            await _held.DisposeAsync();
+        }
+    }
+
     private const string Collection = "/api/v1/credential-logins";
     private const string Username = "svc-account-9c1e";
     private const string Password = "Pa55!word-with-unique-marker-7d2f";
@@ -70,8 +104,11 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
 
     private static async Task<JsonElement> JsonOf(HttpResponseMessage response) => JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
 
-    private static async Task<List<AuditRow>> LoginAuditAsync(Guid tenant) =>
-        await AuditRows.QueryAsync("TenantId = @t AND EventType LIKE N'credentials.login.%'", ("@t", tenant));
+    /// <summary>The login audit rows of a held tenant written since the test took its hold (audit rows outlive the hold, so the time floor keeps earlier tests' rows out).</summary>
+    /// <param name="tenant">The held tenant.</param>
+    /// <returns>The rows, oldest first.</returns>
+    private async Task<List<AuditRow>> LoginAuditAsync(Guid tenant) =>
+        await AuditRows.QueryAsync("TenantId = @t AND EventType LIKE N'credentials.login.%' AND OccurredAtUtc >= @since", ("@t", tenant), ("@since", _held!.AuditSince));
 
     private static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
     {
@@ -105,16 +142,16 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
         var v = Guid.NewGuid();
         var c = Guid.NewGuid();
         var r = Guid.NewGuid();
-        var name = "Conn " + c.ToString("N")[..8];
+        var name = FixedTestData.UniqueName("conn");
         var admin = t.Users["Admin"];
-        var checker = t.Users["Approver"];
+        var checker = t.Users.TryGetValue("Approver", out var approver) ? approver : t.Users["Author"];
         await ExecAsync(
             @"INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, @E, @P, N'Test definition', N'globe', @A);
               INSERT INTO connectors.ConnectorDefinitionVersions (DefinitionVersionId, DefinitionId, TenantId, VersionNumber, Status, ManifestJson, AuthoredBy) VALUES (@V, @D, @T, 1, N'Draft', @M, @A);
               UPDATE connectors.ConnectorDefinitionVersions SET Status = N'Published', PublishedBy = @B, PublishedAt = SYSUTCDATETIME(), ManifestSha256 = @H, StatusChangedBy = @B, StatusChangedAt = SYSUTCDATETIME() WHERE DefinitionVersionId = @V;
               INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @A);
               INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'https://api.example.test/v1', @Ty, @S, @A);",
-            ("@D", d), ("@T", t.TenantId), ("@K", "d" + d.ToString("N")[..12]), ("@E", engine), ("@P", provider), ("@A", admin), ("@V", v), ("@M", Manifest), ("@B", checker),
+            ("@D", d), ("@T", t.TenantId), ("@K", "tst" + d.ToString("N")[..12]), ("@E", engine), ("@P", provider), ("@A", admin), ("@V", v), ("@M", Manifest), ("@B", checker),
             ("@H", new string('a', 64)), ("@C", c), ("@N", name), ("@R", r), ("@Ty", target), ("@S", "own" + Guid.NewGuid().ToString("N")[..10]));
         if (protocol is not null)
         {
@@ -127,9 +164,9 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
         return (c, name);
     }
 
-    private async Task<(Guid AssetId, PersonaTenant Tenant)> CreatedAsync(string persona = "Admin")
+    private async Task<(Guid AssetId, PersonaTenant Tenant)> CreatedAsync(string persona = "Admin", bool inOtherTenant = false)
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = inOtherTenant ? _held!.Other! : (await HeldAsync()).Tenant;
         using var client = await tenant.ClientAsync(_factory, persona);
         using var response = await client.PostAsJsonAsync(Collection, Wizard());
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -142,7 +179,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task NoToken_Is401()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var client = await tenant.ClientAsync(_factory, null);
         var asset = Guid.NewGuid();
 
@@ -163,7 +200,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [InlineData(PersonaTenant.None)]
     public async Task PersonaWithoutConnectorsManage_Is403(string persona)
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var client = await tenant.ClientAsync(_factory, persona);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(Collection + "/capabilities")).StatusCode);
@@ -180,7 +217,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task ServicePrincipal_IsRefused()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         var claims = new[]
         {
             new Claim("sub", "agent-runner"), new Claim("client_id", "agent-runner"), new Claim("tenant_id", tenant.TenantId.ToString()), new Claim("token_use", "service"),
@@ -204,7 +241,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Capabilities_AreOpen_AndNoStore()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var client = await tenant.ClientAsync(_factory, "Admin");
 
         using var response = await client.GetAsync(Collection + "/capabilities");
@@ -222,7 +259,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_FromTheWizard_MakesAPointer_AndWritesNothingToAnyVault()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var client = await tenant.ClientAsync(_factory, "Admin");
 
         using var response = await client.PostAsJsonAsync(Collection, Wizard());
@@ -261,7 +298,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_ByConnectionId_ReadsTheConnectionServerSide_AndAppliesTheKindRule()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync(withOther: true)).Tenant;
         var (erp, erpName) = await NewConnectionAsync(tenant, "Relational", "SqlServer", "Relational");
         var (graph, _) = await NewConnectionAsync(tenant, "Mailbox", "mailbox", "Mailbox", protocol: "graph");
         using var client = await tenant.ClientAsync(_factory, "Admin");
@@ -286,7 +323,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
         Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM assets.Assets WHERE AssetId = @A AND CredentialKind = N'Microsoft365App';", ("@A", graphBody.GetProperty("assetId").GetGuid())));
 
         // Another tenant's connection id and an unknown one are the same 404; nothing is created for them.
-        var other = await PersonaTenant.CreateAsync();
+        var other = _held!.Other!;
         var (foreign, _) = await NewConnectionAsync(other, "Relational", "SqlServer", "Relational");
         using var foreignResponse = await client.PostAsJsonAsync(Collection, new { connectionId = foreign, loginName = "Foreign", kind = "UsernamePassword" });
         using var unknown = await client.PostAsJsonAsync(Collection, new { connectionId = Guid.NewGuid(), loginName = "Unknown", kind = "UsernamePassword" });
@@ -308,7 +345,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [InlineData("value")]
     public async Task AValueInTheBody_IsRefused_AndNeverKept(string member)
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var client = await tenant.ClientAsync(_factory, "Admin");
         var body = new Dictionary<string, string> { ["connectionType"] = "browser", ["connectionName"] = "Portal", ["loginName"] = "Portal login", ["kind"] = "UsernamePassword", [member] = Password };
 
@@ -341,7 +378,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [InlineData("scope")]
     public async Task AClientCannotChooseTheScopeOrTheEntryName(string member)
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var client = await tenant.ClientAsync(_factory, "Admin");
         var body = new Dictionary<string, string> { ["connectionType"] = "browser", ["connectionName"] = "Portal", ["loginName"] = "Portal login", ["kind"] = "UsernamePassword", [member] = "credentials/other-tenant/browser/evil" };
 
@@ -356,8 +393,8 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task TheEntryName_IsTenantBound_AndFollowsTheVaultEntryFormSetting()
     {
-        var a = await PersonaTenant.CreateAsync();
-        var b = await PersonaTenant.CreateAsync();
+        var a = (await HeldAsync(withOther: true)).Tenant;
+        var b = _held!.Other!;
         using var clientA = await a.ClientAsync(_factory, "Admin");
         using var clientB = await b.ClientAsync(_factory, "Admin");
 
@@ -377,7 +414,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_DerivesTargetTypes_RefusesRest_AndSuffixesCollisions()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var client = await tenant.ClientAsync(_factory, "Admin");
 
         using var sql = await client.PostAsJsonAsync(Collection, Wizard("sql-server", "Erp DB", "Erp login"));
@@ -401,7 +438,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_NeverUsesAPlatformListScope()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         var connection = "Platform Taken " + Guid.NewGuid().ToString("N")[..6];
         var baseScope = connection.ToLowerInvariant().Replace(' ', '-');
         await PersonaTenant.ScalarAsync("INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'Browser', @S); SELECT 1;", ("@S", baseScope));
@@ -416,7 +453,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_NameTaken_Is409_AndStoresNothing()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         await PersonaTenant.ScalarAsync("INSERT INTO assets.Assets (AssetId, TenantId, Name, AssetTypeId, TextValue) VALUES (NEWID(), @T, N'Taken name', 1, N'x'); SELECT 1;", ("@T", tenant.TenantId));
         using var client = await tenant.ClientAsync(_factory, "Admin");
 
@@ -436,7 +473,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [InlineData("kind", "Password")]
     public async Task Create_InvalidField_Is400_NamingTheFieldOnly(string field, string value)
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var client = await tenant.ClientAsync(_factory, "Admin");
         var body = new Dictionary<string, string> { ["connectionType"] = "browser", ["connectionName"] = "Portal", ["loginName"] = "Portal login", ["kind"] = "UsernamePassword" };
         body[field] = value;
@@ -453,7 +490,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_MalformedOrOversizeBody_IsAFixed400_ThatEchoesNothing()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var client = await tenant.ClientAsync(_factory, "Admin");
         var hostile = new[]
         {
@@ -482,7 +519,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task Create_IsRateLimited_PerUser()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var client = await tenant.ClientAsync(_factory, "Admin");
         for (var i = 0; i < 10; i++)
         {
@@ -504,8 +541,8 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task List_ShowsSavedLoginsByType_ForTheTenantOnly()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var other = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync(withOther: true)).Tenant;
+        var other = _held!.Other!;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var otherAdmin = await other.ClientAsync(_factory, "Admin");
         using var added = await admin.PostAsJsonAsync(Collection, Wizard("browser", "Acme Portal", "Portal login"));
@@ -529,7 +566,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task List_FiltersMailboxLoginsByProtocol_AndCarriesKindAndVaultState()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         using var pw = await admin.PostAsJsonAsync(Collection, Wizard("mailbox", "Imap Box", "Imap password login", "UsernamePassword"));
         using var app = await admin.PostAsJsonAsync(Collection, new { connectionType = "mailbox", connectionName = "Graph Box", loginName = "Graph app login", kind = "Microsoft365App", mailboxProtocol = "graph" });
@@ -608,7 +645,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task VaultCheck_QueuesOnePendingRow_AndReadsTheBrokersAnswer()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var created = await JsonOf(await admin.PostAsJsonAsync(Collection, Wizard()));
         var asset = created.GetProperty("assetId").GetGuid();
@@ -647,8 +684,9 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task VaultCheck_UsesTheUsageRoutesVisibilityRules()
     {
+        await HeldAsync(withOther: true);
         var (shared, tenant) = await CreatedAsync();
-        var (foreignAsset, _) = await CreatedAsync();
+        var (foreignAsset, _) = await CreatedAsync(inOtherTenant: true);
         var project = Guid.NewGuid();
         await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, N'Hidden project', 1, @U);", ("@P", project), ("@T", tenant.TenantId), ("@U", tenant.Users["Admin"]));
         var hiddenAsset = Guid.NewGuid();
@@ -680,7 +718,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task VaultCheck_RefusesAPairRegisteredForAnotherProject()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         var projectA = Guid.NewGuid();
         var projectB = Guid.NewGuid();
         foreach (var project in new[] { projectA, projectB })
@@ -729,7 +767,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
     [Fact]
     public async Task WhenTheRequiredAuditWriteFails_Is503_AndNothingIsCreatedOrQueued()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        var tenant = (await HeldAsync()).Tenant;
         using var failing = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.Replace(ServiceDescriptor.Singleton<IAuditStore>(sp => new SelectivelyFailingAuditStore(
                 ActivatorUtilities.CreateInstance<SqlAuditStore>(sp), new[] { "credentials.login.created", "credentials.login.vault-check-requested" })))));

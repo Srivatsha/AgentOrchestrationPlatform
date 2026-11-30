@@ -19,8 +19,18 @@ using AgentPlatform.AssetsService.Tests.Fakes;
 
 using Xunit;
 
-public sealed class AssetOverrideIntegrationTests
+public sealed class AssetOverrideIntegrationTests : IAsyncLifetime
 {
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Takes the exclusive hold on the Test Settings tenant and the Test Isolation tenant (the other tenant) for this test (strips persona grants, purges leftovers).</summary>
+    /// <returns>A task that completes when the locks are held.</returns>
+    public async Task InitializeAsync() => _hold = await TestTenantHold.AcquireAsync(withOther: true);
+
+    /// <summary>Releases the hold: purges the workflow, run, approval and asset rows this test made and lets the lock reset restore the fixed state.</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
+
     [Fact]
     public async Task GetTextAsync_ProjectLevelRowExists_ShadowsRealTenantLevelRow()
     {
@@ -89,7 +99,7 @@ public sealed class AssetOverrideIntegrationTests
         var tenantAId = await TestSupport.SeedTenantAsync(connection, $"AssetsService IT Isolation A {Guid.NewGuid():N}");
         await TestSupport.SeedTextAssetAsync(connection, tenantAId, null, "shared-name", "tenant-a-secret-ish-value");
 
-        var tenantBId = await TestSupport.SeedTenantAsync(connection, $"AssetsService IT Isolation B {Guid.NewGuid():N}");
+        var tenantBId = await TestSupport.SeedOtherTenantAsync(connection);
 
         await using var dbAsTenantB = TestSupport.BuildTenantScopedContext(tenantBId);
         var readerAsTenantB = BuildReader(dbAsTenantB);

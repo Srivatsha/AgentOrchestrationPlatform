@@ -12,6 +12,8 @@
 //   PA-F07  an export filtered by projectId and runId has NULL ProjectId and RunId columns, and the filters in the filter attributes.
 //   PA-F08  a free-text (e-mail) eventType filter is recorded as "invalid", never verbatim.
 //   QA-03   two requests with the same token write exactly one first-seen row (User principal, tenant); a new token id writes a second.
+// Queue step 16: every test holds the fixed Test Settings tenant through HeldTenants (InitializeAsync and DisposeAsync): the approval, session-first-seen and export proofs read one user's activity in one
+// tenant, so the tenant is exclusive, and every audit read stays scoped by the request's unique User-Agent marker.
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
@@ -41,6 +43,7 @@ public sealed class PlatformAuditReviewFixesTests : IClassFixture<AuthAndHealthI
     private readonly ManualAuditClock _clock = new();
     private readonly CapturingLoggerProvider _logs = new();
     private WebApplicationFactory<Program> _host = null!;
+    private HeldTenants _held = null!;
     private PersonaTenant _t = null!;
 
     /// <summary>Creates the class over the shared real host and a Production host.</summary>
@@ -62,11 +65,23 @@ public sealed class PlatformAuditReviewFixesTests : IClassFixture<AuthAndHealthI
                 new RecordingAuditStore(ActivatorUtilities.CreateInstance<SqlAuditStore>(sp), sp.GetRequiredService<IHttpContextAccessor>())));
             services.AddSingleton<ILoggerProvider>(_logs);
         }));
-        _t = await PersonaTenant.CreateAsync();
+        _held = await HeldTenants.AcquireAsync();
+        _t = _held.Tenant;
     }
 
-    /// <summary>Disposes the review host.</summary>
-    public async Task DisposeAsync() => await _host.DisposeAsync();
+    /// <summary>Disposes the review host and releases the held tenant.</summary>
+    /// <returns>A task that completes when both are released.</returns>
+    public async Task DisposeAsync()
+    {
+        try
+        {
+            await _host.DisposeAsync();
+        }
+        finally
+        {
+            await _held.DisposeAsync();
+        }
+    }
 
     private static string Marker() => "audit-review/" + Guid.NewGuid().ToString("N");
 
@@ -144,8 +159,8 @@ public sealed class PlatformAuditReviewFixesTests : IClassFixture<AuthAndHealthI
     {
         await AuditQueueProbe.CloseWindowsAsync(_host.Services, _clock);
         var marker = Marker();
-        var first = "zz-" + Guid.NewGuid().ToString("N")[..8];
-        var second = "yy-" + Guid.NewGuid().ToString("N")[..8];
+        var first = FixedTestData.UniqueName("zz");
+        var second = FixedTestData.UniqueName("yy");
         using var client = Anonymous(marker);
         var a = await client.GetAsync($"/api/v1/{first}/alice.smith@example.com/details");
         var b = await client.GetAsync($"/api/v1/{second}/other");

@@ -54,12 +54,13 @@ internal static class ConnectorServiceSupport
         return new ConnectorActor(tenantId, userId, definitions, connections);
     }
 
-    /// <summary>A fresh tenant with an Admin pair: a maker and a checker.</summary>
+    /// <summary>A fixed tenant (Test Main by default) with an Admin pair: a maker and a checker, both fixed users.</summary>
+    /// <param name="inTenant">The fixed tenant to use: null for Test Main, <see cref="FixedTestData.AcmeCorp"/> for a foreign tenant that only probes, or <see cref="FixedTestData.TestSettings"/> when the caller holds its lock and the tenant keeps durable rows.</param>
     /// <returns>The tenant id and the two actors (maker holds manage only, checker holds everything).</returns>
-    public static async Task<(Guid TenantId, ConnectorActor Maker, ConnectorActor Checker)> NewTenantAsync()
+    public static async Task<(Guid TenantId, ConnectorActor Maker, ConnectorActor Checker)> NewTenantAsync(Guid? inTenant = null)
     {
-        var tenant = await CreateTenantAsync();
-        return (tenant, ActAsConnector(tenant, await CreateUserAsync(), MakerCodes), ActAsConnector(tenant, await CreateUserAsync(), ConnectorAdminCodes));
+        var tenant = await TenantAsync(inTenant);
+        return (tenant, ActAsConnector(tenant, UserFor(tenant, 0), MakerCodes), ActAsConnector(tenant, UserFor(tenant, 1), ConnectorAdminCodes));
     }
 
     /// <summary>A valid manifest with one GET operation get_user (path id, query verbose) and a region connection parameter.</summary>
@@ -89,7 +90,7 @@ internal static class ConnectorServiceSupport
 
     /// <summary>A key unique per call.</summary>
     /// <returns>A definition key.</returns>
-    public static string NewKey() => "d" + Guid.NewGuid().ToString("N")[..16];
+    public static string NewKey() => FixedTestData.UniqueName("d");
 
     /// <summary>Creates a definition (draft v1) as the actor.</summary>
     /// <param name="actor">The maker.</param>
@@ -130,7 +131,7 @@ internal static class ConnectorServiceSupport
     /// <returns>Connection and active revision ids.</returns>
     public static async Task<(Guid ConnectionId, Guid RevisionId)> ActiveConnectionAsync(ConnectorActor maker, ConnectorActor checker, Guid definitionId, string? scope = null)
     {
-        var created = await maker.Connections.CreateAsync(definitionId, "conn-" + Guid.NewGuid().ToString("N")[..10], "A connection", Revision(scope), default);
+        var created = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("conn"), "A connection", Revision(scope), default);
         var revision = await checker.Connections.GetRevisionAsync(created.RevisionId, default);
         await checker.Connections.ActivateRevisionAsync(created.RevisionId, revision.RowVersion, default);
         return (created.ConnectionId, created.RevisionId);

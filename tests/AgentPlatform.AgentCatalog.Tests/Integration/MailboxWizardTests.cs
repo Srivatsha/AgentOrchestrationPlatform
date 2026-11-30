@@ -69,11 +69,11 @@ internal static class MailboxWizardSupport
             new ConnectionApprovalService(new SqlConnectionApprovalStore(ConnectionString), connections, engines, validator, Policy, guard, NullLogger<ConnectionApprovalService>.Instance, new RecordingWizardAudit()));
     }
 
-    /// <summary>A fresh tenant with a maker and a checker.</summary>
+    /// <summary>The fixed Test Main tenant with a maker and a checker (fixed users).</summary>
     public static async Task<(MailboxActor Maker, MailboxActor Checker)> NewTenantAsync(params string[] providers)
     {
-        var tenant = await CreateTenantAsync();
-        return (Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.MakerCodes, providers), Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.CheckerCodes, providers));
+        var tenant = await MainTenantAsync();
+        return (Act(tenant, UserFor(tenant, 0), ConnectionWizardSupport.MakerCodes, providers), Act(tenant, UserFor(tenant, 1), ConnectionWizardSupport.CheckerCodes, providers));
     }
 
     /// <summary>IMAP details.</summary>
@@ -81,7 +81,7 @@ internal static class MailboxWizardSupport
 
     /// <summary>A save request for a mailbox connection.</summary>
     public static WizardSaveRequest Save(string? name = null, Guid? connectionId = null, string? scope = Scope, MailboxDetailsInput? details = null) =>
-        new(connectionId, MailboxConnectionTypeRegistration.TypeKey, name ?? "mbx-" + Guid.NewGuid().ToString("N")[..10], "Supplier invoices", string.Empty,
+        new(connectionId, MailboxConnectionTypeRegistration.TypeKey, name ?? FixedTestData.UniqueName("mbx"), "Supplier invoices", string.Empty,
             scope is null ? null : "Mailbox", scope, null, null, null, null, null, Mailbox: details ?? Imap());
 }
 
@@ -126,7 +126,7 @@ public sealed class MailboxWizardTests
     public async Task Details_Refused_AndNothingStored()
     {
         var (maker, _) = await MailboxWizardSupport.NewTenantAsync("imap");
-        var name = "refused-" + Guid.NewGuid().ToString("N")[..8];
+        var name = FixedTestData.UniqueName("refused");
         var cases = new (MailboxDetailsInput? Input, string Code)[]
         {
             (null, "DETAILS_REQUIRED"),
@@ -202,7 +202,7 @@ public sealed class MailboxWizardTests
         Assert.NotEqual(ConnectionHashes.Revision(content, null, a), ConnectionHashes.Revision(content, null, a with { Security = "startTls", Port = 143 }));
         Assert.Equal(ConnectionHashes.Revision(content), ConnectionHashes.Revision(content, null, null));
 
-        var name = "mbx-" + Guid.NewGuid().ToString("N")[..10];
+        var name = FixedTestData.UniqueName("mbx");
         var saved = await maker.Wizard.SaveDraftAsync(MailboxWizardSupport.Save(name), default);
         var first = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var firstView = await checker.Approvals.GetAsync(first.SubmissionId, default);

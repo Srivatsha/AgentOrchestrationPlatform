@@ -32,6 +32,8 @@ public sealed class RunLlmAttributionTests : IAsyncLifetime
 
     private readonly CapturingNetwork _network = new();
     private ServiceProvider _provider = null!;
+    private SqlTestSupport.RowSet? _settings; // holds the Test Settings lock: the tenant whose provider keys the test sets
+    private SqlTestSupport.RowSet? _isolation; // holds the Test Isolation lock, taken only by the test that needs a second tenant
 
     /// <summary>Replaces the network to the provider and records each request's key header.</summary>
     private sealed class CapturingNetwork : HttpMessageHandler
@@ -72,10 +74,28 @@ public sealed class RunLlmAttributionTests : IAsyncLifetime
     }
 
     /// <inheritdoc/>
-    public Task DisposeAsync()
+    public async Task DisposeAsync()
     {
         _provider.Dispose();
-        return Task.CompletedTask;
+        if (_isolation is not null)
+        {
+            await ClearKeysAsync(FixedTestData.TestIsolation);
+            await _isolation.DisposeAsync();
+        }
+
+        if (_settings is not null)
+        {
+            await ClearKeysAsync(FixedTestData.TestSettings);
+            await _settings.DisposeAsync();
+        }
+    }
+
+    /// <summary>Removes every provider key the test stored for a tenant (they are not part of the fixed-tenant reset), project keys first.</summary>
+    /// <param name="tenantId">The locked fixed tenant.</param>
+    /// <returns>A task that completes when the keys are gone.</returns>
+    private static async Task ClearKeysAsync(Guid tenantId)
+    {
+        await ExecuteAsync("DELETE FROM llm.ProjectProviderKeys WHERE TenantId = @T; DELETE FROM llm.TenantProviderKeys WHERE TenantId = @T;", ("@T", tenantId));
     }
 
     private static async Task ExecuteAsync(string sql, params (string Name, object? Value)[] parameters)
@@ -92,30 +112,45 @@ public sealed class RunLlmAttributionTests : IAsyncLifetime
         await command.ExecuteNonQueryAsync();
     }
 
-    private static async Task<Guid> SeedTenantAsync()
+    /// <summary>
+    /// Takes a fixed, serialized tenant for the test (queue step 16): the first call locks Test Settings, the second Test Isolation (taken second, released first).
+    /// Both already carry their quota row, and the lock resets them on acquire and release.
+    /// </summary>
+    /// <returns>The tenant id.</returns>
+    private async Task<Guid> SeedTenantAsync()
     {
-        var tenantId = Guid.NewGuid();
-        await ExecuteAsync(
-            @"INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion, CreatedAt) VALUES (@T, @N, 'us-dev', SYSUTCDATETIME());
-              INSERT INTO tenancy.TenantQuotas (TenantId, MaxActiveRuns, MaxTokensPerDay, MaxCredentialLeasesPerHour) VALUES (@T, 50, 50000000, 500);",
-            ("@T", tenantId), ("@N", $"RunnerAttr {tenantId:N}"));
-        return tenantId;
+        if (_settings is null)
+        {
+            _settings = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestSettings);
+            return FixedTestData.TestSettings;
+        }
+
+        _isolation = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestIsolation);
+        return FixedTestData.TestIsolation;
     }
 
-    private static async Task<Guid> SeedProjectAsync(Guid tenantId)
+    /// <summary>Returns the row set of the locked tenant a project or run belongs to.</summary>
+    /// <param name="tenantId">Test Settings or Test Isolation.</param>
+    /// <returns>That tenant's row set.</returns>
+    private SqlTestSupport.RowSet RowsFor(Guid tenantId) => tenantId == FixedTestData.TestSettings ? _settings! : _isolation!;
+
+    private async Task<Guid> SeedProjectAsync(Guid tenantId)
     {
         var projectId = Guid.NewGuid();
+        RowsFor(tenantId).AddProject(projectId);
         await ExecuteAsync(
             "INSERT INTO projects.Projects (ProjectId, TenantId, Name, Description, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 'runner attribution', 1, @U, SYSUTCDATETIME());",
             ("@P", projectId), ("@T", tenantId), ("@N", $"runner-attr-{projectId:N}"), ("@U", DevUserId));
         return projectId;
     }
 
-    private static async Task<Guid> SeedRunAsync(Guid tenantId, Guid projectId, Guid? startedBy)
+    private async Task<Guid> SeedRunAsync(Guid tenantId, Guid projectId, Guid? startedBy)
     {
         var workflowId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         var runId = Guid.NewGuid();
+        RowsFor(tenantId).AddWorkflow(workflowId);
+        RowsFor(tenantId).AddRun(runId);
         await ExecuteAsync(
             @"INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, Description, CreatedBy, CreatedAt, ProjectId)
               VALUES (@W, @T, @N, 'runner attribution', @U, SYSUTCDATETIME(), @P);

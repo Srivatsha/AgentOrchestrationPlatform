@@ -27,8 +27,11 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Link login check request, read, evidence view and approval rule over real SQL.</summary>
 [Collection(SchemaMutatingCollection.Name)]
-public sealed class LinkLoginCheckServiceTests
+public sealed class LinkLoginCheckServiceTests : SettingsTenantTests
 {
+    /// <summary>The foreign-revision test needs a second tenant with durable rows of its own, so the class holds Test Isolation too.</summary>
+    protected override bool WithOther => true;
+
     private const string BlockedMessage = "This project's login can change data. Ask your DBA for a read-only login, then check the login again.";
     private const string OnlyTables = """
         {"manifestVersion":1,"engine":"Relational","provider":"SqlServer","version":"1","display":{"name":"Lab","description":"d"},"auth":{"type":"databaseLogin"},"operations":[
@@ -65,11 +68,11 @@ public sealed class LinkLoginCheckServiceTests
     }
 
     /// <summary>Test helper: builds the world, a Relational connection and a Pending link request with a login of its own pair.</summary>
-    private static async Task<Scenario> NewAsync(string dataScope = "all", string manifest = ProjectConnectionLinkServiceTests.DataManifest, string[]? operations = null, bool ownLogin = true)
+    private static async Task<Scenario> NewAsync(string dataScope = "all", string manifest = ProjectConnectionLinkServiceTests.DataManifest, string[]? operations = null, bool ownLogin = true, Guid? inTenant = null)
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(inTenant ?? HeldTenant);
         var conn = await r.ConnectionAsync("Relational", "SqlServer", ownLogin ? "Relational" : null, manifest);
-        var login = ownLogin ? await r.AssetAsync("Relational", "lnk" + Guid.NewGuid().ToString("N")[..10], null, "UsernamePassword") : Guid.Empty;
+        var login = ownLogin ? await r.AssetAsync("Relational", FixedTestData.UniqueName("lnk"), null, "UsernamePassword") : Guid.Empty;
         var made = await r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, ownLogin ? login : null, dataScope, operations), CancellationToken.None);
         return new Scenario(r, conn, login, made);
     }
@@ -122,9 +125,9 @@ public sealed class LinkLoginCheckServiceTests
         Assert.Equal(("CONNECTION_NOT_ACTIVE", 409), Of(await RefusedAsync(notActive.Rig.Checker.RequestLoginCheckAsync(notActive.Made.RevisionId, CancellationToken.None))));
 
         // Another engine.
-        var rest = await Rig.NewAsync();
+        var rest = await Rig.NewAsync(HeldTenant);
         var http = await rest.ConnectionAsync();
-        var httpLogin = await rest.AssetAsync("HttpApi", "h" + Guid.NewGuid().ToString("N")[..8]);
+        var httpLogin = await rest.AssetAsync("HttpApi", FixedTestData.UniqueName("h"));
         var httpMade = await rest.Maker.RequestAsync(new CreateLinkCommand(http.Id, rest.W.ProjectA, httpLogin, "all", null), CancellationToken.None);
         Assert.Equal(("NOT_RELATIONAL", 409), Of(await RefusedAsync(rest.Checker.RequestLoginCheckAsync(httpMade.RevisionId, CancellationToken.None))));
 
@@ -160,7 +163,7 @@ public sealed class LinkLoginCheckServiceTests
     public async Task Request_And_Read_ForeignOrMissing_AreTheSame404()
     {
         var a = await NewAsync();
-        var b = await NewAsync();
+        var b = await NewAsync(inTenant: HeldOtherTenant);
         var job = await b.Rig.Checker.RequestLoginCheckAsync(b.Made.RevisionId, CancellationToken.None);
 
         var missing = await RefusedAsync(a.Rig.Checker.RequestLoginCheckAsync(Guid.NewGuid(), CancellationToken.None));
@@ -219,7 +222,8 @@ public sealed class LinkLoginCheckServiceTests
         Assert.Equal(before, Required(perUser));
         Assert.Equal(LinkLoginRule.PerUserPerHour, await ScalarAsync("SELECT COUNT(*) FROM connectors.RelationalIntrospectionJobs WHERE ConnectionId = @C;", ("@C", perUser.Connection.Id)));
 
-        // Older than an hour does not count: the same user is accepted once the old ones are out of the window (a fresh tenant with 20 checks of 61 minutes ago).
+        // Older than an hour does not count: the same user is accepted once the old ones are out of the window (the held tenant's job rows are cleared first, so only 20 checks of 61 minutes ago are left).
+        await ClearLimitRowsAsync();
         var aged = await NewAsync();
         for (var i = 0; i < LinkLoginRule.PerUserPerHour; i++)
         {
@@ -228,7 +232,8 @@ public sealed class LinkLoginCheckServiceTests
 
         Assert.NotEqual(Guid.Empty, (await aged.Rig.Checker.RequestLoginCheckAsync(aged.Made.RevisionId, CancellationToken.None)).JobId);
 
-        // Per tenant: 100 checks by others (the maker holds the rest); the checker has none of its own.
+        // Per tenant: 100 checks by others (the maker holds the rest); the checker has none of its own (the held tenant's job rows are cleared first).
+        await ClearLimitRowsAsync();
         var perTenant = await NewAsync();
         for (var i = 0; i < LinkLoginRule.PerTenantPerHour; i++)
         {
@@ -323,7 +328,7 @@ public sealed class LinkLoginCheckServiceTests
         await s.Rig.Maker.WithdrawAsync(sameLogin.RevisionId, CancellationToken.None);
 
         // A new pair is not covered.
-        var otherLogin = await s.Rig.AssetAsync("Relational", "swap" + Guid.NewGuid().ToString("N")[..10], null, "UsernamePassword");
+        var otherLogin = await s.Rig.AssetAsync("Relational", FixedTestData.UniqueName("swap"), null, "UsernamePassword");
         var swapped = await s.Rig.Maker.ChangeAsync(s.Made.LinkId, new ChangeLinkCommand(otherLogin, "all", null), CancellationToken.None);
         var swappedView = await ViewAsync(s, swapped.RevisionId);
         Assert.Equal(("notChecked", true), (swappedView.LoginCheck!.Verdict, swappedView.ApprovalBlocked));
@@ -358,9 +363,9 @@ public sealed class LinkLoginCheckServiceTests
         await ExecAsync("UPDATE connectors.Connections SET ArchivedAt = SYSUTCDATETIME(), ArchivedBy = @U WHERE ConnectionId = @C;", ("@U", s.Rig.W.Maker), ("@C", s.Connection.Id));
         Assert.Equal("CONNECTION_ARCHIVED", (await ViewAsync(s)).LoginCheck!.CannotCheckCode);
 
-        var rest = await Rig.NewAsync();
+        var rest = await Rig.NewAsync(HeldTenant);
         var http = await rest.ConnectionAsync();
-        var httpMade = await rest.Maker.RequestAsync(new CreateLinkCommand(http.Id, rest.W.ProjectA, await rest.AssetAsync("HttpApi", "h" + Guid.NewGuid().ToString("N")[..8]), "all", null), CancellationToken.None);
+        var httpMade = await rest.Maker.RequestAsync(new CreateLinkCommand(http.Id, rest.W.ProjectA, await rest.AssetAsync("HttpApi", FixedTestData.UniqueName("h")), "all", null), CancellationToken.None);
         var httpView = await rest.Checker.GetRevisionAsync(httpMade.RevisionId, CancellationToken.None);
         Assert.Equal(("notChecked", false, "NOT_RELATIONAL", false), (httpView.LoginCheck!.Verdict, httpView.LoginCheck.CanCheck, httpView.LoginCheck.CannotCheckCode, httpView.ApprovalBlocked));
     }
@@ -415,7 +420,7 @@ public sealed class LinkLoginCheckServiceTests
         await ReadOnlyAsync(s, withQuery.RevisionId);
         await s.Rig.Checker.ApproveAsync(withQuery.RevisionId, null, CancellationToken.None);
 
-        var otherLogin = await s.Rig.AssetAsync("Relational", "swap" + Guid.NewGuid().ToString("N")[..10], null, "UsernamePassword");
+        var otherLogin = await s.Rig.AssetAsync("Relational", FixedTestData.UniqueName("swap"), null, "UsernamePassword");
         var swapped = await s.Rig.Maker.ChangeAsync(s.Made.LinkId, new ChangeLinkCommand(otherLogin, "selected", new[] { "read_orders", "vendor_by_id" }), CancellationToken.None);
         Assert.Equal("WRITABLE_LOGIN_NOT_ALLOWED", (await RefusedAsync(s.Rig.Checker.ApproveAsync(swapped.RevisionId, null, CancellationToken.None))).Code);
         await ReadOnlyAsync(s, swapped.RevisionId);
@@ -442,9 +447,9 @@ public sealed class LinkLoginCheckServiceTests
     [Fact]
     public async Task Approve_HttpConnection_IsUnaffected()
     {
-        var rest = await Rig.NewAsync();
+        var rest = await Rig.NewAsync(HeldTenant);
         var http = await rest.ConnectionAsync();
-        var made = await rest.Maker.RequestAsync(new CreateLinkCommand(http.Id, rest.W.ProjectA, await rest.AssetAsync("HttpApi", "h" + Guid.NewGuid().ToString("N")[..8]), "all", null), CancellationToken.None);
+        var made = await rest.Maker.RequestAsync(new CreateLinkCommand(http.Id, rest.W.ProjectA, await rest.AssetAsync("HttpApi", FixedTestData.UniqueName("h")), "all", null), CancellationToken.None);
 
         Assert.False((await rest.Checker.GetRevisionAsync(made.RevisionId, CancellationToken.None)).ApprovalBlocked);
         await rest.Checker.ApproveAsync(made.RevisionId, null, CancellationToken.None);
@@ -456,9 +461,9 @@ public sealed class LinkLoginCheckServiceTests
     [Fact]
     public async Task Approve_ALinkWithoutEvidence_KeepsRunning_ButItsChangeNeedsEvidence()
     {
-        var r = await Rig.NewAsync();
+        var r = await Rig.NewAsync(HeldTenant);
         var conn = await r.ConnectionAsync("Relational", "SqlServer", "Relational", ProjectConnectionLinkServiceTests.DataManifest);
-        var login = await r.AssetAsync("Relational", "own" + Guid.NewGuid().ToString("N")[..10], null, "UsernamePassword");
+        var login = await r.AssetAsync("Relational", FixedTestData.UniqueName("own"), null, "UsernamePassword");
         var targetType = await TextAsync("SELECT CredentialTargetType FROM assets.Assets WHERE AssetId = @A;", ("@A", login));
         var scope = await TextAsync("SELECT CredentialScopeName FROM assets.Assets WHERE AssetId = @A;", ("@A", login));
         var link = await ProjectLinkTestSupport.NewLinkAsync(r.W, conn.Id, r.W.ProjectA);
@@ -532,7 +537,7 @@ public sealed class LinkLoginCheckServiceTests
         var pairBefore = await TextAsync("SELECT CredentialScopeName FROM connectors.ProjectConnectionLinkRevisions WHERE RevisionId = @R;", ("@R", s.Made.RevisionId));
         var job = await s.Rig.Checker.RequestLoginCheckAsync(s.Made.RevisionId, CancellationToken.None);
 
-        var otherLogin = await s.Rig.AssetAsync("Relational", "swap" + Guid.NewGuid().ToString("N")[..10], null, "UsernamePassword");
+        var otherLogin = await s.Rig.AssetAsync("Relational", FixedTestData.UniqueName("swap"), null, "UsernamePassword");
         var swapped = await s.Rig.Maker.ChangeAsync(s.Made.LinkId, new ChangeLinkCommand(otherLogin, "all", null), CancellationToken.None);
 
         Assert.NotEqual(s.Made.RevisionId, swapped.RevisionId);

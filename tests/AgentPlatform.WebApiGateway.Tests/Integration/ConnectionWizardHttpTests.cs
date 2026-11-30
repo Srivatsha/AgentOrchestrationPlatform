@@ -14,6 +14,9 @@
 //     the sql-server card is "available" once the Relational engine is registered (a pinned source, and the REAL SqlRegisteredEngineSource over registry rows this test inserts and removes) and "comingSoon" when it is not.
 //     The Mailbox wizard test (build-email-intake) pins HttpApi plus Mailbox with the imap provider, so it also does not depend on what the shared database has registered.
 //   * W16 PlatformApiNeverFetches: the Platform API host holds no HTTP client for the engine and none of the new services depends on one.
+// Queue step 16: every test holds the fixed Test Settings tenant through HeldTenants (InitializeAsync and DisposeAsync; the one foreign-project test also takes Test Isolation, after Settings): the
+// audit proofs read the tenant's trail from the time of the hold, the second and third Admin are fixed Settings users granted the Admin persona, and the connection, definition and scope names
+// carry the "tst-" prefix (an approved connection and a published definition version are immutable and stay behind).
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -39,6 +42,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
 
     private readonly WebApplicationFactory<Program> _factory;
     private readonly PrincipalKindHttpTests.PlatformFactory _fixture;
+    private HeldTenants _held = null!;
     private PersonaTenant _tenant = null!;
 
     /// <summary>A fixed set of registered engines (HttpApi always; Relational with the SqlServer provider, and Mailbox with the imap provider, on request).</summary>
@@ -108,10 +112,14 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     }
 
     /// <summary>Seeds the tenant with one user per persona.</summary>
-    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
+    public async Task InitializeAsync()
+    {
+        _held = await HeldTenants.AcquireAsync();
+        _tenant = _held.Tenant;
+    }
 
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     /// <summary>A client of the real host signed in as the given user (dev token).</summary>
     /// <param name="userId">The user.</param>
@@ -130,7 +138,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     /// <param name="factory">The host to call (the class host when null).</param>
     private async Task<(HttpClient Maker, HttpClient Checker, Guid CheckerId)> AdminsAsync(WebApplicationFactory<Program>? factory = null)
     {
-        var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
+        var second = await _held.SecondAsync("Admin");
         return (await ClientForAsync(_tenant.Users["Admin"], factory), await ClientForAsync(second, factory), second);
     }
 
@@ -168,7 +176,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     {
         var response = await client.PostAsJsonAsync("/api/v1/connections/wizard", new
         {
-            typeKey = "rest-api", name = "w-" + Guid.NewGuid().ToString("N")[..10], description = "Wizard test", baseUrl = Base, credentialScopeName = scope,
+            typeKey = "rest-api", name = FixedTestData.UniqueName("w"), description = "Wizard test", baseUrl = Base, credentialScopeName = scope,
             operations = Operations(ops.Length == 0 ? new[] { ("list_vendors", "/vendors") } : ops),
         });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -180,13 +188,14 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     private static async Task<long> ScalarAsync(string sql, params (string Name, object Value)[] parameters) => await PersonaTenant.ScalarAsync(sql, parameters);
 
     /// <summary>Reads the tenant's audit records whose event type matches the pattern.</summary>
-    private static async Task<List<(string EventType, string Outcome, string? Reason, string Attributes)>> AuditAsync(Guid tenantId, string like)
+    private async Task<List<(string EventType, string Outcome, string? Reason, string Attributes)>> AuditAsync(Guid tenantId, string like)
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT EventType, Outcome, ReasonCode, Attributes FROM audit.AuditEvents WHERE TenantId = @T AND EventType LIKE @L ORDER BY Sequence;";
+        command.CommandText = "SELECT EventType, Outcome, ReasonCode, Attributes FROM audit.AuditEvents WHERE TenantId = @T AND OccurredAtUtc >= @Since AND EventType LIKE @L ORDER BY Sequence;";
         command.Parameters.AddWithValue("@T", tenantId);
+        command.Parameters.AddWithValue("@Since", _held.AuditSince);
         command.Parameters.AddWithValue("@L", like);
         var rows = new List<(string, string, string?, string)>();
         await using var reader = await command.ExecuteReaderAsync();
@@ -201,7 +210,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     /// <summary>Adds a unique HttpApi credential scope to the platform catalogue.</summary>
     private async Task<string> NewScopeAsync()
     {
-        var scope = "w" + Guid.NewGuid().ToString("N")[..12];
+        var scope = FixedTestData.UniqueName("w");
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
@@ -308,10 +317,10 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
 
         var update = await maker.PutAsJsonAsync($"/api/v1/connections/{created.ConnectionId}/wizard", new
         {
-            typeKey = "rest-api", name = "renamed-" + Guid.NewGuid().ToString("N")[..6], baseUrl = Base, credentialScopeName = "invoke", operations = Operations(("only_one", "/one")),
+            typeKey = "rest-api", name = FixedTestData.UniqueName("renamed"), baseUrl = Base, credentialScopeName = "invoke", operations = Operations(("only_one", "/one")),
         });
         var soon = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "sql-server", name = "x", baseUrl = Base });
-        var bad = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "rest-api", name = "bad-" + Guid.NewGuid().ToString("N")[..6], baseUrl = "https://169.254.169.254/v1", operations = Operations(("a", "/a")) }); // a fixed protection (metadata address), not a list
+        var bad = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "rest-api", name = FixedTestData.UniqueName("bad"), baseUrl = "https://169.254.169.254/v1", operations = Operations(("a", "/a")) }); // a fixed protection (metadata address), not a list
         var denied = await viewer.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "rest-api", name = "v", baseUrl = Base });
 
         Assert.Equal(HttpStatusCode.OK, update.StatusCode);
@@ -323,12 +332,12 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         Assert.Equal("CONNECTION_INVALID", Code(await JsonAsync(bad)));
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
 
-        var definition = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/connector-definitions", new { key = "lg" + Guid.NewGuid().ToString("N")[..12], engine = "HttpApi", provider = "generic", displayName = "Legacy", iconKey = "http" }));
+        var definition = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/connector-definitions", new { key = FixedTestData.UniqueName("lg"), engine = "HttpApi", provider = "generic", displayName = "Legacy", iconKey = "http" }));
         var definitionId = definition.GetProperty("definitionId").GetGuid();
         var versionId = definition.GetProperty("definitionVersionId").GetGuid();
         var etag = (await checker.GetAsync($"/api/v1/connector-definitions/versions/{versionId}")).Headers.ETag!.Tag;
         Assert.Equal(HttpStatusCode.NoContent, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connector-definitions/versions/{versionId}/publish", etag))).StatusCode);
-        var legacy = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = "lc-" + Guid.NewGuid().ToString("N")[..8], baseUrl = Base }));
+        var legacy = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = FixedTestData.UniqueName("lc"), baseUrl = Base }));
         var refused = await maker.PutAsJsonAsync($"/api/v1/connections/{legacy.GetProperty("connectionId").GetGuid()}/wizard", new { typeKey = "rest-api", name = "n", baseUrl = Base, operations = Operations(("a", "/a")) });
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
         Assert.Equal("DEFINITION_NOT_OWNED", Code(await JsonAsync(refused)));
@@ -427,14 +436,14 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
 
         var plaintext = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
         {
-            typeKey = "mailbox", name = "mb-" + Guid.NewGuid().ToString("N")[..10], credentialScopeName = "mailbox-intake",
+            typeKey = "mailbox", name = FixedTestData.UniqueName("mb"), credentialScopeName = "mailbox-intake",
             mailbox = new { protocol = "imap", server = "imap.example.test", port = 143, security = "none" },
         });
         Assert.Equal(HttpStatusCode.BadRequest, plaintext.StatusCode);
 
         var response = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
         {
-            typeKey = "mailbox", name = "mb-" + Guid.NewGuid().ToString("N")[..10], description = "Supplier invoices", credentialScopeName = "mailbox-intake",
+            typeKey = "mailbox", name = FixedTestData.UniqueName("mb"), description = "Supplier invoices", credentialScopeName = "mailbox-intake",
             mailbox = new { protocol = "imap", server = "imap.example.test", port = 993, security = "implicitTls" },
         });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -490,12 +499,12 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         Assert.Contains(fields, f => f.GetProperty("name").GetString() == "scope" && f.GetProperty("type").GetString() == "credential-scope" && !f.GetProperty("required").GetBoolean());
         Assert.DoesNotContain(fields, f => f.GetProperty("name").GetString()!.Contains("password", StringComparison.OrdinalIgnoreCase));
 
-        var refused = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "browser", name = "bw-" + Guid.NewGuid().ToString("N")[..10], browser = new { startUrl = "ftp://api.example.test/" } });
+        var refused = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "browser", name = FixedTestData.UniqueName("bw"), browser = new { startUrl = "ftp://api.example.test/" } });
         Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
 
         var response = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
         {
-            typeKey = "browser", name = "bw-" + Guid.NewGuid().ToString("N")[..10], description = "Supplier portal", credentialScopeName = "portal-login",
+            typeKey = "browser", name = FixedTestData.UniqueName("bw"), description = "Supplier portal", credentialScopeName = "portal-login",
             browser = new { startUrl = Base + "/login", sessionMode = "perNode", screenshotOnFailure = true, screenshotPerStep = false, trace = false, acceptDownloads = true },
         });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -560,10 +569,10 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
             builder.ConfigureTestServices(services => PinEngines(services, relational: false, mailbox: true));
         });
         var (maker, checker, _) = await AdminsAsync(mailboxHost);
-        using var third = await ClientForAsync(await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin"), mailboxHost);
+        using var third = await ClientForAsync(await _held.SpareUserAsync("Admin"), mailboxHost);
         var response = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
         {
-            typeKey = "mailbox", name = "mb3-" + Guid.NewGuid().ToString("N")[..10], credentialScopeName = "mailbox-intake",
+            typeKey = "mailbox", name = FixedTestData.UniqueName("mb3"), credentialScopeName = "mailbox-intake",
             mailbox = new { protocol = "imap", server = "imap.example.test", port = 993, security = "implicitTls" },
         });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -608,7 +617,7 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         var (maker, checker, _) = await AdminsAsync(mailboxHost);
         var created = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
         {
-            typeKey = "mailbox", name = "mbs-" + Guid.NewGuid().ToString("N")[..10], credentialScopeName = "mailbox-intake",
+            typeKey = "mailbox", name = FixedTestData.UniqueName("mbs"), credentialScopeName = "mailbox-intake",
             mailbox = new
             {
                 protocol = "imap", server = "imap.example.test", port = 993, security = "implicitTls",
@@ -699,7 +708,7 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
 
         var secondCreate = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
         {
-            typeKey = "rest-api", name = "w-" + Guid.NewGuid().ToString("N")[..10], description = "Wizard test", baseUrl = Base, credentialScopeName = scope,
+            typeKey = "rest-api", name = FixedTestData.UniqueName("w"), description = "Wizard test", baseUrl = Base, credentialScopeName = scope,
             operations = Operations(new[] { ("list_vendors", "/vendors") }),
         });
         Assert.Equal(HttpStatusCode.Created, secondCreate.StatusCode);
@@ -766,7 +775,7 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         Assert.Equal("IMPORT_ALREADY_OPEN", Code(await JsonAsync(second)));
         Assert.Equal(HttpStatusCode.OK, (await maker.GetAsync($"/api/v1/connector-definitions/import/url/{jobId}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await checker.GetAsync($"/api/v1/connector-definitions/import/url/{jobId}")).StatusCode);
-        var notReady = await maker.PostAsJsonAsync($"/api/v1/connector-definitions/import/url/{jobId}/accept", new { key = "k" + Guid.NewGuid().ToString("N")[..8] });
+        var notReady = await maker.PostAsJsonAsync($"/api/v1/connector-definitions/import/url/{jobId}/accept", new { key = FixedTestData.UniqueName("k") });
         Assert.Equal("IMPORT_NOT_READY", Code(await JsonAsync(notReady)));
 
         var rows = await AuditAsync(_tenant.TenantId, "connectors.discovery.requested");
@@ -786,7 +795,8 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)
     VALUES (N'HttpApi', N'definition', N'Definition operation', N'Definitions', N'Arranged row.', N'{}', N'{}', N'Read', NULL, N'Normal', N'Available', N'1.0.0', 20, 1, N'Builtin');");
         var (maker, checker, _) = await AdminsAsync();
-        var foreign = await PersonaTenant.CreateAsync();
+        await using var isolation = await TestSupport.IsolationLock.AcquireAsync(); // lock order: Settings (held by the class), then Isolation
+        var foreign = await PersonaTenant.CreateIsolationAsync();
         var foreignProject = await NewProjectAsync(foreign.TenantId, foreign.Users["Admin"]);
         var created = await CreateAsync(maker, null, ("list_vendors", "/vendors"), ("get_vendor", "/vendors/{id}"));
 

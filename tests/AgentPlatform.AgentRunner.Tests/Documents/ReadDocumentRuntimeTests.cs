@@ -9,6 +9,7 @@
 // page flagged hasText:false, a large result stored as an artifact with the document facts in the summary, argument validation and the tenant never coming
 // from arguments, every failure code and its tool.run category, the document facts surviving the tool.run envelope, the agent tool path, promotion of a tool
 // with no credential, the catalog registration gate (Available only when the Runner registers the runtime), and that logs hold no document content.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -87,11 +88,28 @@ public sealed class ReadDocumentRuntimeTests
     private const string ProjectKey = "sk-test-document-project-0123456789";
     private const string DefaultKey = "sk-test-document-default-0123456789";
 
-    private sealed record DocumentWorld(DefinitionRig Rig, Guid ToolId, Guid ToolVersionId, ToolVersionDefinition Tool) : IAsyncDisposable
+    private sealed record DocumentWorld(DefinitionRig Rig, Guid ToolId, Guid ToolVersionId, ToolVersionDefinition Tool, SqlTestSupport.RowSet? Hold = null) : IAsyncDisposable
     {
         public ReadDocumentRuntime Runtime => Rig.Provider.GetRequiredService<ReadDocumentRuntime>();
 
-        public ValueTask DisposeAsync() => Rig.DisposeAsync();
+        /// <summary>Disposes the rig and, for a world that holds the Test Settings lock, removes the provider keys the test set and releases the lock.</summary>
+        /// <returns>A task that completes when everything is released.</returns>
+        /// <remarks>Steps: 1. Dispose the rig. 2. When a lock is held: delete the tenant's provider keys, then dispose the row set (purges rows, resets and releases the tenant).</remarks>
+        public async ValueTask DisposeAsync()
+        {
+            await Rig.DisposeAsync();
+            if (Hold is not null)
+            {
+                try
+                {
+                    await ClearProviderKeysAsync(Rig.World.TenantId);
+                }
+                finally
+                {
+                    await Hold.DisposeAsync();
+                }
+            }
+        }
 
         public Task<ReadDocumentOutcome> ReadAsync(string argumentsJson, Guid? runId = null, Guid? tenantId = null) =>
             Runtime.ReadAsync(new ReadDocumentCall(tenantId ?? Rig.World.TenantId, runId ?? Rig.RunId, "node1", ToolVersionId, argumentsJson), default);
@@ -131,7 +149,7 @@ public sealed class ReadDocumentRuntimeTests
     internal static async Task<(Guid ToolId, Guid VersionId, ToolVersionDefinition Tool)> CreateDocumentToolAsync(World world, IServiceProvider provider, string connectorType = "Documents", string? name = null)
     {
         var schema = provider.GetRequiredService<IConnectorDefinitionSource>().GetDefinitions().Single(d => d.ConnectorType == "Documents").Operations.Single().InputSchemaJson;
-        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, name ?? "read_pdf_" + Guid.NewGuid().ToString("N")[..8], "Reads a PDF document."), default);
+        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, name ?? FixedTestData.UniqueName("read-pdf"), "Reads a PDF document."), default);
         var versionId = await world.Author.Tools.SaveDraftVersionAsync(
             toolId, new ToolDraft(connectorType, "{}", schema, ToolSideEffect.ReadOnly, null, null, "read_document", null), default);
         var rowVersion = (await world.Approver.ToolReader.GetVersionsAsync(world.TenantId, new[] { versionId }, default)).Single().RowVersion;
@@ -140,12 +158,32 @@ public sealed class ReadDocumentRuntimeTests
         return (toolId, versionId, tool);
     }
 
-    private static async Task<DocumentWorld> CreateAsync(Dictionary<string, string?>? configure = null, Action<IServiceCollection>? replace = null)
+    /// <summary>Builds the document world: the rig, the Documents catalog entry and one published Documents tool.</summary>
+    /// <param name="configure">Extra configuration for the container.</param>
+    /// <param name="replace">A hook to override registrations.</param>
+    /// <param name="lockSettings">True for a test that sets provider keys: the world then lives in Test Settings under its lock (a tenant-wide key cannot be shared in Test Main).</param>
+    /// <returns>The document world; dispose it to release everything.</returns>
+    /// <remarks>Steps: 1. Optionally take the Test Settings lock and build its world. 2. Build the rig in that world. 3. Register the catalog and publish the tool. 4. On failure release the lock.</remarks>
+    private static async Task<DocumentWorld> CreateAsync(Dictionary<string, string?>? configure = null, Action<IServiceCollection>? replace = null, bool lockSettings = false)
     {
-        var rig = await DefinitionRig.CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"), configure: configure, replace: replace);
-        await RegisterDocumentsCatalogAsync(rig.Provider);
-        var (toolId, versionId, tool) = await CreateDocumentToolAsync(rig.World, rig.Provider);
-        return new DocumentWorld(rig, toolId, versionId, tool);
+        var held = lockSettings ? await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestSettings) : null;
+        try
+        {
+            var world = held is null ? null : await CreateLockedWorldAsync(held);
+            var rig = await DefinitionRig.CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", "{}"), configure: configure, replace: replace, existingWorld: world);
+            await RegisterDocumentsCatalogAsync(rig.Provider);
+            var (toolId, versionId, tool) = await CreateDocumentToolAsync(rig.World, rig.Provider);
+            return new DocumentWorld(rig, toolId, versionId, tool, held);
+        }
+        catch
+        {
+            if (held is not null)
+            {
+                await held.DisposeAsync();
+            }
+
+            throw;
+        }
     }
 
     private static async Task<Guid> StoreAsync(DefinitionRig rig, byte[] bytes, Guid? runId = null, Guid? projectId = null, Guid? tenantId = null)
@@ -284,7 +322,7 @@ public sealed class ReadDocumentRuntimeTests
         var pdf = InvoicePdf();
         var (_, otherRun) = await SeedRunAsync(rig.World, rig.ProjectId);
         var sameProjectOtherRun = await StoreAsync(rig, pdf, runId: otherRun);
-        var foreign = await CreateWorldAsync();
+        var foreign = await CreateForeignWorldAsync();
         var (foreignProject, foreignRun) = await SeedRunAsync(foreign, null);
         var foreignArtifact = await StoreAsync(rig, pdf, runId: foreignRun, projectId: foreignProject, tenantId: foreign.TenantId);
         var (otherProject, otherProjectRun) = await SeedRunAsync(rig.World, null);
@@ -331,7 +369,7 @@ public sealed class ReadDocumentRuntimeTests
     {
         await using var world = await CreateAsync();
         var id = await StoreAsync(world.Rig, InvoicePdf());
-        var foreign = await CreateWorldAsync();
+        var foreign = await CreateForeignWorldAsync();
 
         foreach (var bad in new[]
         {
@@ -703,7 +741,7 @@ public sealed class ReadDocumentRuntimeTests
             ["LlmGateway:Anthropic:BaseAddress"] = stub.BaseAddress.ToString(),
             ["LlmRouting:ModelAliases:standard:0:ProviderId"] = "anthropic",
             ["LlmRouting:ModelAliases:standard:0:ModelId"] = "claude-sonnet-5-5",
-        });
+        }, lockSettings: true);
         toolName = world.Tool.ToolName;
         artifactText = (await StoreAsync(world.Rig, InvoicePdf())).ToString();
         await using (var scope = world.Rig.Provider.CreateAsyncScope())
@@ -760,7 +798,7 @@ public sealed class ReadDocumentRuntimeTests
             ["LlmGateway:Anthropic:BaseAddress"] = stub.BaseAddress.ToString(),
             ["LlmRouting:ModelAliases:standard:0:ProviderId"] = "anthropic",
             ["LlmRouting:ModelAliases:standard:0:ModelId"] = "claude-sonnet-5-5",
-        });
+        }, lockSettings: true);
         toolName = world.Tool.ToolName;
         artifactText = (await StoreAsync(world.Rig, TestPdfBuilder.Build(Enumerable.Range(1, 60).Select(i => TestPdfBuilder.TextPage("Page " + i + " PAGE-MARK-" + i)).ToList()))).ToString();
         await using (var scope = world.Rig.Provider.CreateAsyncScope())
@@ -868,7 +906,7 @@ public sealed class ReadDocumentRuntimeTests
         // One person with both permissions (what the Admin and Project Owner roles hold): the Author persona alone cannot publish, the Approver alone cannot create.
         var publisher = AgentInvokeTestSupport.ActAs(world.Rig.World.TenantId, world.Rig.World.Author.UserId, AgentInvokeTestSupport.AuthorCodes.Append("tools.publish").ToArray());
         var schema = world.Rig.Provider.GetRequiredService<IConnectorDefinitionSource>().GetDefinitions().Single(d => d.ConnectorType == "Documents").Operations.Single().InputSchemaJson;
-        var toolId = await publisher.Tools.CreateToolAsync(new CreateToolRequest(null, "own_pdf_" + Guid.NewGuid().ToString("N")[..8], "Reads a PDF document."), default);
+        var toolId = await publisher.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("own-pdf"), "Reads a PDF document."), default);
         var versionId = await publisher.Tools.SaveDraftVersionAsync(toolId, new ToolDraft("Documents", "{}", schema, ToolSideEffect.ReadOnly, null, null, "read_document", null), default);
         var rowVersion = (await publisher.ToolReader.GetVersionsAsync(world.Rig.World.TenantId, new[] { versionId }, default)).Single().RowVersion;
 
@@ -890,7 +928,7 @@ public sealed class ReadDocumentRuntimeTests
     {
         await using var world = await CreateAsync();
         var w = world.Rig.World;
-        var registry = new RegistryPromotionKit(w.TenantId);
+        var registry = new RegistryPromotionKit(w.TenantId, w.Held);
         await using var _ = registry;
 
         var (workflowId, versionId) = await registry.SaveToolRunWorkflowAsync(w.Author.UserId, new Dictionary<string, string> { ["ToolId"] = world.ToolId.ToString(), ["ToolVersionId"] = world.ToolVersionId.ToString() });

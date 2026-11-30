@@ -52,12 +52,17 @@ public sealed class RunStatusRepairIntegrationTests : IAsyncLifetime
     private TaskHubClient _client = null!;
     private DurableTaskWorkflowRunDispatcher _engine = null!;
     private Guid _versionId;
+    private TestSupport.IsolationLock _lock = null!;
 
-    /// <summary>Starts the private task hub and its scripted worker, and seeds a tenant and a workflow version.</summary>
+    /// <summary>
+    /// Takes the fixed Test Settings tenant (its runs sit Running or Queued on purpose, which the shared-tenant janitor would cancel, and the repair counts stuck
+    /// rows), then starts the private task hub and its scripted worker, and seeds a workflow version.
+    /// </summary>
     public async Task InitializeAsync()
     {
         _root = TestSupport.BuildServiceProvider();
-        (_tenantId, _userId) = await TestSupport.CreateTestTenantAsync();
+        _lock = await TestSupport.IsolationLock.AcquireAsync(FixedTestData.TestSettings);
+        (_tenantId, _userId) = (FixedTestData.TestSettings, FixedTestData.Users.SettingsAuthor);
 
         var schema = "rs" + Guid.NewGuid().ToString("N")[..10];
         _service = new SqlOrchestrationService(new SqlOrchestrationServiceSettings(TestSupport.ConnectionString, schema, schema));
@@ -124,6 +129,7 @@ public sealed class RunStatusRepairIntegrationTests : IAsyncLifetime
         }
 
         await _root.DisposeAsync();
+        await _lock.DisposeAsync();
     }
 
     private static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)

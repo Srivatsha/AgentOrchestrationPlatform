@@ -105,6 +105,9 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <!-- Queue step 16: the fixed test tenants, users and service accounts (tests no longer insert their own); FixedTestData.sql is the embedded seed. -->
+    <Compile Include="..\Shared\FixedTestData.cs" Link="TestSupport\FixedTestData.cs" />
+    <EmbeddedResource Include="..\Shared\FixedTestData.sql" LogicalName="FixedTestData.sql" />
     <Compile Include="..\Shared\SendEmailSeed.cs" Link="TestSupport\SendEmailSeed.cs" />
     <!-- build-send-email-step: the in-process fake SMTP listener (62xx) of the EmailIntake tests, linked so the send step runs end to end under the real DTF here too. -->
     <Compile Include="..\AgentPlatform.EmailIntake.Tests\TestSupport\FakeSmtpServer.cs" Link="TestSupport\FakeSmtpServer.cs" />

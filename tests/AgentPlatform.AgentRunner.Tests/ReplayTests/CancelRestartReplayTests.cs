@@ -29,17 +29,33 @@ using Xunit;
 
 /// <summary>Restart-during-cancel proofs under real DTF and a real Worker process.</summary>
 [Collection(CredentialBrokerCollection.Name)]
-public sealed class CancelRestartReplayTests
+public sealed class CancelRestartReplayTests : IAsyncLifetime
 {
     private readonly CredentialBrokerProcessFixture _credentialBroker;
+    private SqlTestSupport.RowSet? _rows; // holds the Test Isolation lock for the test (see SeedAsync): scope "invoke" and Approver users must be tenant-exclusive
+
+    /// <summary>Nothing to prepare: the rows are made by each test and removed in <see cref="DisposeAsync"/> (xunit calls IAsyncLifetime, not IAsyncDisposable, on a test class).</summary>
+    /// <returns>A completed task.</returns>
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    /// <summary>Removes the workflow, run and approval task rows this test seeded in the fixed Test Isolation tenant and releases its lock (queue step 16).</summary>
+    /// <returns>A task that completes when removal was attempted.</returns>
+    public async Task DisposeAsync()
+    {
+        if (_rows is not null)
+        {
+            await _rows.DisposeAsync();
+        }
+    }
 
     /// <summary>Creates the test class with the collection-shared Credential Broker (the Worker needs an address for it; this graph never uses it).</summary>
     public CancelRestartReplayTests(CredentialBrokerProcessFixture credentialBroker) => _credentialBroker = credentialBroker;
 
-    private static async Task<(Guid RunId, Guid TenantId, Guid WorkflowVersionId)> SeedAsync()
+    private async Task<(Guid RunId, Guid TenantId, Guid WorkflowVersionId)> SeedAsync()
     {
+        _rows = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestIsolation);
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var tenantId = await SqlTestSupport.SeedTenantAsync(connection, $"agentrunner-cancelrestart-{Guid.NewGuid():N}");
+        var tenantId = FixedTestData.TestIsolation;
         await SqlTestSupport.SeedTenantQuotaAsync(connection, tenantId);
 
         var graphJson = SqlTestSupport.BuildGraphDocumentJson(
@@ -55,9 +71,9 @@ public sealed class CancelRestartReplayTests
             },
             new[] { new SqlTestSupport.GraphEdgeSeed("e-approval-completed", "HumanApproval", "Completed", "Always") });
 
-        var workflowVersionId = await SqlTestSupport.SeedWorkflowVersionAsync(connection, tenantId, $"agentrunner-cancelrestart-workflow-{Guid.NewGuid():N}", graphJson);
+        var workflowVersionId = await SqlTestSupport.SeedWorkflowVersionAsync(connection, tenantId, $"agentrunner-cancelrestart-workflow-{Guid.NewGuid():N}", graphJson, _rows);
         var runId = Guid.NewGuid();
-        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, workflowVersionId);
+        await SqlTestSupport.SeedRunHistoryAsync(connection, runId, tenantId, workflowVersionId, _rows);
         return (runId, tenantId, workflowVersionId);
     }
 
@@ -123,7 +139,7 @@ public sealed class CancelRestartReplayTests
             finalState.OrchestrationStatus == DurableTask.Core.OrchestrationStatus.Completed,
             $"Expected Completed but got {finalState.OrchestrationStatus}: {finalState.Output}\n{string.Join('\n', worker.RecentLogLines)}");
         var output = JsonSerializer.Deserialize<WorkflowRunOutput>(finalState.Output, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
-        Assert.True(output.Cancelled);
+        Assert.True(output.Cancelled, $"The run did not end Cancelled. Output: {finalState.Output}\n{string.Join('\n', worker.RecentLogLines)}");
         // The reason is RunEndClassifier.CancellationRequested; "RunCancelRequested" is the name of the EVENT that triggers it.
         Assert.Equal(RunEndClassifier.CancellationRequested, output.CancelReason);
         Assert.Equal("CancellationRequested", output.CancelReason);

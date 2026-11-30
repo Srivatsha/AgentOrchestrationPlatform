@@ -24,11 +24,12 @@ public sealed class ConnectorToolArtifactSqlTests
     private sealed record ToolArrange(ConnectorFixture F, Guid DefinitionId, Guid VersionId, Guid ConnectionId, Guid ToolId);
 
     /// <summary>Builds a <see cref="ToolArrange"/> after making sure the 'definition' operation exists.</summary>
+    /// <param name="inTenant">The fixed tenant: null for Test Main, or the held Test Settings tenant for the second arrangement of a cross-tenant test.</param>
     /// <returns>The arranged ids.</returns>
-    private static async Task<ToolArrange> ArrangeAsync()
+    private static async Task<ToolArrange> ArrangeAsync(Guid? inTenant = null)
     {
         await EnsureDefinitionOperationAsync();
-        var f = await NewFixtureAsync();
+        var f = await NewFixtureAsync(inTenant);
         var (d, v) = await PublishedDefinitionAsync(f);
         var c = await NewConnectionAsync(f.TenantId, d, f.Maker);
         var t = await NewToolAsync(f.TenantId);
@@ -95,8 +96,9 @@ public sealed class ConnectorToolArtifactSqlTests
     [Fact]
     public async Task C24_CrossTenantPin_IsRefused()
     {
+        await using var secondTenant = await HoldSecondTenantAsync();
         var a = await ArrangeAsync();
-        var b = await ArrangeAsync();
+        var b = await ArrangeAsync(FixedTestData.TestSettings);
 
         var foreignVersion = await Assert.ThrowsAsync<SqlException>(() => InsertToolVersionAsync(a.ToolId, a.F.Maker, b.VersionId, a.ConnectionId, "list_items", "definition"));
         Assert.Contains(foreignVersion.Number, new[] { 50371, 50372 });
@@ -232,7 +234,7 @@ public sealed class ConnectorToolArtifactSqlTests
 
     // ---------------------------------------------------------------------------------------------------- artifacts
 
-    /// <summary>Creates a tenant, a project, a run and a Pending artifact.</summary>
+    /// <summary>Takes the fixed Test Main tenant and creates a project, a run and a Pending artifact (removed by id when the test process ends).</summary>
     private static async Task<(ConnectorFixture F, Guid ProjectId, Guid RunId, Guid ArtifactId)> ArtifactArrangeAsync()
     {
         var f = await NewFixtureAsync();
@@ -290,7 +292,8 @@ public sealed class ConnectorToolArtifactSqlTests
     public async Task C39_ArtifactMustMatchTenantOfRunProjectAndTool()
     {
         var a = await NewFixtureAsync();
-        var b = await NewFixtureAsync();
+        await using var secondTenant = await HoldSecondTenantAsync();
+        var b = await NewFixtureAsync(FixedTestData.TestSettings);
         var runA = await NewRunAsync(a.TenantId, a.Maker);
         var runB = await NewRunAsync(b.TenantId, b.Maker);
         var projectA = await CreateProjectAsync(a.TenantId, a.Maker);
@@ -344,7 +347,9 @@ public sealed class ConnectorToolArtifactSqlTests
     [Fact]
     public async Task C50_RetentionDaysCheckAndOneRowPerTenant()
     {
-        var f = await NewFixtureAsync();
+        // One settings row per tenant is whole-tenant state, so the test holds Test Settings and Test Isolation (the purge at release removes the rows it commits).
+        await using var hold = await TestTenantHold.AcquireAsync(withOther: true);
+        var f = await NewFixtureAsync(FixedTestData.TestSettings);
         const string insert = "INSERT INTO artifacts.TenantArtifactSettings (TenantId, RetentionDays) VALUES (@T, @D);";
         Assert.Equal(547, (await FailsAsync(insert, ("@T", f.TenantId), ("@D", 0))).Number);
         Assert.Equal(547, (await FailsAsync(insert, ("@T", f.TenantId), ("@D", 366))).Number);
@@ -352,7 +357,7 @@ public sealed class ConnectorToolArtifactSqlTests
         Assert.Equal(2627, (await FailsAsync(insert, ("@T", f.TenantId), ("@D", 30))).Number);
         await ExecAsync("UPDATE artifacts.TenantArtifactSettings SET RetentionDays = 365 WHERE TenantId = @T;", ("@T", f.TenantId));
 
-        var other = await NewFixtureAsync();
+        var other = await NewFixtureAsync(FixedTestData.TestIsolation);
         await ExecAsync(insert, ("@T", other.TenantId), ("@D", 365));
     }
 
@@ -368,7 +373,7 @@ public sealed class ConnectorToolArtifactSqlTests
         }
 
         Assert.Equal(547, (await FailsAsync(insert, ("@A", id), ("@T", f.TenantId), ("@U", f.Maker), ("@O", "Whatever"))).Number);
-        var other = await NewFixtureAsync();
+        var other = await NewFixtureAsync(FixedTestData.AcmeCorp);
         Assert.Equal(547, (await FailsAsync(insert, ("@A", id), ("@T", other.TenantId), ("@U", other.Maker), ("@O", "Granted"))).Number);
         Assert.Equal(3, await ScalarAsync("SELECT COUNT(*) FROM artifacts.ArtifactAccessLog WHERE ArtifactId = @A;", ("@A", id)));
     }

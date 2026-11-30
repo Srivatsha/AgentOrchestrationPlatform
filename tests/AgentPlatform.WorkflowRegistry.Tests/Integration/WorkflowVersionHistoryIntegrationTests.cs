@@ -28,16 +28,14 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
     private Guid _workflowId;
     private Guid _secondUserId;
 
-    /// <summary>Creates a fresh workflow and a second real user.</summary>
+    /// <summary>Creates a fresh workflow; the second user is the fixed Test Main Checker (nothing is inserted).</summary>
     public async Task InitializeAsync()
     {
         _workflowId = Guid.NewGuid();
-        _secondUserId = Guid.NewGuid();
+        await FixedTestData.EnsureAsync();
+        _secondUserId = FixedTestData.Users.MainChecker;
 
         await using var context = TestSupport.BuildContext();
-        await context.Database.ExecuteSqlInterpolatedAsync($@"
-            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
-            VALUES ({_secondUserId}, {$"vh-{_secondUserId:N}@agentplatform.local"}, {$"vh-idp|{_secondUserId:N}"}, 'VH Reviewer', SYSUTCDATETIME())");
 
         context.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
         {
@@ -61,8 +59,6 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
 
         context.WorkflowDefinitions.RemoveRange(context.WorkflowDefinitions.Where(d => d.WorkflowId == _workflowId));
         await context.SaveChangesAsync();
-
-        await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Users WHERE UserId = {_secondUserId}");
     }
 
     /// <summary>A minimal graph whose tag makes each version's content distinct.</summary>
@@ -199,7 +195,7 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
         Assert.Equal(new[] { 2, 1 }, list.Select(v => v.VersionNumber));
         Assert.True(list[0].IsHead);
         Assert.False(list[1].IsHead);
-        Assert.Equal("VH Reviewer", list[0].AuthorDisplayName);
+        Assert.Equal("Test Main Checker", list[0].AuthorDisplayName);
         Assert.False(string.IsNullOrWhiteSpace(list[1].AuthorDisplayName));
         Assert.All(list, v => Assert.Equal("Draft", v.Status));
     }
@@ -370,7 +366,7 @@ public class WorkflowVersionHistoryIntegrationTests : IAsyncLifetime
         Assert.Equal("Promote", overview.History[0].Action);
         Assert.Equal(1, overview.History[0].FromVersionNumber);
         Assert.Equal(2, overview.History[0].ToVersionNumber);
-        Assert.Equal("VH Reviewer", overview.History[0].PerformedByDisplayName);
+        Assert.Equal("Test Main Checker", overview.History[0].PerformedByDisplayName);
     }
 
     /// <summary>A rollback shows up in the overview and moves the live pointer back.</summary>

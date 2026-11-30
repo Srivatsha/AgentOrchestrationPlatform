@@ -56,20 +56,23 @@ public sealed class ConcurrentResolveIntegrationTests : IAsyncLifetime
     private Guid _workflowVersionId;
     private Guid _approverUserId;
 
-    /// <summary>Seeds one real tenant/workflow-version/user (with the "Approver" role) shared by every trial - only the ApprovalTasks/RunHistory rows are re-seeded per trial.</summary>
+    private IAsyncDisposable _hold = null!;
+
+    /// <summary>Holds Test Settings and seeds one workflow version and one fixed user (with the "Approver" persona) shared by every trial - only the ApprovalTasks/RunHistory rows are re-seeded per trial.</summary>
     public async Task InitializeAsync()
     {
+        _hold = await TestSupport.HoldTenantsAsync();
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
 
-        _tenantId = await TestSupport.SeedTenantAsync(connection, $"ApprovalsHitl IT ConcurrentResolve {Guid.NewGuid():N}");
+        _tenantId = await TestSupport.SeedTenantAsync(connection, "ConcurrentResolve");
         _workflowVersionId = await TestSupport.SeedWorkflowVersionAsync(connection, _tenantId, $"ApprovalsHitl IT Workflow {Guid.NewGuid():N}");
         _approverUserId = await TestSupport.SeedUserAsync(connection, _tenantId, "Concurrent Resolve Approver");
         await TestSupport.GrantRoleAsync(connection, _tenantId, _approverUserId, "Approver");
     }
 
-    /// <inheritdoc />
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the tenant hold, which purges the rows the trials made.</summary>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
 
     /// <summary>
     /// Runs <see cref="NumTrials"/> independent trials, each racing two real, concurrent

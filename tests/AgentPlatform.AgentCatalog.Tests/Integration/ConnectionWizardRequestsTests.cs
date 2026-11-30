@@ -22,13 +22,13 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectionWizardSuppor
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Sample request: the request side.</summary>
-public sealed class SampleRequestTests
+public sealed class SampleRequestTests : SettingsTenantTests
 {
     private const string Base = "https://api.example.test/v1";
 
     private static async Task<(WizardActor Maker, WizardSaveResult Saved)> DraftAsync()
     {
-        var (_, maker, _) = await NewTenantAsync();
+        var (_, maker, _) = await NewTenantAsync(HeldTenant);
         return (maker, await maker.Wizard.SaveDraftAsync(Save(), default));
     }
 
@@ -125,7 +125,7 @@ public sealed class SampleRequestTests
     public async Task OtherKinds_AndForeignConnections()
     {
         var (maker, saved) = await DraftAsync();
-        var (_, other, _) = await NewTenantAsync();
+        var (_, other, _) = await NewTenantAsync(FixedTestData.AcmeCorp);
 
         var kind = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Connections.RequestConnectionTestAsync(saved.ConnectionId, new ConnectionTestRequest(null, "whatever", null, null, Base), default));
 
@@ -135,7 +135,7 @@ public sealed class SampleRequestTests
 }
 
 /// <summary>Import by URL: the request side (the Platform API never fetches).</summary>
-public sealed class SpecImportRequestTests
+public sealed class SpecImportRequestTests : SettingsTenantTests
 {
     private const string Url = "https://api.example.test/openapi.json";
 
@@ -145,7 +145,7 @@ public sealed class SpecImportRequestTests
     [Fact]
     public async Task Request_QueuesAPendingJob_AndAuditsTheHostOnly()
     {
-        var (_, maker, _) = await NewTenantAsync();
+        var (_, maker, _) = await NewTenantAsync(HeldTenant);
 
         var job = await maker.Imports.RequestAsync(Request(Url + "?version=2"), default);
 
@@ -168,7 +168,7 @@ public sealed class SpecImportRequestTests
     [InlineData("soap", Url, "IMPORT_FORMAT_INVALID")]
     public async Task BadRequests_AreRefused_AndAudited(string format, string url, string code)
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
 
         var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Imports.RequestAsync(Request(url, format), default));
 
@@ -182,7 +182,7 @@ public sealed class SpecImportRequestTests
     [Fact]
     public async Task Limits_OneOpen_AndTenPerTenMinutes()
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
         var first = await maker.Imports.RequestAsync(Request(), default);
 
         var open = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Imports.RequestAsync(Request(), default));
@@ -204,16 +204,16 @@ public sealed class SpecImportRequestTests
     [Fact]
     public async Task Job_IsPrivateToItsRequester()
     {
-        var (_, maker, checker) = await NewTenantAsync();
-        var (_, stranger, _) = await NewTenantAsync();
+        var (_, maker, checker) = await NewTenantAsync(HeldTenant);
+        var (_, stranger, _) = await NewTenantAsync(FixedTestData.AcmeCorp);
         var job = await maker.Imports.RequestAsync(Request(), default);
 
         Assert.Equal(job.JobId, (await maker.Imports.GetAsync(job.JobId, default)).JobId);
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => checker.Imports.GetAsync(job.JobId, default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => stranger.Imports.GetAsync(job.JobId, default));
-        var notReady = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Imports.AcceptAsync(job.JobId, new ImportTarget(null, "k" + Guid.NewGuid().ToString("N")[..8], null, null, null), default));
+        var notReady = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Imports.AcceptAsync(job.JobId, new ImportTarget(null, FixedTestData.UniqueName("k"), null, null, null), default));
         Assert.Equal("IMPORT_NOT_READY", notReady.Code);
-        var viewer = ActAsWizard(maker.TenantId, await CreateUserAsync(), new[] { "agents.view" });
+        var viewer = ActAsWizard(maker.TenantId, UserFor(maker.TenantId, 6), new[] { "agents.view" });
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Imports.RequestAsync(Request(), default));
     }
 
@@ -221,7 +221,7 @@ public sealed class SpecImportRequestTests
     [Fact]
     public async Task AuditDown_QueuesNothing()
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
         maker.Audit.FailRequired = true;
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => maker.Imports.RequestAsync(Request(), default));
@@ -231,12 +231,12 @@ public sealed class SpecImportRequestTests
 }
 
 /// <summary>Draft tools from a connection's operations.</summary>
-public sealed class ConnectionDraftToolTests
+public sealed class ConnectionDraftToolTests : SettingsTenantTests
 {
     private static async Task<(Guid TenantId, WizardActor Maker, WizardActor Checker, WizardSaveResult Saved)> ApprovedAsync(string? scope = "invoke")
     {
         await ConnectorFrameworkSupport.EnsureDefinitionOperationAsync();
-        var (tenant, maker, checker) = await NewTenantAsync();
+        var (tenant, maker, checker) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(scope: scope, operations: new[] { Operation("list_vendors", "/vendors"), Operation("get_vendor", "/vendors/{id}") }), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
@@ -249,7 +249,7 @@ public sealed class ConnectionDraftToolTests
     public async Task BeforeApproval_409()
     {
         await ConnectorFrameworkSupport.EnsureDefinitionOperationAsync();
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
         var before = await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenant));
 
@@ -303,12 +303,12 @@ public sealed class ConnectionDraftToolTests
     public async Task Refusals()
     {
         var (tenant, maker, _, saved) = await ApprovedAsync();
-        var (otherTenant, other, _) = await NewTenantAsync();
+        var (otherTenant, other, _) = await NewTenantAsync(FixedTestData.AcmeCorp);
         var foreignProject = await CreateProjectAsync(otherTenant, other.UserId);
         var before = await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenant));
 
         var unknown = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Tools.GenerateAsync(saved.ConnectionId, new DraftToolsRequest(null, new[] { "no_such_op" }), default));
-        var viewer = ActAsWizard(tenant, await CreateUserAsync(), new[] { "agents.view", "connectors.manage" });
+        var viewer = ActAsWizard(tenant, UserFor(tenant, 6), new[] { "agents.view", "connectors.manage" });
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Tools.GenerateAsync(saved.ConnectionId, new DraftToolsRequest(null, null), default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => other.Tools.GenerateAsync(saved.ConnectionId, new DraftToolsRequest(null, null), default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => maker.Tools.GenerateAsync(saved.ConnectionId, new DraftToolsRequest(foreignProject, new[] { "list_vendors" }), default));
@@ -319,16 +319,16 @@ public sealed class ConnectionDraftToolTests
 }
 
 /// <summary>W20: legacy definition-based connections and tools keep working.</summary>
-public sealed class LegacyConnectionCompatibilityTests
+public sealed class LegacyConnectionCompatibilityTests : SettingsTenantTests
 {
     /// <summary>W20: a definition published and a connection activated through the OLD routes by a second person (the author cannot), a pinned tool saved and published: the contributor and submission machinery of the wizard does not get in the way.</summary>
     [Fact]
     public async Task OldRoutes_ActivateAndTheToolPublishes()
     {
         await ConnectorFrameworkSupport.EnsureDefinitionOperationAsync();
-        var (tenant, maker, checker) = await ConnectorServiceSupport.NewTenantAsync();
+        var (tenant, maker, checker) = await ConnectorServiceSupport.NewTenantAsync(HeldTenant);
         var (definitionId, versionId) = await ConnectorServiceSupport.PublishedDefinitionAsync(maker, checker);
-        var created = await maker.Connections.CreateAsync(definitionId, "legacy-" + Guid.NewGuid().ToString("N")[..8], "d", ConnectorServiceSupport.Revision("invoke"), default);
+        var created = await maker.Connections.CreateAsync(definitionId, FixedTestData.UniqueName("legacy"), "d", ConnectorServiceSupport.Revision("invoke"), default);
         var draft = await checker.Connections.GetRevisionAsync(created.RevisionId, default);
 
         var authorWithPublish = ConnectorServiceSupport.ActAsConnector(tenant, maker.UserId, ConnectorServiceSupport.ConnectorAdminCodes);
@@ -338,9 +338,9 @@ public sealed class LegacyConnectionCompatibilityTests
         var detail = await checker.Connections.GetAsync(created.ConnectionId, default);
         Assert.Equal(created.RevisionId, detail.Connection.ActiveRevisionId);
         Assert.False(detail.Connection.DefinitionOwned);
-        var author = ActAs(tenant, await CreateUserAsync(), AuthorCodes);
-        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
-        var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, "legacy_" + Guid.NewGuid().ToString("N")[..8], "Reads users."), default);
+        var author = ActAs(tenant, UserFor(tenant, 6), AuthorCodes);
+        var approver = ActAs(tenant, UserFor(tenant, 7), ApproverCodes);
+        var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("legacy"), "Reads users."), default);
         var toolVersion = await author.Tools.SaveDraftVersionAsync(toolId, new ToolDraft("HttpApi", "{}", "{}", ToolSideEffect.ReadOnly, null, null, null, new DefinitionPin(versionId, created.ConnectionId, "get_user", null)), default);
         var row = (await author.ToolReader.GetVersionsAsync(tenant, new[] { toolVersion }, default)).Single();
         await approver.Tools.PublishVersionAsync(toolVersion, row.RowVersion, default);
@@ -351,7 +351,7 @@ public sealed class LegacyConnectionCompatibilityTests
     [Fact]
     public async Task LegacyDefinitionPublish_AndSecondRevision_StillWork()
     {
-        var (_, maker, checker) = await ConnectorServiceSupport.NewTenantAsync();
+        var (_, maker, checker) = await ConnectorServiceSupport.NewTenantAsync(HeldTenant);
         var (definitionId, _) = await ConnectorServiceSupport.PublishedDefinitionAsync(maker, checker);
         var (connectionId, firstRevision) = await ConnectorServiceSupport.ActiveConnectionAsync(maker, checker, definitionId, "invoke");
 

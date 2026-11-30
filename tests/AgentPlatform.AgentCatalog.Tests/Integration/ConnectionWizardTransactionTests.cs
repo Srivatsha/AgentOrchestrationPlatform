@@ -16,13 +16,13 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectionWizardSuppor
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>The wizard's one-transaction save.</summary>
-public sealed class ConnectionWizardTransactionTests
+public sealed class ConnectionWizardTransactionTests : SettingsTenantTests
 {
     /// <summary>W17: one save creates definition, Draft version and Draft revision together; the definition is owned by the connection; the manifest holds the ticked operations and the connection is not usable.</summary>
     [Fact]
     public async Task CreatesDefinitionVersionRevisionTogether()
     {
-        var (tenant, maker, _) = await NewTenantAsync();
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
         var request = Save(operations: new[] { Operation("list_vendors", "/vendors"), Operation("get_vendor", "/vendors/{id}") }, scope: "invoke");
 
         var saved = await maker.Wizard.SaveDraftAsync(request, default);
@@ -45,8 +45,8 @@ public sealed class ConnectionWizardTransactionTests
     [Fact]
     public async Task FailureLeavesNothing()
     {
-        var (tenant, maker, _) = await NewTenantAsync();
-        var name = "dup-" + Guid.NewGuid().ToString("N")[..8];
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
+        var name = FixedTestData.UniqueName("dup");
         await maker.Wizard.SaveDraftAsync(Save(name), default);
         Assert.Equal(1, await DefinitionCountAsync(tenant, name));
         var versionsBefore = await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectorDefinitionVersions WHERE TenantId = @T;", ("@T", tenant));
@@ -62,8 +62,8 @@ public sealed class ConnectionWizardTransactionTests
     [Fact]
     public async Task InvalidContent_WritesNothing()
     {
-        var (tenant, maker, _) = await NewTenantAsync();
-        var name = "bad-" + Guid.NewGuid().ToString("N")[..8];
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
+        var name = FixedTestData.UniqueName("bad");
 
         var url = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Wizard.SaveDraftAsync(Save(name, baseUrl: "https://169.254.169.254/v1"), default));
         var write = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Wizard.SaveDraftAsync(Save(name, operations: new[] { Operation("post_it", "/x", "POST") }), default));
@@ -77,10 +77,10 @@ public sealed class ConnectionWizardTransactionTests
     [Fact]
     public async Task LegacyDefinition_NotOwned_409()
     {
-        var (tenant, maker, checker) = await NewTenantAsync();
-        var created = await maker.Definitions.CreateAsync(new AgentPlatform.AgentCatalog.Application.Connectors.NewDefinition("legacy" + Guid.NewGuid().ToString("N")[..10], "HttpApi", "generic", "Legacy", "d", "http"), AgentPlatform.AgentCatalog.Tests.Integration.ConnectorServiceSupport.Manifest(), default);
+        var (tenant, maker, checker) = await NewTenantAsync(HeldTenant);
+        var created = await maker.Definitions.CreateAsync(new AgentPlatform.AgentCatalog.Application.Connectors.NewDefinition(FixedTestData.UniqueName("legacy"), "HttpApi", "generic", "Legacy", "d", "http"), AgentPlatform.AgentCatalog.Tests.Integration.ConnectorServiceSupport.Manifest(), default);
         await checker.Definitions.PublishAsync(created.DefinitionVersionId, (await checker.Definitions.GetVersionAsync(created.DefinitionVersionId, default)).RowVersion, default);
-        var legacy = await maker.Connections.CreateAsync(created.DefinitionId, "legacy-conn-" + Guid.NewGuid().ToString("N")[..6], "d", AgentPlatform.AgentCatalog.Tests.Integration.ConnectorServiceSupport.Revision(), default);
+        var legacy = await maker.Connections.CreateAsync(created.DefinitionId, FixedTestData.UniqueName("legacy-conn"), "d", AgentPlatform.AgentCatalog.Tests.Integration.ConnectorServiceSupport.Revision(), default);
         var versionsBefore = await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectorDefinitionVersions WHERE DefinitionId = @D;", ("@D", created.DefinitionId));
 
         var refused = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Wizard.SaveDraftAsync(Save("renamed-legacy", legacy.ConnectionId), default));
@@ -101,8 +101,8 @@ public sealed class ConnectionWizardTransactionTests
     [InlineData("no-such-type")]
     public async Task UnregisteredEngine_Refused(string typeKey)
     {
-        var (tenant, maker, _) = await NewTenantAsync();
-        var name = "soon-" + Guid.NewGuid().ToString("N")[..8];
+        var (tenant, maker, _) = await NewTenantAsync(HeldTenant);
+        var name = FixedTestData.UniqueName("soon");
 
         var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Wizard.SaveDraftAsync(Save(name) with { TypeKey = typeKey }, default));
 
@@ -114,10 +114,10 @@ public sealed class ConnectionWizardTransactionTests
     [Fact]
     public async Task SecondSave_UpdatesTheDraft_AndRecordsContributors()
     {
-        var (tenant, maker, checker) = await NewTenantAsync();
+        var (tenant, maker, checker) = await NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
 
-        var again = await checker.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: "renamed-" + Guid.NewGuid().ToString("N")[..6], operations: new[] { Operation("only_one", "/one") }), default);
+        var again = await checker.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("renamed"), operations: new[] { Operation("only_one", "/one") }), default);
 
         Assert.False(again.Created);
         Assert.Equal((saved.RevisionId, saved.DefinitionVersionId), (again.RevisionId, again.DefinitionVersionId));
@@ -132,8 +132,8 @@ public sealed class ConnectionWizardTransactionTests
     [Fact]
     public async Task ForeignConnection_IsNotFound()
     {
-        var (_, maker, _) = await NewTenantAsync();
-        var (_, other, _) = await NewTenantAsync();
+        var (_, maker, _) = await NewTenantAsync(FixedTestData.AcmeCorp);
+        var (_, other, _) = await NewTenantAsync(HeldTenant);
         var theirs = await other.Wizard.SaveDraftAsync(Save(), default);
 
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => maker.Wizard.SaveDraftAsync(Save(connectionId: theirs.ConnectionId), default));

@@ -35,6 +35,7 @@ public sealed class ProjectMembershipScaleHttpTests : IClassFixture<AuthAndHealt
     private readonly ScriptedApprovals _approvals = new();
     private PersonaTenant _t = null!;
     private MassMembershipSeed _seed = null!;
+    private FixedTestData.LockScope _lock = null!;
     private Guid _runMember;
     private Guid _runHidden;
     private Guid _taskMember;
@@ -85,9 +86,16 @@ public sealed class ProjectMembershipScaleHttpTests : IClassFixture<AuthAndHealt
     }
 
     /// <summary>Seeds the tenant personas, the 2,300 member projects (Author, Approver and Project Owner are members of all), and one run, task and session in a member and in the non-member project.</summary>
+    /// <remarks>
+    /// Steps: 1. Lock the fixed Test Settings tenant (the 2,300 projects make every list a whole-tenant count, and the tenant is cleaned in full at the end).
+    /// 2. Use its fixed Admin, Author and Approver; the fixed Viewer is given the Project Owner persona for this test (the lock resets it). 3. Seed as before.
+    /// </remarks>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateAsync();
+        _lock = await FixedTestData.LockAsync(FixedTestData.TestSettings);
+        _t = await PersonaTenant.CreateSettingsAsync();
+        await TestSupport.GrantPersonaAsync(FixedTestData.TestSettings, FixedTestData.Users.SettingsViewer, "Project Owner");
+        _t.Users["Project Owner"] = FixedTestData.Users.SettingsViewer;
         _seed = await MassMembershipSeed.SeedProjectsAsync(TestSupport.ConnectionString, _t.TenantId, _t.Users["Admin"], new Dictionary<string, Guid>
         {
             ["Author"] = _t.Users["Author"],
@@ -116,9 +124,23 @@ public sealed class ProjectMembershipScaleHttpTests : IClassFixture<AuthAndHealt
     /// <remarks>
     /// Steps:
     /// 1. Delete the cost ledger, recorded sessions, approval rows, queues, chat sessions and runs of the tenant.
-    /// 2. Delete the workflow versions and definitions, then the member rows and the projects in batches of 500 (a single statement over thousands of rows escalates to a table lock that stalls the other test classes running in parallel).
+    /// 2. Delete the workflow versions and definitions, then the member rows and the projects (except those a published tool or agent of another test is scoped to: an immutable version keeps them) in batches of 500 (a single statement over thousands of rows escalates to a table lock that stalls the other test classes running in parallel).
     /// </remarks>
-    public async Task DisposeAsync() =>
+    public async Task DisposeAsync()
+    {
+        try
+        {
+            await CleanTenantAsync();
+        }
+        finally
+        {
+            await _lock.DisposeAsync();
+        }
+    }
+
+    /// <summary>Deletes every row the class seeded in the Settings tenant (dependents first); see <see cref="DisposeAsync"/>.</summary>
+    /// <returns>A task that completes when the rows are gone.</returns>
+    private async Task CleanTenantAsync() =>
         await ExecAsync(
             @"DELETE FROM observability.CostLedger WHERE TenantId = @T;
               DELETE FROM security.SessionRecordingIndex WHERE RunId IN (SELECT RunId FROM execution.RunHistory WHERE TenantId = @T);
@@ -131,8 +153,11 @@ public sealed class ProjectMembershipScaleHttpTests : IClassFixture<AuthAndHealt
               DELETE FROM execution.RunHistory WHERE TenantId = @T;
               DELETE FROM registry.WorkflowVersions WHERE WorkflowId IN (SELECT WorkflowId FROM registry.WorkflowDefinitions WHERE TenantId = @T);
               DELETE FROM registry.WorkflowDefinitions WHERE TenantId = @T;
-              WHILE 1 = 1 BEGIN DELETE TOP (500) FROM projects.ProjectMembers WHERE TenantId = @T; IF @@ROWCOUNT = 0 BREAK; END;
-              WHILE 1 = 1 BEGIN DELETE TOP (500) FROM projects.Projects WHERE TenantId = @T; IF @@ROWCOUNT = 0 BREAK; END;",
+              DECLARE @Pinned TABLE (ProjectId UNIQUEIDENTIFIER NOT NULL PRIMARY KEY);
+              INSERT @Pinned SELECT DISTINCT ProjectId FROM agents.Tools WHERE TenantId = @T AND ProjectId IS NOT NULL;
+              INSERT @Pinned SELECT DISTINCT a.ProjectId FROM agents.Agents a WHERE a.TenantId = @T AND a.ProjectId IS NOT NULL AND NOT EXISTS (SELECT 1 FROM @Pinned x WHERE x.ProjectId = a.ProjectId);
+              WHILE 1 = 1 BEGIN DELETE TOP (500) FROM projects.ProjectMembers WHERE TenantId = @T AND ProjectId NOT IN (SELECT ProjectId FROM @Pinned); IF @@ROWCOUNT = 0 BREAK; END;
+              WHILE 1 = 1 BEGIN DELETE TOP (500) FROM projects.Projects WHERE TenantId = @T AND ProjectId NOT IN (SELECT ProjectId FROM @Pinned); IF @@ROWCOUNT = 0 BREAK; END;",
             ("@T", _t.TenantId));
 
     /// <summary>The project list (EfProjectReader) returns all 2,300 member projects and not the non-member one.</summary>

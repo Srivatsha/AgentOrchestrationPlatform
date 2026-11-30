@@ -11,6 +11,7 @@
 //     DEMOLAB_ERP_API_KEY are set (it ends immediately when they are not).
 // Proven: the key reaches the upstream, one lease exists for the run and is revoked at step end, the Runner's delivery audit row and the Broker's grant row
 // exist with the lease id, no value is in any table or log, and another tenant with the same scope name gets no credential.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using System.Net;
 using System.Security.Cryptography;
@@ -58,17 +59,18 @@ public sealed class ConnectorCredentialLabEndToEndTests
         services.AddRunnerAuditing();
     };
 
-    private static async Task<DefinitionRig> RigForAsync(AgentInvokeTestSupport.World world, Func<HttpListenerContext, SeenRequest, Task> upstream, SecretServingBrokerProcess broker, string? realOrigin = null)
+    private static async Task<DefinitionRig> RigForAsync(AgentInvokeTestSupport.World world, Func<HttpListenerContext, SeenRequest, Task> upstream, SecretServingBrokerProcess broker, string? realOrigin = null, string? scope = null)
     {
+        scope ??= world.Scope("invoke");
         var configure = new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress };
         var rig = await DefinitionRig.CreateAsync(
-            upstream, scope: "invoke", auth: HeaderAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/vendors", upstreamOrigin: realOrigin,
+            upstream, scope: scope, auth: HeaderAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/vendors", upstreamOrigin: realOrigin,
             configure: configure, replace: RunnerAudit(), existingWorld: world);
 
         // The Broker authorizes a scope only when the run's workflow version declared it (promotion does this in production).
         await DefinitionRig.ExecAsync(
-            "INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'HttpApi', N'invoke' FROM execution.RunHistory WHERE RunId = @R;",
-            ("@R", rig.RunId));
+            "INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'HttpApi', @S FROM execution.RunHistory WHERE RunId = @R;",
+            ("@R", rig.RunId), ("@S", scope));
         return rig;
     }
 
@@ -97,7 +99,7 @@ public sealed class ConnectorCredentialLabEndToEndTests
     private async Task RunScenarioAsync(string key, string? realOrigin)
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = key }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = key }));
         await using var rig = await RigForAsync(world, LabErp(key), broker, realOrigin);
 
         var outcome = await rig.CallAsync();
@@ -157,7 +159,7 @@ public sealed class ConnectorCredentialLabEndToEndTests
     public async Task UpstreamServerError_StillRevokesTheLease_AndAuditsTheRevoke()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = LabKey }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = LabKey }));
         await using var rig = await RigForAsync(
             world,
             (context, _) => LoopbackServer.WriteAsync(context, 500, "application/problem+json", "{\"title\":\"Internal Server Error\",\"status\":500}"),
@@ -184,10 +186,12 @@ public sealed class ConnectorCredentialLabEndToEndTests
     public async Task AnotherTenant_WithTheSameScopeName_GetsNoCredential()
     {
         var owner = await AgentInvokeTestSupport.CreateWorldAsync();
-        var other = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(owner.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = LabKey }));
+        // The second tenant builds a whole rig (published definition and tool), so it is Test Settings under its lock (Acme Corp is never cleaned); both use the owner's scope name.
+        await using var settings = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestSettings);
+        var other = await AgentInvokeTestSupport.CreateLockedWorldAsync(settings);
+        await using var broker = await SecretServingBrokerProcess.StartAsync(owner.TenantId, "HttpApi", owner.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = LabKey }));
         await using var ownerRig = await RigForAsync(owner, LabErp(LabKey), broker);
-        await using var otherRig = await RigForAsync(other, LabErp(LabKey), broker);
+        await using var otherRig = await RigForAsync(other, LabErp(LabKey), broker, scope: owner.Scope("invoke"));
 
         Assert.True((await ownerRig.CallAsync()).IsOk);
         var refused = await otherRig.CallAsync();

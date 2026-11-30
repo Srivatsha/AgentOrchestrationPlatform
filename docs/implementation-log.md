@@ -9,6 +9,12 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-30: Fixed test data and Operator persona merged (c2a710ef; queue step 16; migration 0080)
+- Operator persona; fixed tenants, users and service accounts with `FixedTestData`, `TestTenantHold`, the app lock and the sweep; guard test with a shrinking exemption list; the cleanup script `tst-` pass. Ten suites moved to the fixed data, more than the re-scope asked because AgentCatalog and the world files were already done.
+- Review: Security Approved; QA Needs Revision, one revision cycle, then a read-only QA verification pass Approved (it also confirmed the cleanup cannot touch AgentPlatformDev, Dev Tenant, Acme or the fixed data). At merge the coordinator added one line so seed and fixed users are never deleted, and the merge run found Test Main's 50-run quota exhausted by Gateway-started runs; fixed with a 100000 Test Main quota and per-class run cancellation (5b71e18e).
+- Merge runs on OwnerTest: AgentRunner 1370/1371 (1 skipped, 0 failed), IdentityAccess 76, AgentCatalog 1091, WorkflowRegistry 319, QueuesService 121, QueueConsumer 140, AssetsService 105, Artifacts 39, ApprovalsHitl 96; Console build clean, vitest 3123/3123. ProjectMembershipBackfill (timeouts on the oversized database) and PlatformApi lease tests (side-port app) are the known environmental failures; the run-quota classes passed alone after the fix.
+- Follow-up 16c: the 21 exempt files. Open: run the cleanup with `-Apply` after a dry run the owner reviews.
+
 ## 2026-11-30: Calculate step security and QA revision 1 (branch feat/calculate-step; server side; the Console port is mirrored next)
 - **Work budget:** one evaluation may do at most 5,000,000 work units (a node 1, a list row 1, + - * 1, a division 8, text operations ceil(characters / 64), see GRAMMAR section 7), else `TooMuchWork`; the row-read limit (1,000,000) is unchanged. Small decimal arithmetic uses exact 128-bit integers before falling back to big integers. The executor also gives the evaluation a 5-second wall-clock deadline (a linked token checked every 1,024 units); past it the step fails with Validation and the reason `TimedOut`; a real cancellation propagates.
 - **Numbers:** the parser is linear and refuses (NumberOutOfRange) any number text over 400 characters, over 28 significant digits after dropping leading and trailing zeros, or with an exponent outside the range, before any big-integer work.

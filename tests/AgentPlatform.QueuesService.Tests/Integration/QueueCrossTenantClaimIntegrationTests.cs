@@ -19,15 +19,15 @@ public sealed class QueueCrossTenantClaimIntegrationTests
     [Fact]
     public async Task ClaimNextAsync_TenantBCallingAgainstTenantAsRealQueueId_ClaimsNothing_AndItemRemainsNew()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantAId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT CrossClaimA {Guid.NewGuid():N}");
         var tenantAUserId = await TestSupport.SeedUserAsync(connection, tenantAId, "Tenant A User");
         var queueOwnedByA = await TestSupport.SeedQueueAsync(connection, tenantAId, $"Cross Claim Queue {Guid.NewGuid():N}");
         var itemOwnedByA = await TestSupport.SeedQueueItemAsync(connection, queueOwnedByA, "{}");
 
-        var tenantBId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT CrossClaimB {Guid.NewGuid():N}");
+        var tenantBId = await TestSupport.SeedOtherTenantAsync(connection);
         var tenantBUserId = await TestSupport.SeedUserAsync(connection, tenantBId, "Tenant B User");
 
         // Tenant B's own consumer, operating within tenant B's own tenant scope (the explicit
@@ -57,8 +57,8 @@ public sealed class QueueCrossTenantClaimIntegrationTests
     [Fact]
     public async Task ClaimNextAsync_NonexistentQueueId_ClaimsNothing()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT NonexistentQueue {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Nonexistent Queue User");

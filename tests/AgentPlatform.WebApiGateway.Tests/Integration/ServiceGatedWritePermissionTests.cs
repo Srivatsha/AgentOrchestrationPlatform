@@ -8,6 +8,8 @@
 //
 // Seeded grants this relies on: projects.manage -> Admin, Project Owner; queues.manage and
 // assets.manage -> Admin, Project Owner, Author; personas.manage -> Admin only.
+// Queue step 16: every test holds the fixed Test Settings tenant through HeldTenants (InitializeAsync and DisposeAsync): the tests count the tenant's projects, queues, assets and persona grants to prove a
+// refused write changed nothing, and persona assignment changes the tenant's grants (the lock's reset restores them).
 
 using System.Net;
 using System.Net.Http.Json;
@@ -42,6 +44,7 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
     };
 
     private readonly AuthAndHealthIntegrationTests.GatewayFactory _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _tenant = null!;
 
     /// <summary>Creates the class over the shared real host.</summary>
@@ -51,11 +54,15 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
         _factory = factory;
     }
 
-    /// <summary>Seeds one tenant with a user per persona.</summary>
-    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
+    /// <summary>Holds the fixed Test Settings tenant with a user per persona (the tests count its projects, queues, assets and persona grants).</summary>
+    public async Task InitializeAsync()
+    {
+        _held = await HeldTenants.AcquireAsync();
+        _tenant = _held.Tenant;
+    }
 
-    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenant (queues, assets and workflows are purged, projects, memberships and persona grants are reset).</summary>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     /// <summary>The seeded role id of a persona.</summary>
     private static async Task<Guid> RoleIdAsync(string persona)
@@ -74,6 +81,9 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
     {
         var viewerRole = await RoleIdAsync("Viewer");
         var projectCount = "SELECT COUNT(*) FROM projects.Projects WHERE TenantId = @T";
+        var projectsBefore = await PersonaTenant.ScalarAsync(projectCount, ("@T", _tenant.TenantId)); // the held tenant keeps projects that published rows of other tests pin, so "nothing created" is a before and after pair
+        var original = FixedTestData.UniqueName("original");
+        var renamed = FixedTestData.UniqueName("renamed");
         var target = _tenant.Users["Author"];
 
         foreach (var persona in Refused)
@@ -82,13 +92,13 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
             Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/v1/projects", new { name = $"p-{persona}", description = "d" })).StatusCode);
         }
 
-        Assert.Equal(0, await PersonaTenant.ScalarAsync(projectCount, ("@T", _tenant.TenantId)));
+        Assert.Equal(projectsBefore, await PersonaTenant.ScalarAsync(projectCount, ("@T", _tenant.TenantId)));
 
         using var admin = await _tenant.ClientAsync(_factory, "Admin");
-        var created = await admin.PostAsJsonAsync("/api/v1/projects", new { name = "original", description = "d" });
+        var created = await admin.PostAsJsonAsync("/api/v1/projects", new { name = original, description = "d" });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var projectId = (await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("projectId").GetGuid();
-        Assert.Equal(1, await PersonaTenant.ScalarAsync(projectCount, ("@T", _tenant.TenantId)));
+        Assert.Equal(projectsBefore + 1, await PersonaTenant.ScalarAsync(projectCount, ("@T", _tenant.TenantId)));
         var statusBefore = await PersonaTenant.ScalarAsync("SELECT StatusId FROM projects.Projects WHERE ProjectId = @P", ("@P", projectId));
 
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync($"/api/v1/projects/{projectId}/members", new { userId = target, personaRoleId = viewerRole })).StatusCode);
@@ -99,13 +109,13 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
         foreach (var persona in Refused)
         {
             using var client = await _tenant.ClientAsync(_factory, persona);
-            Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync($"/api/v1/projects/{projectId}", new { name = "renamed", description = "x" })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync($"/api/v1/projects/{projectId}", new { name = renamed, description = "x" })).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync($"/api/v1/projects/{projectId}/archive", null)).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"/api/v1/projects/{projectId}/members", new { userId = _tenant.Users["Approver"], personaRoleId = viewerRole })).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync($"/api/v1/projects/{projectId}/members/{target}")).StatusCode);
         }
 
-        Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.Projects WHERE ProjectId = @P AND Name = 'original'", ("@P", projectId)));
+        Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.Projects WHERE ProjectId = @P AND Name = @N", ("@P", projectId), ("@N", original)));
         Assert.Equal(statusBefore, await PersonaTenant.ScalarAsync("SELECT StatusId FROM projects.Projects WHERE ProjectId = @P", ("@P", projectId)));
         Assert.Equal(2, await PersonaTenant.ScalarAsync(members, ("@P", projectId)));
 
@@ -113,10 +123,10 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
         // (build-admin-users). Once an Admin makes them a member with the Project Owner persona they can manage it.
         using var owner = await _tenant.ClientAsync(_factory, "Project Owner");
         var ownerRole = await RoleIdAsync("Project Owner");
-        Assert.Equal(HttpStatusCode.NotFound, (await owner.PutAsJsonAsync($"/api/v1/projects/{projectId}", new { name = "renamed", description = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.PutAsJsonAsync($"/api/v1/projects/{projectId}", new { name = renamed, description = "x" })).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync($"/api/v1/projects/{projectId}/members", new { userId = _tenant.Users["Project Owner"], personaRoleId = ownerRole })).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await owner.PutAsJsonAsync($"/api/v1/projects/{projectId}", new { name = "renamed", description = "x" })).StatusCode);
-        Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.Projects WHERE ProjectId = @P AND Name = 'renamed'", ("@P", projectId)));
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.PutAsJsonAsync($"/api/v1/projects/{projectId}", new { name = renamed, description = "x" })).StatusCode);
+        Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.Projects WHERE ProjectId = @P AND Name = @N", ("@P", projectId), ("@N", renamed)));
         Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"/api/v1/projects/{projectId}/members/{target}")).StatusCode);
         Assert.Equal(2, await PersonaTenant.ScalarAsync(members, ("@P", projectId)));
         Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsync($"/api/v1/projects/{projectId}/archive", null)).StatusCode);
@@ -140,6 +150,8 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
     public async Task Queues_Writes_RefusedPersonasGet403AndNothingChanges_AllowedPersonasSucceed()
     {
         var queueCount = "SELECT COUNT(*) FROM queues.WorkQueues WHERE TenantId = @T";
+        var queuesBefore = await PersonaTenant.ScalarAsync(queueCount, ("@T", _tenant.TenantId)); // before and after, not zero and one: the held tenant may keep queues that other tests' rows pin
+        var queueName = FixedTestData.UniqueName("orders");
 
         foreach (var persona in Refused)
         {
@@ -147,13 +159,13 @@ public sealed class ServiceGatedWritePermissionTests : IClassFixture<AuthAndHeal
             Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/v1/queues", new { name = $"q-{persona}", maxRetries = 1, projectId = (Guid?)null })).StatusCode);
         }
 
-        Assert.Equal(0, await PersonaTenant.ScalarAsync(queueCount, ("@T", _tenant.TenantId)));
+        Assert.Equal(queuesBefore, await PersonaTenant.ScalarAsync(queueCount, ("@T", _tenant.TenantId)));
 
         using var owner = await _tenant.ClientAsync(_factory, "Project Owner");
-        var created = await owner.PostAsJsonAsync("/api/v1/queues", new { name = "orders", maxRetries = 1, projectId = (Guid?)null });
+        var created = await owner.PostAsJsonAsync("/api/v1/queues", new { name = queueName, maxRetries = 1, projectId = (Guid?)null });
         Assert.True(created.IsSuccessStatusCode, $"create queue returned {created.StatusCode}");
-        Assert.Equal(1, await PersonaTenant.ScalarAsync(queueCount, ("@T", _tenant.TenantId)));
-        var queueId = await PersonaTenant.ScalarGuidAsync("SELECT QueueId FROM queues.WorkQueues WHERE TenantId = @T", ("@T", _tenant.TenantId));
+        Assert.Equal(queuesBefore + 1, await PersonaTenant.ScalarAsync(queueCount, ("@T", _tenant.TenantId)));
+        var queueId = await PersonaTenant.ScalarGuidAsync("SELECT QueueId FROM queues.WorkQueues WHERE TenantId = @T AND Name = @N", ("@T", _tenant.TenantId), ("@N", queueName));
 
         var item = new { specificContentJson = "{\"a\":1}", reference = (string?)null, priority = 1, dueDate = (DateTime?)null };
         foreach (var persona in Refused)

@@ -119,8 +119,18 @@ public sealed class ArtifactStoreSerialCollection
 
 /// <summary>Key, containment, write order, encryption, quota and retention tests.</summary>
 [Collection("ArtifactStoreSerial")]
-public sealed class ArtifactStoreTests
+public sealed class ArtifactStoreTests : IAsyncLifetime
 {
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Takes the exclusive hold on the Test Settings tenant and the Test Isolation tenant (the other tenant) for this test (strips persona grants, purges leftovers).</summary>
+    /// <returns>A task that completes when the locks are held.</returns>
+    public async Task InitializeAsync() => _hold = await TestTenantHold.AcquireAsync(withOther: true);
+
+    /// <summary>Releases the hold: purges the workflow, run, approval and asset rows this test made and lets the lock reset restore the fixed state.</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
+
     /// <summary>C37: an ArtifactKey has no string constructor and no string factory, empty ids are refused, and the shape is all Guid segments.</summary>
     [Fact]
     public void ArtifactKey_HasNoStringConstructor_AndOnlyGuidSegments()
@@ -194,7 +204,7 @@ public sealed class ArtifactStoreTests
     {
         using var stack = new ArtifactStack();
         var mine = await NewScopeAsync();
-        var theirs = await NewScopeAsync();
+        var theirs = await NewScopeAsync(other: true);
         var written = await stack.Writer().WriteAsync(Request(mine), default);
 
         Assert.NotNull(await stack.Reader().FindReadableAsync(mine.TenantId, written.ArtifactId!.Value, default));
@@ -208,7 +218,7 @@ public sealed class ArtifactStoreTests
     {
         using var stack = new ArtifactStack();
         var a = await NewScopeAsync();
-        var b = await NewScopeAsync();
+        var b = await NewScopeAsync(other: true);
         var ra = (await stack.Writer().WriteAsync(Request(a, "A"), default)).ArtifactId!.Value;
         var rb = (await stack.Writer().WriteAsync(Request(b, "B"), default)).ArtifactId!.Value;
         var rowA = (await stack.Reader().FindReadableAsync(a.TenantId, ra, default))!;
@@ -354,7 +364,7 @@ public sealed class ArtifactStoreTests
         Assert.Equal(ArtifactErrorCodes.RunQuota, (await stack.Writer().WriteAsync(Request(scope, new string('y', 990)), default)).UnavailableCode);
 
         stack.Limits.MaxBytesPerRun = 512L * 1024 * 1024;
-        var other = await NewScopeAsync();
+        var other = await NewScopeAsync(other: true);
         Assert.NotNull((await stack.Writer().WriteAsync(Request(other), default)).ArtifactId);
         stack.Limits.MaxBytesPerTenant = 100;
         Assert.Equal(ArtifactErrorCodes.TenantQuota, (await stack.Writer().WriteAsync(Request(other), default)).UnavailableCode);

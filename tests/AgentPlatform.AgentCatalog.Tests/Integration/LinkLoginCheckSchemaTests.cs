@@ -34,7 +34,7 @@ public sealed class LinkLoginCheckSchemaTests
         var w = await NewWorldAsync();
         var c = await NewConnectionWithPairAsync(w, null, null);
         var link = await NewLinkAsync(w, c, w.ProjectA);
-        var asset = await NewCredentialAssetAsync(w.TenantId, null, "Relational", "scope-" + Guid.NewGuid().ToString("N")[..8]);
+        var asset = await NewCredentialAssetAsync(w.TenantId, null, "Relational", FixedTestData.UniqueName("scope"));
         var pair = await RowAsync(asset);
         var revision = await NewPendingRevisionAsync(w, link, 1, asset, pair.Item1, pair.Item2);
         return new Arranged(w, c, link, revision);
@@ -77,7 +77,7 @@ public sealed class LinkLoginCheckSchemaTests
     /// <summary>Runs <paramref name="body"/> with a fresh user without login in the given roles, then drops it.</summary>
     private static async Task WithUserAsync(string[] roles, Func<string, Task> body)
     {
-        var user = "t_ll_" + Guid.NewGuid().ToString("N")[..12];
+        var user = FixedTestData.UniqueName("t_ll");
         await ExecAsync($"CREATE USER [{user}] WITHOUT LOGIN;");
         try
         {
@@ -180,8 +180,9 @@ public sealed class LinkLoginCheckSchemaTests
     [Fact]
     public async Task ForeignKey_RefusesALinkRevisionOfAnotherTenant()
     {
+        await using var secondTenant = await HoldSecondTenantAsync();
         var a = await ArrangeAsync();
-        var w2 = await NewWorldAsync();
+        var w2 = await NewWorldAsync(FixedTestData.TestSettings);
         var c2 = await NewConnectionWithPairAsync(w2, null, null);
         try
         {
@@ -201,7 +202,7 @@ public sealed class LinkLoginCheckSchemaTests
     {
         var a = await ArrangeAsync();
         var link2 = await NewLinkAsync(a.W, a.Connection, a.W.ProjectB);
-        var asset = await NewCredentialAssetAsync(a.W.TenantId, null, "Relational", "scope-" + Guid.NewGuid().ToString("N")[..8]);
+        var asset = await NewCredentialAssetAsync(a.W.TenantId, null, "Relational", FixedTestData.UniqueName("scope"));
         var pair = await RowAsync(asset);
         var second = await NewPendingRevisionAsync(a.W, link2, 1, asset, pair.Item1, pair.Item2);
         var job = await InsertJobAsync(a.W, a.Connection, Kind, a.Revision);

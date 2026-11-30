@@ -7,6 +7,7 @@
 //   * a read-only result, an unknown result, NO evidence at all (a carried-over link), a failed check, and evidence for ANOTHER pair or destination (hash mismatch) all run exactly as before;
 //   * the newest matching check wins (a DBA fix, then a re-check, lets the project run again; a later can-write check refuses again).
 // Needs the SQL Server test database.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -84,9 +85,9 @@ public sealed class LinkLoginWriteRightsGateTests
         var connection = Guid.NewGuid();
         var revision = Guid.NewGuid();
         await ExecAsync("INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, N'Relational', N'SqlServer', N'Rel', N'database', @U);",
-            ("@D", definition), ("@T", world.TenantId), ("@K", "r" + definition.ToString("N")[..12]), ("@U", world.Author.UserId));
+            ("@D", definition), ("@T", world.TenantId), ("@K", FixedTestData.UniqueName("r")), ("@U", world.Author.UserId));
         await ExecAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
-            ("@C", connection), ("@T", world.TenantId), ("@D", definition), ("@N", "rel-" + connection.ToString("N")), ("@U", world.Author.UserId));
+            ("@C", connection), ("@T", world.TenantId), ("@D", definition), ("@N", FixedTestData.UniqueName("rel")), ("@U", world.Author.UserId));
         await ExecAsync("INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'relational:details', N'Relational', N'db-read', 1000, @A);",
             ("@R", revision), ("@C", connection), ("@T", world.TenantId), ("@A", world.Author.UserId));
         await ExecAsync("INSERT INTO connectors.RelationalConnectionDetails (TenantId, ConnectionId, RevisionId, ServerName, Port, DatabaseName, EncryptMode) VALUES (@T, @C, @R, @S, @P, @D, N'Mandatory');",
@@ -108,8 +109,10 @@ public sealed class LinkLoginWriteRightsGateTests
         var workflow = Guid.NewGuid();
         var version = Guid.NewGuid();
         var run = Guid.NewGuid();
+        world.Held.AddWorkflow(workflow);
+        world.Held.AddRun(run);
         await ExecAsync("INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, Description, CreatedBy, CreatedAt, ProjectId) VALUES (@W, @T, @N, 'write-rights gate', @U, SYSUTCDATETIME(), NULL);",
-            ("@W", workflow), ("@T", world.TenantId), ("@N", "wr-" + workflow.ToString("N")), ("@U", SqlTestSupport.DevUserId));
+            ("@W", workflow), ("@T", world.TenantId), ("@N", FixedTestData.UniqueName("wr")), ("@U", SqlTestSupport.DevUserId));
         await ExecAsync("INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId, CreatedAt) VALUES (@V, @W, 1, '{}', HASHBYTES('SHA2_256', '{}'), 'Draft', @U, SYSUTCDATETIME());",
             ("@V", version), ("@W", workflow), ("@U", SqlTestSupport.DevUserId));
         await ExecAsync("INSERT INTO execution.RunHistory (RunId, TenantId, WorkflowVersionId, TriggerId, Status, DtfInstanceId, StartedAt, StartedByUserId) VALUES (@R, @T, @V, NULL, 'Running', @D, SYSUTCDATETIME(), @S);",
@@ -236,8 +239,10 @@ public sealed class LinkLoginWriteRightsGateTests
     {
         var s = await CreateAsync();
         var assetId = Guid.NewGuid();
+        var loginName = FixedTestData.UniqueName("login");
+        s.World.Held.AddAssets(s.World.TenantId, loginName);
         await ExecAsync("INSERT INTO assets.Assets (AssetId, TenantId, ProjectId, Name, AssetTypeId, CredentialTargetType, CredentialScopeName) VALUES (@A, @T, NULL, @N, 5, N'Relational', @S);",
-            ("@A", assetId), ("@T", s.World.TenantId), ("@N", "login-" + assetId.ToString("N")), ("@S", LinkScope));
+            ("@A", assetId), ("@T", s.World.TenantId), ("@N", loginName), ("@S", LinkScope));
         var secondRevision = Guid.NewGuid();
         await ExecAsync(
             "INSERT INTO connectors.ProjectConnectionLinkRevisions (RevisionId, LinkId, TenantId, RevisionNumber, ChangeKind, Status, CredentialAssetId, CredentialTargetType, CredentialScopeName, DataScope, RequestedBy) VALUES (@R, @L, @T, 2, N'ChangeLogin', N'Pending', @A, N'Relational', @S, N'All', @U);",

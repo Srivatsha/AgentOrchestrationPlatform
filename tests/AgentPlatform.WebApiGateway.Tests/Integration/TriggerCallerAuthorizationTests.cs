@@ -89,7 +89,7 @@ public sealed class TriggerCallerAuthorizationTests : IClassFixture<AuthAndHealt
     {
         var verifier = new EfTriggerCallerVerifier(TestSupport.ConnectionString);
         var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
-        var (otherTenantId, otherUserId) = await TestSupport.CreateTestTenantAsync();
+        var (otherTenantId, otherUserId) = await TestSupport.CreateOtherTenantAsync();
         var (trigger, workflow) = await CreateTriggerAsync(tenantId, userId, enabled: true);
         var (_, otherWorkflow) = await CreateTriggerAsync(tenantId, userId, enabled: true);
         var (deletedTrigger, deletedWorkflow) = await CreateTriggerAsync(tenantId, userId, enabled: true, deleted: true);

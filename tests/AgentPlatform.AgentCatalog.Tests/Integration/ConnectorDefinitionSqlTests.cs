@@ -28,7 +28,7 @@ public sealed class ConnectorDefinitionSqlTests
     {
         var f = await NewFixtureAsync();
         var (_, v) = await PublishedDefinitionAsync(f);
-        var error = await FailsAsync($"UPDATE connectors.ConnectorDefinitionVersions SET {setClause} WHERE DefinitionVersionId = @V;", ("@V", v), ("@Other", await CreateUserAsync()));
+        var error = await FailsAsync($"UPDATE connectors.ConnectorDefinitionVersions SET {setClause} WHERE DefinitionVersionId = @V;", ("@V", v), ("@Other", FixedUser(6)));
         Assert.Equal(50352, error.Number);
     }
 
@@ -223,7 +223,8 @@ public sealed class ConnectorDefinitionSqlTests
         Assert.Equal(2627, sameKey.Number);
 
         // the same key in another tenant is fine
-        var other = await NewFixtureAsync();
+        await using var secondTenant = await HoldSecondTenantAsync();
+        var other = await NewFixtureAsync(FixedTestData.TestSettings);
         await ExecAsync(
             "INSERT INTO connectors.ConnectorDefinitions (TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@T, @K, N'HttpApi', N'generic', N'x', N'globe', @U);",
             ("@T", other.TenantId), ("@K", key), ("@U", other.Maker));
@@ -247,7 +248,9 @@ public sealed class ConnectorDefinitionSqlTests
     [InlineData("abc", "")]
     public async Task D1_KeyAndIconFormatChecks(string key, string icon)
     {
-        var f = await NewFixtureAsync();
+        // Holds Test Settings: the valid keys of D1_KeyLengthBoundaries (which "aB" would clash with) only ever live there, under the same lock.
+        await using var held = await HoldSecondTenantAsync();
+        var f = await NewFixtureAsync(FixedTestData.TestSettings);
         var error = await FailsAsync(
             "INSERT INTO connectors.ConnectorDefinitions (TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@T, @K, N'HttpApi', N'generic', N'x', @I, @U);",
             ("@T", f.TenantId), ("@K", key), ("@I", icon), ("@U", f.Maker));
@@ -258,14 +261,24 @@ public sealed class ConnectorDefinitionSqlTests
     [Fact]
     public async Task D1_KeyLengthBoundaries()
     {
-        var f = await NewFixtureAsync();
+        // The two valid keys have fixed text ("ab" and a 64-character key), unique per tenant, so the test holds Test Settings and deletes both rows again in finally.
+        await using var held = await HoldSecondTenantAsync();
+        var f = await NewFixtureAsync(FixedTestData.TestSettings);
         const string insert = "INSERT INTO connectors.ConnectorDefinitions (TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@T, @K, N'HttpApi', N'generic', N'x', N'globe', @U);";
-        await ExecAsync(insert, ("@T", f.TenantId), ("@K", "ab"), ("@U", f.Maker));
-        await ExecAsync(insert, ("@T", f.TenantId), ("@K", "a" + new string('b', 60) + "._-"), ("@U", f.Maker));
-        // 65 characters do not fit the NVARCHAR(64) column at all: SQL Server raises string-truncation 2628 (8152 on older compatibility levels) before the CHECK can run.
-        var tooLong = await FailsAsync(insert, ("@T", f.TenantId), ("@K", "a" + new string('b', 64)), ("@U", f.Maker));
-        Assert.Contains(tooLong.Number, new[] { 2628, 8152 });
-        Assert.Equal(547, (await FailsAsync(insert, ("@T", f.TenantId), ("@K", "a"), ("@U", f.Maker))).Number); // a single character is under the 2-character minimum
+        var longKey = "a" + new string('b', 60) + "._-";
+        try
+        {
+            await ExecAsync(insert, ("@T", f.TenantId), ("@K", "ab"), ("@U", f.Maker));
+            await ExecAsync(insert, ("@T", f.TenantId), ("@K", longKey), ("@U", f.Maker));
+            // 65 characters do not fit the NVARCHAR(64) column at all: SQL Server raises string-truncation 2628 (8152 on older compatibility levels) before the CHECK can run.
+            var tooLong = await FailsAsync(insert, ("@T", f.TenantId), ("@K", "a" + new string('b', 64)), ("@U", f.Maker));
+            Assert.Contains(tooLong.Number, new[] { 2628, 8152 });
+            Assert.Equal(547, (await FailsAsync(insert, ("@T", f.TenantId), ("@K", "a"), ("@U", f.Maker))).Number); // a single character is under the 2-character minimum
+        }
+        finally
+        {
+            await ExecAsync("DELETE FROM connectors.ConnectorDefinitions WHERE TenantId IN (@T, @Main) AND [Key] IN (@A, @B);", ("@T", f.TenantId), ("@Main", FixedTestData.TestMain), ("@A", "ab"), ("@B", longKey)); // Test Main too: earlier versions of this test left the two keys there
+        }
     }
 
     /// <summary>The manifest must be JSON and at most 1,048,576 bytes; a published version needs its hash.</summary>
@@ -290,7 +303,7 @@ public sealed class ConnectorDefinitionSqlTests
     public async Task D1_CompositeTenantForeignKeys()
     {
         var a = await NewFixtureAsync();
-        var b = await NewFixtureAsync();
+        var b = await NewFixtureAsync(FixedTestData.AcmeCorp);
         var defA = await NewDefinitionAsync(a.TenantId, a.Maker);
 
         var crossVersion = await Assert.ThrowsAsync<SqlException>(() => NewVersionAsync(b.TenantId, defA, b.Maker));

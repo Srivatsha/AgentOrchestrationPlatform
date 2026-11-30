@@ -38,7 +38,7 @@ public sealed class ToolConnectorOperationTests
         /// <summary>Creates the connector row and its two operations.</summary>
         public static async Task<MixedConnector> CreateAsync()
         {
-            var connector = new MixedConnector("Mixed" + Guid.NewGuid().ToString("N")[..12]);
+            var connector = new MixedConnector(FixedTestData.UniqueName("Mixed"));
             await ExecAsync(
                 @"INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source)
                   VALUES (NEWID(), @T, N'Mixed test connector', N'1.0.0', N'Test', N'Builtin');
@@ -71,13 +71,13 @@ public sealed class ToolConnectorOperationTests
         }
     }
 
-    private static string Name() => "op_" + Guid.NewGuid().ToString("N")[..12];
+    private static string Name() => FixedTestData.UniqueName("op");
 
     private static async Task<(Guid Tenant, Actor Author, Actor Approver)> WorldAsync()
     {
-        var tenant = await CreateTenantAsync();
-        var author = ActAs(tenant, await CreateUserAsync(), AuthorCodes);
-        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
+        var tenant = await MainTenantAsync();
+        var author = ActAs(tenant, UserFor(tenant, 0), AuthorCodes);
+        var approver = ActAs(tenant, UserFor(tenant, 1), ApproverCodes);
         return (tenant, author, approver);
     }
 
@@ -248,7 +248,7 @@ public sealed class ToolConnectorOperationTests
             @"UPDATE tv SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME(), CapturedToolName = t.Name, CapturedToolDescription = t.Description
               FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE tv.ToolVersionId = @V;",
             ("@P", approver.UserId), ("@V", toolVersion));
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "agent " + Name(), "d"), default);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("agent"), "d"), default);
 
         var onDraft = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default));
         Assert.Equal(ConnectorOperationRule.ConnectorNotAvailableCode, onDraft.Code);
@@ -307,7 +307,7 @@ public sealed class ToolConnectorOperationTests
         var toolVersion = await author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(connector: mixed.Type) with { ConnectorOperationKey = "fetch" }, default);
         await PointAtLaterAsync(toolVersion);
         await PublishWithSqlAsync(toolVersion, approver.UserId);
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "agent " + Name(), "d"), default);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("agent"), "d"), default);
 
         var onDraft = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default));
         Assert.Equal(ConnectorOperationRule.NotAvailableCode, onDraft.Code);

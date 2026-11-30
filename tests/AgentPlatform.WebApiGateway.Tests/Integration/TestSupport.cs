@@ -13,6 +13,10 @@
 // hand-constructing a fixed ITenantContextAccessor, as build-workflow-registry's own tests do at
 // the single-DbContext level) additionally proves this component's and the Registry's DbContexts
 // share the correctly-populated ambient tenant within one request-shaped scope.
+//
+// Tenants and users (queue step 16): this file inserts none. CreateTestTenantAsync, CreateTenantWithPersonaAsync and CreateUserWithPersonaAsync keep their
+// old signatures but return the fixed Test Main tenant and fixed users from tests/Shared/FixedTestData.cs; CreateOtherTenantAsync returns Acme Corp for
+// cross-tenant checks; GrantPersonaAsync only changes the Test Settings users, under FixedTestData.LockAsync(TestSettings).
 
 using System.Data;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
@@ -34,6 +38,128 @@ public static class TestSupport
 {
     /// <summary>The real local SQL Server instance/database every Tier 1/2 chunk's own tests already run against.</summary>
     public static readonly string ConnectionString = TestDatabase.ConnectionString();
+
+    /// <summary>
+    /// Runs left Queued or Running in the shared Test Main and Acme Corp tenants count against their active-run quota (50), and no worker serves the private test
+    /// task hub, so they would never finish. This timer marks such runs Cancelled once their workflow is older than 90 seconds, so a long suite never fills the
+    /// quota of a shared tenant (a throwaway tenant used to hold them all). It touches only runs of those two tenants and never deletes a row, and only runs of workflows
+    /// this process registered through <see cref="RegisterWorkflow"/>, so it can never cancel a run that a concurrent AgentRunner or other project test holds.
+    /// </summary>
+    private static readonly Timer StaleRunJanitor;
+
+    /// <summary>Workflow ids this process created and registered for the janitor; no other process's workflow is ever in this set.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> OwnWorkflows = new();
+
+    /// <summary>Registers a workflow this test process created, so the stale-run janitor may cancel its runs once they are older than the cutoff.</summary>
+    /// <param name="workflowId">The workflow id the test inserted or created.</param>
+    /// <returns>The same id, so a call can wrap the creation expression.</returns>
+    /// <remarks>Steps: 1. Remember the id in the process-local set. 2. Return it unchanged.</remarks>
+    public static Guid RegisterWorkflow(Guid workflowId)
+    {
+        OwnWorkflows[workflowId] = 0;
+        return workflowId;
+    }
+
+    /// <summary>
+    /// A per-test-class cleanup for runs a test starts through the Gateway (HTTP or service) in a shared tenant: the test host has no worker, so such runs never complete, and
+    /// they would otherwise stay Running (counting against Test Main's quota and cluttering run lists) after the class ends. A class creates one, calls <see cref="Track"/>
+    /// for each workflow it makes, and calls <see cref="CancelAsync"/> from its DisposeAsync.
+    /// </summary>
+    public sealed class RunCleanup
+    {
+        /// <summary>The workflow ids this class created.</summary>
+        private readonly System.Collections.Concurrent.ConcurrentBag<Guid> _workflows = new();
+
+        /// <summary>Remembers a workflow this class created (and registers it with the stale-run janitor too).</summary>
+        /// <param name="workflowId">The workflow id.</param>
+        /// <returns>The same id, so a call can wrap the creation expression.</returns>
+        /// <remarks>Steps: 1. Add the id to this class's bag. 2. Register it with <see cref="RegisterWorkflow"/>. 3. Return it.</remarks>
+        public Guid Track(Guid workflowId)
+        {
+            _workflows.Add(workflowId);
+            return RegisterWorkflow(workflowId);
+        }
+
+        /// <summary>Marks every non-terminal run of the tracked workflows as Cancelled, the same update the janitor makes but with no age cutoff.</summary>
+        /// <returns>A task that completes when the update ran; a SqlException is ignored (the janitor or the next sweep ends the runs later).</returns>
+        /// <remarks>Steps: 1. Return when nothing was tracked. 2. Update the open runs whose workflow version belongs to a tracked workflow (ids are Guid "D" text, safe to inline). 3. Swallow SqlException.</remarks>
+        public async Task CancelAsync()
+        {
+            var ids = _workflows.Distinct().ToArray();
+            if (ids.Length == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                await using var connection = new SqlConnection(ConnectionString);
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                var list = string.Join(", ", ids.Select(g => "'" + g.ToString("D") + "'"));
+                command.CommandText = $@"
+                    UPDATE r SET Status = 'Cancelled', CompletedAt = SYSUTCDATETIME()
+                    FROM execution.RunHistory r
+                    JOIN registry.WorkflowVersions v ON v.WorkflowVersionId = r.WorkflowVersionId
+                    WHERE v.WorkflowId IN ({list}) AND r.Status NOT IN ('Completed', 'Failed', 'Cancelled');";
+                command.CommandTimeout = 30;
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (SqlException)
+            {
+                // Left to the janitor / the next sweep.
+            }
+        }
+    }
+
+    /// <summary>Starts <see cref="StaleRunJanitor"/> the first time any member of this class is used.</summary>
+    /// <remarks>Steps: 1. Start a timer that runs the cleanup every 15 seconds on a thread-pool thread. 2. The timer lives for the test process.</remarks>
+    static TestSupport()
+    {
+        StaleRunJanitor = new Timer(_ => CancelStaleRunsOnce(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
+    }
+
+    /// <summary>Marks Queued/Running runs of Test Main and Acme Corp whose workflow this process registered and that was created more than 90 seconds ago as Cancelled; errors are ignored (the next tick retries).</summary>
+    /// <remarks>
+    /// Steps: 1. Return when this process registered no workflow. 2. Update the non-terminal runs of the two shared tenants whose workflow is one of this process's registered ids and whose workflow definition is older than the cutoff and that were not deliberately aged (a run with a
+    /// StartedAt over 30 minutes old is one a test seeded as "stuck", and is left alone). 2. Swallow every exception: a busy database must not fail a test, and an exception
+    /// escaping a timer callback would end the test host.
+    /// </remarks>
+    private static void CancelStaleRunsOnce()
+    {
+        try
+        {
+            var own = OwnWorkflows.Keys.ToArray();
+            if (own.Length == 0)
+            {
+                return; // nothing this process created: touch nothing
+            }
+
+            using var connection = new SqlConnection(ConnectionString);
+            connection.Open();
+            using var command = connection.CreateCommand();
+            // Guid.ToString("D") output only (hex and dashes): safe to inline, and bounded by the tests' own workflow count.
+            var ownList = string.Join(", ", own.Select(g => "'" + g.ToString("D") + "'"));
+            command.CommandText = $@"
+                UPDATE r SET Status = 'Cancelled', CompletedAt = SYSUTCDATETIME()
+                FROM execution.RunHistory r
+                JOIN registry.WorkflowVersions v ON v.WorkflowVersionId = r.WorkflowVersionId
+                JOIN registry.WorkflowDefinitions w ON w.WorkflowId = v.WorkflowId
+                WHERE r.TenantId IN (@Main, @Acme)
+                  AND w.WorkflowId IN ({ownList})
+                  AND r.Status NOT IN ('Completed', 'Failed', 'Cancelled')
+                  AND w.CreatedAt < DATEADD(SECOND, -90, SYSUTCDATETIME())
+                  AND (r.StartedAt IS NULL OR r.StartedAt > DATEADD(MINUTE, -30, SYSUTCDATETIME()));";
+            command.Parameters.AddWithValue("@Main", FixedTestData.TestMain);
+            command.Parameters.AddWithValue("@Acme", FixedTestData.AcmeCorp);
+            command.CommandTimeout = 20;
+            command.ExecuteNonQuery();
+        }
+        catch (Exception)
+        {
+            // Busy, timed out or momentarily unavailable: the next tick tries again. Nothing thrown from a timer callback may reach the test host.
+        }
+    }
 
     /// <summary>
     /// The Durable Task schema every Gateway test dispatches into. Deliberately NOT the shared
@@ -125,63 +251,67 @@ public static class TestSupport
     }
 
     /// <summary>
-    /// Inserts a fresh, throwaway tenant (+ its required TenantQuotas row) and a throwaway author
-    /// user, via real parameterized SQL against the shared dev database - never a duplicate of
-    /// build-data-model-migrations' own dev seed rows.
+    /// Returns the fixed "Test Main" tenant and its fixed Admin user (queue step 16: no test inserts tenants or users of its own).
+    /// The signature is the one tests have always called; the tenant is now shared and parallel-safe, so a test makes its own uniquely
+    /// named projects and rows inside it (see <see cref="FixedTestData.UniqueName"/>) and never counts the whole tenant.
     /// </summary>
-    /// <returns>The new tenant and author user ids.</returns>
+    /// <returns>The Test Main tenant id and the Test Main Admin user id.</returns>
+    /// <remarks>Steps: 1. Make sure the fixed data exists. 2. Return the fixed ids.</remarks>
     public static async Task<(Guid TenantId, Guid AuthorUserId)> CreateTestTenantAsync()
     {
-        var tenantId = Guid.NewGuid();
-        var userId = Guid.NewGuid();
-
-        await using var connection = new SqlConnection(ConnectionString);
-        await connection.OpenAsync().ConfigureAwait(false);
-
-        await using (var command = connection.CreateCommand())
-        {
-            command.CommandText = "INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion) VALUES (@TenantId, @Name, 'US');";
-            command.Parameters.AddWithValue("@TenantId", tenantId);
-            command.Parameters.AddWithValue("@Name", $"WebApiGatewayTests {tenantId:N}");
-            await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-        }
-
-        await using (var command = connection.CreateCommand())
-        {
-            command.CommandText = "INSERT INTO tenancy.TenantQuotas (TenantId) VALUES (@TenantId);";
-            command.Parameters.AddWithValue("@TenantId", tenantId);
-            await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-        }
-
-        await using (var command = connection.CreateCommand())
-        {
-            command.CommandText = "INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@UserId, @Email, @Subject, 'WebApiGateway Test Author');";
-            command.Parameters.AddWithValue("@UserId", userId);
-            command.Parameters.AddWithValue("@Email", $"{userId:N}@webapigateway.tests.local");
-            command.Parameters.AddWithValue("@Subject", $"webapigateway-test-{userId:N}");
-            await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-        }
-
-        return (tenantId, userId);
+        await FixedTestData.EnsureAsync().ConfigureAwait(false);
+        return (FixedTestData.TestMain, FixedTestData.Users.MainAdmin);
     }
 
     /// <summary>
-    /// Makes <paramref name="userId"/> a member of <paramref name="tenantId"/> and assigns it the named
-    /// persona (<c>Viewer</c>, <c>Author</c>, <c>Approver</c>, <c>Admin</c> or <c>Project Owner</c>), through
-    /// real parameterized SQL against tenancy.TenantUsers/TenantUserRoles. Replaces any persona the
-    /// user already holds in that tenant, so a test can model a persona change.
+    /// Returns the fixed "other tenant" for cross-tenant checks: Acme Corp and its fixed Admin user. Nothing in Acme may be changed by a test.
     /// </summary>
-    /// <param name="tenantId">The tenant the persona applies in.</param>
-    /// <param name="userId">The user to grant it to; the user row must already exist.</param>
+    /// <returns>The Acme Corp tenant id and the Acme Admin user id.</returns>
+    /// <remarks>Steps: 1. Make sure the fixed data exists. 2. Return the fixed ids.</remarks>
+    public static async Task<(Guid TenantId, Guid UserId)> CreateOtherTenantAsync()
+    {
+        await FixedTestData.EnsureAsync().ConfigureAwait(false);
+        return (FixedTestData.AcmeCorp, FixedTestData.Users.AcmeAdmin);
+    }
+
+    /// <summary>Returns the fixed Test Main user that holds <paramref name="personaName"/> (the primary user of that persona).</summary>
+    /// <param name="personaName">Admin, Project Owner, Author, Approver, Viewer or Operator.</param>
+    /// <returns>The fixed user id.</returns>
+    /// <exception cref="ArgumentException">No fixed Test Main user holds that persona.</exception>
+    /// <remarks>Steps: 1. Map the persona to its fixed user. 2. Refuse an unknown persona.</remarks>
+    public static Guid MainUserFor(string personaName) => personaName switch
+    {
+        FixedTestData.Personas.Admin => FixedTestData.Users.MainAdmin,
+        FixedTestData.Personas.ProjectOwner => FixedTestData.Users.MainProjectOwner,
+        FixedTestData.Personas.Author => FixedTestData.Users.MainMaker,
+        FixedTestData.Personas.Approver => FixedTestData.Users.MainChecker,
+        FixedTestData.Personas.Viewer => FixedTestData.Users.MainViewer,
+        FixedTestData.Personas.Operator => FixedTestData.Users.MainOperator,
+        _ => throw new ArgumentException($"No fixed Test Main user holds the persona '{personaName}'.", nameof(personaName)),
+    };
+
+    /// <summary>
+    /// Replaces the persona a fixed Test Settings user holds. Only the Test Settings users may be changed (a fixed Test Main, Acme or
+    /// Isolation user is never mutated); take <c>FixedTestData.LockAsync(FixedTestData.TestSettings)</c> around the test, which resets
+    /// the user at acquire and release.
+    /// </summary>
+    /// <param name="tenantId">Must be the Test Settings tenant.</param>
+    /// <param name="userId">One of the four fixed Test Settings users.</param>
     /// <param name="personaName">The seeded persona name.</param>
+    /// <exception cref="InvalidOperationException">The tenant or user is not a Test Settings one.</exception>
+    /// <remarks>Steps: 1. Refuse anything but Test Settings and its users. 2. Replace the persona grant with the named persona (an unknown persona throws).</remarks>
     public static async Task GrantPersonaAsync(Guid tenantId, Guid userId, string personaName)
     {
+        var settingsUsers = new[] { FixedTestData.Users.SettingsAdmin, FixedTestData.Users.SettingsAuthor, FixedTestData.Users.SettingsApprover, FixedTestData.Users.SettingsViewer };
+        if (tenantId != FixedTestData.TestSettings || !settingsUsers.Contains(userId))
+        {
+            throw new InvalidOperationException("Only the fixed Test Settings users can be given another persona, under FixedTestData.LockAsync(TestSettings).");
+        }
+
         await using var connection = new SqlConnection(ConnectionString);
         await connection.OpenAsync().ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = @"
-            IF NOT EXISTS (SELECT 1 FROM tenancy.TenantUsers WHERE TenantId = @TenantId AND UserId = @UserId)
-                INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@TenantId, @UserId);
             DELETE FROM tenancy.TenantUserRoles WHERE TenantId = @TenantId AND UserId = @UserId;
             INSERT INTO tenancy.TenantUserRoles (TenantId, UserId, RoleId)
             SELECT @TenantId, @UserId, RoleId FROM tenancy.Roles WHERE Name = @Persona;
@@ -192,51 +322,91 @@ public static class TestSupport
         await command.ExecuteNonQueryAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Creates a throwaway tenant plus one user holding <paramref name="personaName"/> in it.</summary>
+    /// <summary>Returns the fixed Test Main tenant and the fixed user holding <paramref name="personaName"/> in it.</summary>
     /// <param name="personaName">The seeded persona name.</param>
-    /// <returns>The new tenant and user ids.</returns>
+    /// <returns>The Test Main tenant id and the fixed user id.</returns>
+    /// <remarks>Steps: 1. Make sure the fixed data exists. 2. Return Test Main and <see cref="MainUserFor"/>.</remarks>
     public static async Task<(Guid TenantId, Guid UserId)> CreateTenantWithPersonaAsync(string personaName)
     {
-        var (tenantId, userId) = await CreateTestTenantAsync().ConfigureAwait(false);
-        await GrantPersonaAsync(tenantId, userId, personaName).ConfigureAwait(false);
-        return (tenantId, userId);
+        await FixedTestData.EnsureAsync().ConfigureAwait(false);
+        return (FixedTestData.TestMain, MainUserFor(personaName));
     }
 
-    /// <summary>Creates an additional user in an existing tenant, holding <paramref name="personaName"/>.</summary>
-    /// <param name="tenantId">The existing tenant.</param>
-    /// <param name="personaName">The seeded persona name, or <c>null</c> for a user who holds no persona at all.</param>
-    /// <returns>The new user's id.</returns>
+    /// <summary>
+    /// Returns a SECOND fixed Test Main user holding <paramref name="personaName"/> (different from the primary user of <see cref="MainUserFor"/>),
+    /// for tests that need two users of one persona: Admin gives Admin+Approver, Project Owner gives Project Owner Two, Author gives Maker Two, Approver gives Checker Two,
+    /// Viewer gives the only Viewer, and <c>null</c> gives the No Access member. No user is created.
+    /// </summary>
+    /// <param name="tenantId">Must be the Test Main tenant.</param>
+    /// <param name="personaName">The persona, or <c>null</c> for a tenant member who holds no persona at all.</param>
+    /// <returns>The fixed user id.</returns>
+    /// <exception cref="InvalidOperationException">The tenant is not Test Main, or no second fixed user holds that persona.</exception>
+    /// <remarks>Steps: 1. Refuse a tenant other than Test Main. 2. Map the persona to its second fixed user.</remarks>
     public static async Task<Guid> CreateUserWithPersonaAsync(Guid tenantId, string? personaName)
     {
-        var userId = Guid.NewGuid();
-        await using (var connection = new SqlConnection(ConnectionString))
+        if (tenantId != FixedTestData.TestMain)
         {
-            await connection.OpenAsync().ConfigureAwait(false);
-            await using var command = connection.CreateCommand();
-            command.CommandText = "INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@UserId, @Email, @Subject, 'WebApiGateway Test User');";
-            command.Parameters.AddWithValue("@UserId", userId);
-            command.Parameters.AddWithValue("@Email", $"{userId:N}@webapigateway.tests.local");
-            command.Parameters.AddWithValue("@Subject", $"webapigateway-test-{userId:N}");
-            await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+            throw new InvalidOperationException("Second users exist in the Test Main tenant only.");
         }
 
-        if (personaName is not null)
+        await FixedTestData.EnsureAsync().ConfigureAwait(false);
+        return personaName switch
         {
-            await GrantPersonaAsync(tenantId, userId, personaName).ConfigureAwait(false);
-        }
-        else
+            null => FixedTestData.Users.MainNoAccess,
+            FixedTestData.Personas.Admin => FixedTestData.Users.MainAdminApprover,
+            FixedTestData.Personas.ProjectOwner => FixedTestData.Users.MainProjectOwnerTwo,
+            FixedTestData.Personas.Author => FixedTestData.Users.MainMakerTwo,
+            FixedTestData.Personas.Approver => FixedTestData.Users.MainCheckerTwo,
+            FixedTestData.Personas.Viewer => FixedTestData.Users.MainViewer,
+            _ => throw new InvalidOperationException($"There is no second fixed Test Main user for the persona '{personaName}'."),
+        };
+    }
+
+    /// <summary>
+    /// Holds the Test Isolation (or Test Settings) lock for a test that counts whole-tenant rows, and removes the workflow, run, approval, queue and asset rows the test left in the
+    /// tenant when it is disposed (the tenant must stay empty for the next holder; the lock's own reset removes projects, memberships, quotas and settings).
+    /// When a test holds both locks it takes Settings first, then Isolation, and releases them in the opposite order.
+    /// </summary>
+    public sealed class IsolationLock : IAsyncDisposable
+    {
+        private readonly FixedTestData.LockScope _lock;
+
+        private IsolationLock(FixedTestData.LockScope scope) => _lock = scope;
+
+        /// <summary>The locked tenant: Test Isolation (or Test Settings when asked for).</summary>
+        public Guid TenantId => _lock.TenantId;
+
+        /// <summary>Takes the lock of Test Isolation (default) or Test Settings (the tenant is reset to its fixed state on acquire) and purges workflow, run and asset rows a crashed holder left.</summary>
+        /// <param name="tenantId">Test Isolation (the default) or Test Settings.</param>
+        /// <returns>The held lock; dispose it (await using) at the end of the test.</returns>
+        /// <remarks>Steps: 1. Take the lock. 2. Purge the tenant's workflow, run and asset rows.</remarks>
+        public static async Task<IsolationLock> AcquireAsync(Guid? tenantId = null)
         {
-            // A tenant member holding no persona (the "NoPersona" user the Admin user list reports).
-            await using var member = new SqlConnection(ConnectionString);
-            await member.OpenAsync().ConfigureAwait(false);
-            await using var memberCommand = member.CreateCommand();
-            memberCommand.CommandText = "INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@TenantId, @UserId);";
-            memberCommand.Parameters.AddWithValue("@TenantId", tenantId);
-            memberCommand.Parameters.AddWithValue("@UserId", userId);
-            await memberCommand.ExecuteNonQueryAsync().ConfigureAwait(false);
+            var held = new IsolationLock(await FixedTestData.LockAsync(tenantId ?? FixedTestData.TestIsolation).ConfigureAwait(false));
+            await PurgeAsync(held.TenantId).ConfigureAwait(false);
+            return held;
         }
 
-        return userId;
+        /// <summary>Removes the rows the test created in the Isolation tenant, then releases the lock (which resets the tenant again).</summary>
+        /// <returns>A task that completes when the lock is released.</returns>
+        /// <remarks>Steps: 1. Purge the rows. 2. Release the lock, whose reset removes projects, memberships and settings.</remarks>
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await PurgeAsync(TenantId).ConfigureAwait(false);
+            }
+            finally
+            {
+                await _lock.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>Removes the rows a test left in the locked tenant (workflows, runs, approvals, queues, artifacts, cost ledger, assets and the rest of <see cref="LockedTenantPurge"/>).</summary>
+        /// <param name="tenantId">The locked tenant.</param>
+        /// <returns>A task that completes when every purge statement ran or was refused.</returns>
+        /// <remarks>Steps: 1. Delegate to the shared LockedTenantPurge, which runs each statement on its own and traces a refusal as a warning, never throwing.</remarks>
+        private static Task PurgeAsync(Guid tenantId) => LockedTenantPurge.PurgeAsync(tenantId);
     }
 
     /// <summary>Test-only fallback <see cref="ITenantResolutionStrategy"/> - see this file's own header.</summary>
