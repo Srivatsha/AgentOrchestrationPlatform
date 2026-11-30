@@ -50,4 +50,10 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 /// walk exactly: a failed step followed by an Always edge carries on, and a run that ends on a failed node is Completed. Inherited
 /// by sub-workflow children. OPTIONAL and last so every older payload still deserializes.
 /// </param>
-public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null, bool CancellationAware = false, bool RunStatusAware = false, string? TraceParent = null, string? TraceState = null, bool FailureStopsRun = false);
+/// <param name="FailureEdgeExclusive">
+/// True for a run started by a build where a genuinely failed step that has an OnFailure edge follows ONLY that edge, even when an
+/// Always edge is declared before it (fix/always-onerror). False (the default, and what a run in flight from before this build
+/// carries) keeps "first eligible edge in declaration order", so an Always edge declared first still wins and history replays
+/// identically. Only meaningful together with FailureStopsRun. Inherited by sub-workflow children. OPTIONAL and last.
+/// </param>
+public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null, bool CancellationAware = false, bool RunStatusAware = false, string? TraceParent = null, string? TraceState = null, bool FailureStopsRun = false, bool FailureEdgeExclusive = false);
