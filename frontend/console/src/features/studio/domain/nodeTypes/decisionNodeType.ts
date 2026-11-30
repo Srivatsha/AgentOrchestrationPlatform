@@ -9,10 +9,14 @@
 
 import { MAX_ITERATIONS_PROPERTY_KEY, type GraphNode, type ValidationIssue, type WorkflowGraph } from '../types';
 import type { INodeTypeDefinition, JsonSchema } from './INodeTypeDefinition';
+import { isSingleReference } from '../dataMapping/bindingSyntax';
 import { validateAgainstSchema } from './schemaValidation';
 
 /** The real, replay-proven node type id. */
 export const DECISION_TYPE_ID = 'decision';
+
+/** The property holding "Another value from the run" (one binding); when set it replaces ExpectedValue. Mirrors CalculateRules.CompareWithKey. */
+export const COMPARE_WITH_KEY = 'CompareWithBinding';
 
 const schema: JsonSchema = {
   Field: {
@@ -31,7 +35,10 @@ const schema: JsonSchema = {
     role: 'config',
     enumValues: ['Equals', 'NotEquals', 'GreaterThan', 'GreaterThanOrEqual', 'LessThan', 'LessThanOrEqual'],
   },
-  ExpectedValue: { type: 'string', title: 'Expected value', required: true, role: 'config' },
+  // Compare with: either a fixed value (ExpectedValue) or another value from the run (CompareWithBinding, which replaces ExpectedValue when set).
+  // ExpectedValue is therefore not required by the schema; validate() below requires one of the two. The 'compareWith' hint draws both as one choice.
+  ExpectedValue: { type: 'string', title: 'Expected value', role: 'config', picker: 'compareWith', description: 'The fixed value to compare with. Required unless "Another value from the run" is chosen.' },
+  [COMPARE_WITH_KEY]: { type: 'string', title: 'Another value from the run', role: 'input', bindable: true, picker: 'compareWithOption', description: 'Exactly one binding, such as {{nodes.calc.output.tolerance}}, compared with the field instead of a fixed value.' },
   [MAX_ITERATIONS_PROPERTY_KEY]: {
     type: 'number',
     title: 'Max iterations (optional)',
@@ -60,6 +67,27 @@ export const decisionNodeType: INodeTypeDefinition = {
    */
   validate(node: GraphNode, graph: WorkflowGraph): ValidationIssue[] {
     const issues = validateAgainstSchema(node, schema, DECISION_TYPE_ID);
+
+    // Compare with: ExpectedValue is only required when there is no "Another value from the run" (mirrors PromotionGraphValidator and CalculateRules).
+    const compareWith = (node.properties[COMPARE_WITH_KEY] ?? '').trim();
+    const expected = node.properties['ExpectedValue'];
+    if (compareWith === '') {
+      if (typeof expected !== 'string' || expected.trim() === '') {
+        issues.push({
+          severity: 'blocking',
+          code: 'MISSING_REQUIRED_PROPERTY',
+          message: `${DECISION_TYPE_ID} node "${node.nodeId}" is missing required property "Expected value".`,
+          nodeId: node.nodeId,
+        });
+      }
+    } else if (!isSingleReference(compareWith)) {
+      issues.push({
+        severity: 'blocking',
+        code: 'DECISION_COMPARE_WITH_INVALID',
+        message: `Decision "${node.nodeId}" must compare with exactly one value from the run, such as {{nodes.step.output.value}}.`,
+        nodeId: node.nodeId,
+      });
+    }
 
     const outgoing = graph.edges.filter((e) => e.fromNodeId === node.nodeId);
     if (outgoing.length === 0) {

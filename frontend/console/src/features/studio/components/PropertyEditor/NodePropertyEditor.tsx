@@ -28,7 +28,9 @@ import type { GraphNode, ValidationIssue, WorkflowGraph } from '../../domain/typ
 import { AgentInputEditor } from './AgentInputEditor';
 import { AgentPinPicker } from './AgentPinPicker';
 import { BindingPicker } from './BindingPicker';
+import { CalculateEditor } from './CalculateEditor';
 import { ConnectorOperationPicker } from './ConnectorOperationPicker';
+import { DecisionCompareEditor } from './DecisionCompareEditor';
 import { EmailSendEditor } from './EmailSendEditor';
 import { FieldsMappingEditor } from './FieldsMappingEditor';
 import { ReadTableEditor } from './ReadTableEditor';
@@ -133,6 +135,14 @@ function EditableField({
   if (field.picker === 'reportingFields') {
     return <ReportingFieldsEditor node={node} title={field.title} description={field.description} onPropertyChange={onPropertyChange} graph={dataFlow.graph} registry={dataFlow.registry} assets={dataFlow.assets} contracts={dataFlow.agentContracts} />;
   }
+  // The Calculate step's "Values to calculate" editor, and the Decision's "compare with" chooser (the CompareWithBinding property is drawn inside it).
+  if (field.picker === 'calculate') {
+    return <CalculateEditor node={node} onPropertyChange={onPropertyChange} graph={dataFlow.graph} registry={dataFlow.registry} assets={dataFlow.assets} contracts={dataFlow.agentContracts} />;
+  }
+  if (field.picker === 'compareWith') {
+    return <DecisionCompareEditor node={node} onPropertyChange={onPropertyChange} graph={dataFlow.graph} registry={dataFlow.registry} assets={dataFlow.assets} contracts={dataFlow.agentContracts} />;
+  }
+  if (field.picker === 'compareWithOption') return null;
   if (field.picker === 'table') {
     return <ReadTableEditor node={node} onPropertyChange={onPropertyChange} previewClient={dataFlow.tablePreviewClient} projectId={dataFlow.projectId} canPreview={dataFlow.canPreviewTable} />;
   }

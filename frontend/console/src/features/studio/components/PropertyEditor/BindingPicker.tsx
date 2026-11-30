@@ -37,12 +37,14 @@ export interface BindingPickerProps {
   readonly quickPicks?: 'file';
   /** Called with the text of the chosen binding, e.g. {{nodes.fetch.output.body}}. */
   readonly onInsert: (bindingText: string) => void;
+  /** The button's wording; defaults to "Insert binding" (the Calculate editor says "Insert value from a step"). */
+  readonly buttonLabel?: string;
 }
 
 const itemClass = 'text-left text-xs px-2 py-1 rounded-sm text-ink hover:bg-surface-2 w-full';
 
 /** The insert-binding menu. */
-export function BindingPicker({ graph, registry, nodeId, assets, contracts, describedBy, quickPicks, onInsert }: BindingPickerProps) {
+export function BindingPicker({ graph, registry, nodeId, assets, contracts, describedBy, quickPicks, onInsert, buttonLabel = 'Insert binding' }: BindingPickerProps) {
   const [open, setOpen] = useState(false);
   const [inputPath, setInputPath] = useState('');
   const [itemPath, setItemPath] = useState('');
@@ -66,7 +68,7 @@ export function BindingPicker({ graph, registry, nodeId, assets, contracts, desc
         onClick={() => setOpen((o) => !o)}
         className="btn-secondary btn-sm self-start"
       >
-        Insert binding
+        {buttonLabel}
       </button>
 
       {open && (

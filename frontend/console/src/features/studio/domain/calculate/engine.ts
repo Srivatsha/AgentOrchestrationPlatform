@@ -368,6 +368,7 @@ function average(total: Dec, count: number): Scalar {
 
 /** Evaluates a syntax tree against resolved bindings and earlier values. */
 class Evaluator {
+  private readonly bindings: ReadonlyMap<string, BindingValue>;
   private rowVisits = 0;
   private row: Row | null = null;
 
@@ -375,7 +376,9 @@ class Evaluator {
    * Creates an evaluator.
    * @param bindings The resolved bindings by reference text.
    */
-  constructor(private readonly bindings: ReadonlyMap<string, BindingValue>) {}
+  constructor(bindings: ReadonlyMap<string, BindingValue>) {
+    this.bindings = bindings;
+  }
 
   /**
    * Evaluates one node, giving a failure without a position the position of the node.

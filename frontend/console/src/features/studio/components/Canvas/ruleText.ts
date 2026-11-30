@@ -31,21 +31,37 @@ export interface DecisionRuleText {
 }
 
 /**
+ * Shortens a compare-with binding for the diamond.
+ * @param binding The CompareWithBinding text, for example {{nodes.calc.output.tolerance}}.
+ * @returns The name after the last dot (tolerance); the text itself when it is not a plain {{...}} reference.
+ */
+function compareWithLabel(binding: string): string {
+  const match = /^\{\{\s*([^{}]*?)\s*\}\}$/.exec(binding);
+  if (!match) return binding;
+  const reference = match[1] ?? '';
+  const name = reference.slice(reference.lastIndexOf('.') + 1);
+  return name === '' ? reference : name;
+}
+
+/**
  * Formats a decision's rule.
  *
  * Steps:
- * 1. Read Field and ExpectedValue (trimmed). If either is empty, the rule is unfinished: show "Set a rule".
+ * 1. Read Field and the compare-with side (CompareWithBinding when set, shown by its name, else ExpectedValue), trimmed. If either is empty, the rule is unfinished: show "Set a rule".
  * 2. Turn Operator into its symbol; a blank Operator means Equals (the node type's default); an unknown one is shown as written.
  * 3. Join them as `<field> <symbol> <expected>?`.
  * 4. Cut the drawn text to MAX_RULE_CHARS with an ellipsis; the full text is returned beside it for the tooltip.
  */
 export function formatDecisionRule(properties: Readonly<Record<string, string>>): DecisionRuleText {
   const field = (properties.Field ?? '').trim();
-  const expected = (properties.ExpectedValue ?? '').trim();
+  const compareWith = (properties.CompareWithBinding ?? '').trim();
+  // "Another value from the run": the diamond shows the value's name (the last part of the binding, e.g. tolerance); the tooltip has the whole binding.
+  const expected = compareWith !== '' ? compareWithLabel(compareWith) : (properties.ExpectedValue ?? '').trim();
   if (field === '' || expected === '') return { text: UNSET_RULE_TEXT, full: `${UNSET_RULE_TEXT}: choose a field, an operator and an expected value`, configured: false };
   const operator = (properties.Operator ?? '').trim() || 'Equals';
   const symbol = OPERATOR_SYMBOLS[operator] ?? operator;
-  const full = `${field} ${symbol} ${expected}?`;
-  const text = full.length > MAX_RULE_CHARS ? `${full.slice(0, MAX_RULE_CHARS - 1)}…` : full;
+  const shortText = `${field} ${symbol} ${expected}?`;
+  const full = compareWith !== '' ? `${field} ${symbol} ${compareWith}?` : shortText;
+  const text = shortText.length > MAX_RULE_CHARS ? `${shortText.slice(0, MAX_RULE_CHARS - 1)}…` : shortText;
   return { text, full, configured: true };
 }

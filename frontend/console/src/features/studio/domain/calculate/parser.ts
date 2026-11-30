@@ -139,6 +139,8 @@ function aggregateInLambda(position: number): ExprError {
 
 /** The parser state for one expression. */
 class Parser {
+  private readonly tokens: readonly Token[];
+  private readonly scope: ParseScope;
   private position = 0;
   private depth = 0;
   private lambdaParam: string | null = null;
@@ -148,28 +150,31 @@ class Parser {
    * @param tokens The tokens, ending with End.
    * @param scope The names and references in scope.
    */
-  constructor(private readonly tokens: readonly Token[], private readonly scope: ParseScope) {}
+  constructor(tokens: readonly Token[], scope: ParseScope) {
+    this.tokens = tokens;
+    this.scope = scope;
+  }
 
   /** The token being looked at. */
-  private get cur(): Token {
+  private cur(): Token {
     return this.tokens[this.position]!;
   }
 
   /** The token after the current one (End when none). */
-  private get next(): Token {
+  private next(): Token {
     return this.position + 1 < this.tokens.length ? this.tokens[this.position + 1]! : this.tokens[this.tokens.length - 1]!;
   }
 
   /** Counts one more level of nesting and refuses the 33rd. */
   private enter(): void {
     if (++this.depth > LIMITS.maxDepth) {
-      throw new ExprError('TooDeep', { body: 'the expression is nested more than 32 levels deep', position: this.cur.pos });
+      throw new ExprError('TooDeep', { body: 'the expression is nested more than 32 levels deep', position: this.cur().pos });
     }
   }
 
   /** True when the current token is the identifier word (keywords and, or, not). */
   private isWord(word: string): boolean {
-    return this.cur.kind === 'Identifier' && this.cur.text === word;
+    return this.cur().kind === 'Identifier' && this.cur().text === word;
   }
 
   /** Builds the Syntax failure "expected X but found Y". */
@@ -188,7 +193,7 @@ class Parser {
    */
   parseRoot(): Node {
     const root = this.parseTernary();
-    if (this.cur.kind !== 'End') throw this.unexpected(this.cur, 'the end of the expression');
+    if (this.cur().kind !== 'End') throw this.unexpected(this.cur(), 'the end of the expression');
     return root;
   }
 
@@ -198,12 +203,12 @@ class Parser {
    */
   private parseTernary(): Node {
     const cond = this.parseOr();
-    if (this.cur.kind !== 'Question') return cond;
-    const question = this.cur.pos;
+    if (this.cur().kind !== 'Question') return cond;
+    const question = this.cur().pos;
     this.position++;
     this.enter();
     const then = this.parseTernary();
-    if (this.cur.kind !== 'Colon') throw this.unexpected(this.cur, "':' to finish 'condition ? a : b'");
+    if (this.cur().kind !== 'Colon') throw this.unexpected(this.cur(), "':' to finish 'condition ? a : b'");
     this.position++;
     const otherwise = this.parseTernary();
     this.depth--;
@@ -213,9 +218,9 @@ class Parser {
   /** Parses `and { ("or" | "||") and }` as a flat chain. */
   private parseOr(): Node {
     const first = this.parseAnd();
-    if (!(this.isWord('or') || this.cur.kind === 'OrOr')) return first;
+    if (!(this.isWord('or') || this.cur().kind === 'OrOr')) return first;
     const operands: Node[] = [first];
-    while (this.isWord('or') || this.cur.kind === 'OrOr') {
+    while (this.isWord('or') || this.cur().kind === 'OrOr') {
       this.position++;
       operands.push(this.parseAnd());
     }
@@ -225,9 +230,9 @@ class Parser {
   /** Parses `not { ("and" | "&&") not }` as a flat chain. */
   private parseAnd(): Node {
     const first = this.parseNot();
-    if (!(this.isWord('and') || this.cur.kind === 'AndAnd')) return first;
+    if (!(this.isWord('and') || this.cur().kind === 'AndAnd')) return first;
     const operands: Node[] = [first];
-    while (this.isWord('and') || this.cur.kind === 'AndAnd') {
+    while (this.isWord('and') || this.cur().kind === 'AndAnd') {
       this.position++;
       operands.push(this.parseNot());
     }
@@ -236,8 +241,8 @@ class Parser {
 
   /** Parses `("not" | "!") not | comparison`; each prefix counts one level while its operand is parsed. */
   private parseNot(): Node {
-    if (this.isWord('not') || this.cur.kind === 'Bang') {
-      const pos = this.cur.pos;
+    if (this.isWord('not') || this.cur().kind === 'Bang') {
+      const pos = this.cur().pos;
       this.position++;
       this.enter();
       const operand = this.parseNot();
@@ -251,7 +256,7 @@ class Parser {
   private parseComparison(): Node {
     const left = this.parseAdditive();
     let op: CompareOp;
-    switch (this.cur.kind) {
+    switch (this.cur().kind) {
       case 'EqEq': op = 'Eq'; break;
       case 'NotEq': op = 'Ne'; break;
       case 'Lt': op = 'Lt'; break;
@@ -260,7 +265,7 @@ class Parser {
       case 'Ge': op = 'Ge'; break;
       default: return left;
     }
-    const pos = this.cur.pos;
+    const pos = this.cur().pos;
     this.position++;
     const right = this.parseAdditive();
     return { k: 'compare', left, op, right, pos, type: 'bool' };
@@ -270,9 +275,9 @@ class Parser {
   private parseAdditive(): Node {
     const first = this.parseTerm();
     const rest: { op: '+' | '-' | '*' | '/'; operand: Node; pos: number }[] = [];
-    while (this.cur.kind === 'Plus' || this.cur.kind === 'Minus') {
-      const op = this.cur.kind === 'Plus' ? '+' : '-';
-      const pos = this.cur.pos;
+    while (this.cur().kind === 'Plus' || this.cur().kind === 'Minus') {
+      const op = this.cur().kind === 'Plus' ? '+' : '-';
+      const pos = this.cur().pos;
       this.position++;
       rest.push({ op, operand: this.parseTerm(), pos });
     }
@@ -283,9 +288,9 @@ class Parser {
   private parseTerm(): Node {
     const first = this.parseUnary();
     const rest: { op: '+' | '-' | '*' | '/'; operand: Node; pos: number }[] = [];
-    while (this.cur.kind === 'Star' || this.cur.kind === 'Slash') {
-      const op = this.cur.kind === 'Star' ? '*' : '/';
-      const pos = this.cur.pos;
+    while (this.cur().kind === 'Star' || this.cur().kind === 'Slash') {
+      const op = this.cur().kind === 'Star' ? '*' : '/';
+      const pos = this.cur().pos;
       this.position++;
       rest.push({ op, operand: this.parseUnary(), pos });
     }
@@ -294,8 +299,8 @@ class Parser {
 
   /** Parses `"-" unary | postfix`; a prefix minus counts one level while its operand is parsed. */
   private parseUnary(): Node {
-    if (this.cur.kind === 'Minus') {
-      const pos = this.cur.pos;
+    if (this.cur().kind === 'Minus') {
+      const pos = this.cur().pos;
       this.position++;
       this.enter();
       const operand = this.parseUnary();
@@ -312,10 +317,10 @@ class Parser {
   private parsePostfix(): Node {
     let node = this.parsePrimary();
     let links = 0;
-    while (this.cur.kind === 'Dot' || this.cur.kind === 'LBracket') {
+    while (this.cur().kind === 'Dot' || this.cur().kind === 'LBracket') {
       this.enter();
       links++;
-      node = this.cur.kind === 'Dot' ? this.parseMethod(node) : this.parseIndex(node);
+      node = this.cur().kind === 'Dot' ? this.parseMethod(node) : this.parseIndex(node);
     }
     this.depth -= links;
     return node;
@@ -323,25 +328,25 @@ class Parser {
 
   /** Parses `"[" INT "]" "." FIELD` after a list expression (a row is only readable as list[n].Field). */
   private parseIndex(list: Node): Node {
-    const open = this.cur;
+    const open = this.cur();
     this.position++;
-    if (this.cur.kind !== 'Number' || this.cur.text.includes('.')) throw this.unexpected(this.cur, 'a whole row number such as [0]');
-    if (this.cur.text.length > 4) throw new ExprError('Syntax', { body: 'a row number can be at most 9999', position: this.cur.pos });
-    const index = parseInt(this.cur.text, 10);
+    if (this.cur().kind !== 'Number' || this.cur().text.includes('.')) throw this.unexpected(this.cur(), 'a whole row number such as [0]');
+    if (this.cur().text.length > 4) throw new ExprError('Syntax', { body: 'a row number can be at most 9999', position: this.cur().pos });
+    const index = parseInt(this.cur().text, 10);
     this.position++;
-    if (this.cur.kind !== 'RBracket') throw this.unexpected(this.cur, "']'");
+    if (this.cur().kind !== 'RBracket') throw this.unexpected(this.cur(), "']'");
     this.position++;
-    if (this.cur.kind !== 'Dot' || this.next.kind !== 'Identifier') {
+    if (this.cur().kind !== 'Dot' || this.next().kind !== 'Identifier') {
       throw new ExprError('Syntax', {
         body: 'a row of a list cannot be used on its own',
         suggestion: `Read one field of the row, for example list[${index}].Field.`,
-        position: this.cur.pos,
+        position: this.cur().pos,
       });
     }
     this.position++;
-    const field = this.cur;
+    const field = this.cur();
     this.position++;
-    if (this.cur.kind === 'LParen') throw new ExprError('Syntax', { body: `'${field.text}' is a field, not a method`, position: field.pos });
+    if (this.cur().kind === 'LParen') throw new ExprError('Syntax', { body: `'${field.text}' is a field, not a method`, position: field.pos });
     return { k: 'index', list, index, field: field.text, pos: open.pos, type: 'any' };
   }
 
@@ -351,10 +356,10 @@ class Parser {
    */
   private parseMethod(receiver: Node): Node {
     this.position++;
-    if (this.cur.kind !== 'Identifier') throw this.unexpected(this.cur, "a method name after '.'");
-    const method = this.cur;
+    if (this.cur().kind !== 'Identifier') throw this.unexpected(this.cur(), "a method name after '.'");
+    const method = this.cur();
     this.position++;
-    if (this.cur.kind !== 'LParen') {
+    if (this.cur().kind !== 'LParen') {
       throw new ExprError('Syntax', {
         body: `'.${method.text}' is not a method call; fields can only be read as r.Field inside a lambda or as list[0].Field`,
         position: method.pos,
@@ -375,14 +380,14 @@ class Parser {
     let body: Node | null = null;
     if (isLambdaMethod) {
       body = this.parseLambda(method);
-    } else if (this.cur.kind !== 'RParen') {
+    } else if (this.cur().kind !== 'RParen') {
       args.push(this.parseTernary());
-      while (this.cur.kind === 'Comma') {
+      while (this.cur().kind === 'Comma') {
         this.position++;
         args.push(this.parseTernary());
       }
     }
-    if (this.cur.kind !== 'RParen') throw this.unexpected(this.cur, "')'");
+    if (this.cur().kind !== 'RParen') throw this.unexpected(this.cur(), "')'");
     this.position++;
     this.depth--;
 
@@ -408,17 +413,17 @@ class Parser {
    * @remarks Steps: no argument is WrongArguments; anything but identifier then => is InvalidLambda; the parameter may not be reserved or an earlier name; the body is ONE expression parsed with the parameter in scope (only as r.Field), one level of nesting.
    */
   private parseLambda(method: Token): Node {
-    if (this.cur.kind === 'RParen') {
+    if (this.cur().kind === 'RParen') {
       throw new ExprError('WrongArguments', { body: `'${method.text}' expects 1 argument (a lambda such as r => r.Field) but got 0`, position: method.pos });
     }
-    if (this.cur.kind !== 'Identifier' || this.next.kind !== 'Arrow') {
+    if (this.cur().kind !== 'Identifier' || this.next().kind !== 'Arrow') {
       throw new ExprError('InvalidLambda', {
         body: `'${method.text}' needs a lambda such as r => r.Field as its argument`,
         suggestion: 'Write the row name, then =>, then one expression, for example r => r.Price * r.Quantity.',
-        position: this.cur.pos,
+        position: this.cur().pos,
       });
     }
-    const parameter = this.cur;
+    const parameter = this.cur();
     if (isReserved(parameter.text) || this.scope.names.has(parameter.text)) {
       throw new ExprError('InvalidLambda', {
         body: `the lambda parameter '${parameter.text}' is a keyword, a function name or the name of an earlier line`,
@@ -437,7 +442,7 @@ class Parser {
 
   /** Parses a number, text, binding, bracketed expression, name or call. */
   private parsePrimary(): Node {
-    const token = this.cur;
+    const token = this.cur();
     switch (token.kind) {
       case 'Number': {
         this.position++;
@@ -455,7 +460,7 @@ class Parser {
         this.position++;
         this.enter();
         const inner = this.parseTernary();
-        if (this.cur.kind !== 'RParen') throw this.unexpected(this.cur, "')'");
+        if (this.cur().kind !== 'RParen') throw this.unexpected(this.cur(), "')'");
         this.position++;
         this.depth--;
         return inner;
@@ -479,14 +484,14 @@ class Parser {
     if (word === 'Math') return this.parseMath(token);
     if (word === 'string') return this.parseStringStatic(token);
     if (this.lambdaParam === word) return this.parseRowField(token);
-    if (this.cur.kind === 'Arrow') {
+    if (this.cur().kind === 'Arrow') {
       throw new ExprError('InvalidLambda', {
         body: 'a lambda (=>) is only allowed as the argument of Sum, Average, Any or All',
         suggestion: 'For example rows.Sum(r => r.Price).',
         position: token.pos,
       });
     }
-    if (this.cur.kind === 'LParen') return this.parseCall(token);
+    if (this.cur().kind === 'LParen') return this.parseCall(token);
     if (resolveFunction(word) !== null) {
       throw new ExprError('UnknownName', { detail: word, body: `unknown name '${word}'`, suggestion: `'${word}' is a function; call it like ${word}(...).`, position: token.pos });
     }
@@ -503,20 +508,20 @@ class Parser {
 
   /** Parses `r.Field`, the only way the lambda parameter may be used; anything that follows directly is InvalidLambda. */
   private parseRowField(token: Token): Node {
-    if (this.cur.kind !== 'Dot') {
+    if (this.cur().kind !== 'Dot') {
       throw new ExprError('InvalidLambda', {
         body: `'${token.text}' is a row and cannot be used on its own; read a field as ${token.text}.Field`,
         position: token.pos,
       });
     }
     this.position++;
-    if (this.cur.kind !== 'Identifier') throw this.unexpected(this.cur, 'a field name after \'.\'');
-    const field = this.cur;
+    if (this.cur().kind !== 'Identifier') throw this.unexpected(this.cur(), 'a field name after \'.\'');
+    const field = this.cur();
     this.position++;
-    if (this.cur.kind === 'Dot' || this.cur.kind === 'LParen' || this.cur.kind === 'LBracket') {
+    if (this.cur().kind === 'Dot' || this.cur().kind === 'LParen' || this.cur().kind === 'LBracket') {
       throw new ExprError('InvalidLambda', {
         body: `'${token.text}.${field.text}' must be used as a plain field; nothing may follow it directly`,
-        suggestion: this.cur.kind === 'Dot' ? `To call a method on a field, wrap it in brackets, for example (${token.text}.${field.text}).Trim().` : null,
+        suggestion: this.cur().kind === 'Dot' ? `To call a method on a field, wrap it in brackets, for example (${token.text}.${field.text}).Trim().` : null,
         position: token.pos,
       });
     }
@@ -525,10 +530,10 @@ class Parser {
 
   /** Parses `Math.Abs | Round | Min | Max "(" args ")"`; any other member is UnknownFunction with a suggestion. */
   private parseMath(token: Token): Node {
-    if (this.cur.kind !== 'Dot') throw new ExprError('Syntax', { body: "'Math' must be followed by a member, for example Math.Abs(x)", position: token.pos });
+    if (this.cur().kind !== 'Dot') throw new ExprError('Syntax', { body: "'Math' must be followed by a member, for example Math.Abs(x)", position: token.pos });
     this.position++;
-    if (this.cur.kind !== 'Identifier') throw this.unexpected(this.cur, 'a Math member such as Abs');
-    const member = this.cur;
+    if (this.cur().kind !== 'Identifier') throw this.unexpected(this.cur(), 'a Math member such as Abs');
+    const member = this.cur();
     this.position++;
     const map = MATH_MEMBERS.find((m) => m[0] === member.text);
     if (map === undefined) {
@@ -538,16 +543,16 @@ class Parser {
         position: token.pos,
       });
     }
-    if (this.cur.kind !== 'LParen') throw this.unexpected(this.cur, `'(' after Math.${member.text}`);
+    if (this.cur().kind !== 'LParen') throw this.unexpected(this.cur(), `'(' after Math.${member.text}`);
     return this.parseCallArguments(map[1], 'Math.' + member.text, token.pos);
   }
 
   /** Parses `string.Join "(" separator, a, b, ... ")"`; any other member is UnknownFunction. */
   private parseStringStatic(token: Token): Node {
-    if (this.cur.kind !== 'Dot') throw new ExprError('Syntax', { body: "'string' must be followed by .Join(separator, a, b, ...)", position: token.pos });
+    if (this.cur().kind !== 'Dot') throw new ExprError('Syntax', { body: "'string' must be followed by .Join(separator, a, b, ...)", position: token.pos });
     this.position++;
-    if (this.cur.kind !== 'Identifier') throw this.unexpected(this.cur, "Join after 'string.'");
-    const member = this.cur;
+    if (this.cur().kind !== 'Identifier') throw this.unexpected(this.cur(), "Join after 'string.'");
+    const member = this.cur();
     this.position++;
     if (member.text !== 'Join') {
       throw new ExprError('UnknownFunction', {
@@ -556,7 +561,7 @@ class Parser {
         position: token.pos,
       });
     }
-    if (this.cur.kind !== 'LParen') throw this.unexpected(this.cur, "'(' after string.Join");
+    if (this.cur().kind !== 'LParen') throw this.unexpected(this.cur(), "'(' after string.Join");
     return this.parseCallArguments('string.Join', 'string.Join', token.pos);
   }
 
@@ -583,14 +588,14 @@ class Parser {
     this.position++;
     this.enter();
     const args: Node[] = [];
-    if (this.cur.kind !== 'RParen') {
+    if (this.cur().kind !== 'RParen') {
       args.push(this.parseTernary());
-      while (this.cur.kind === 'Comma') {
+      while (this.cur().kind === 'Comma') {
         this.position++;
         args.push(this.parseTernary());
       }
     }
-    if (this.cur.kind !== 'RParen') throw this.unexpected(this.cur, "',' or ')'");
+    if (this.cur().kind !== 'RParen') throw this.unexpected(this.cur(), "',' or ')'");
     this.position++;
     this.depth--;
     if (!arityOk(fn, args.length)) {

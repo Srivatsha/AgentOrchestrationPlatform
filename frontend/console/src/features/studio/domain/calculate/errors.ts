@@ -67,10 +67,11 @@ export class ExprError extends Error {
    * @param opts detail: an authored identifier for the fallback wording; body: the specific wording (no line number, no full stop); suggestion; position: 0-based in the expression or -1; absoluteColumn: 1-based column for line-level failures, 0 when unset.
    */
   constructor(
-    public readonly code: string,
+    code: string,
     opts: { detail?: string | null; body?: string | null; suggestion?: string | null; position?: number; absoluteColumn?: number } = {},
   ) {
     super(code);
+    this.code = code;
     this.detail = opts.detail ?? null;
     this.body = opts.body ?? null;
     this.suggestion = opts.suggestion ?? null;
@@ -78,6 +79,8 @@ export class ExprError extends Error {
     this.absoluteColumn = opts.absoluteColumn ?? 0;
   }
 
+  /** The reason code. */
+  readonly code: string;
   /** An authored identifier or reference, or null. */
   readonly detail: string | null;
   /** The specific wording, or null. */
