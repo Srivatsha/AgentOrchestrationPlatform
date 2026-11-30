@@ -9,6 +9,10 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-30: Approvals counts and summary cards merged (50e0c3d6; no migration)
+- Tabs Inbox, Team, Project links, Completed with counts; four summary cards (Inbox, Overdue, Due in 24 h, Completed this week with average decision time) that open filtered lists; project filter held in the URL; nav badge (Inbox plus Project links, all projects). Routes GET /api/v1/approvals/counts and /api/v1/approvals/summary, same access rules as the lists. Security Approved with notes (no cross-project or cross-tenant leak). New tests moved to the fixed tenants before merge.
+- Merge runs on OwnerTest: AgentRunner 1419/1422 (side-port collision only), ApprovalsHitl 96, IdentityAccess 76, PlatformApi (known lease collisions only), AgentCatalog 1088/1091; the full Gateway run was stopped after 36 minutes on the oversized database and replaced by the approvals, route-matrix, project-link and fixed-data classes (199/199); Console build clean, approvals, app, help and shared tests 502/502.
+
 ## 2026-11-30: Calculate step merged (21d20a9b; no migration)
 - Calculate step and two-value Decisions with the shared Expressions engine (C# and TypeScript, 731 shared vectors). Security Approved after two cycles; QA read-only verification pass Approved (Q8 timing bounds noted for widening later).
 - Merge runs on OwnerTest: AgentRunner 1418/1422 (ConnectionTestAndPurgeTests collide with the side-port Runner, as before), Expressions 965, WorkflowRegistry 342/348 then the failing classes 21/21 alone, IdentityAccess 76 (guard test included), WebApiGateway 1533/1537 (node-type count updated to 20; PagingHttpTests are SQL timeouts on the oversized database, an exempt 16c class); Console build clean, vitest 3922/3922.

@@ -258,3 +258,5 @@ No chunk has received an `Escalated` verdict (a spec-level problem, not an imple
 | build-standard-test-users (step 16 item 1) | 10 | MERGED to master c2a710ef 2026-11-30 (owner approval; migration 0080) | Operator persona, fixed test data, guard test, cleanup tst- pass; Security Approved, QA Approved on verification; follow-up 16c |
 
 | build-calculate-step | 10 | MERGED to master 21d20a9b 2026-11-30 (owner approval) | Calculate step, two-value decisions, Expressions engine; Security Approved, QA Approved on verification |
+
+| approval counts and summary cards | 10 | MERGED to master 50e0c3d6 2026-11-30 (owner approval) | Inbox/Completed tabs, counts, cards, project filter, nav badge; Security Approved with notes |
