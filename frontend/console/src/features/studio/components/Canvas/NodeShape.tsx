@@ -39,6 +39,10 @@
 // diamond with a plus (distinct from the amber decision diamond), and a join also shows "waits for all N"
 // and, in run view, "k of N finished" under it (gatewayInfo.ts).
 
+// Updated 2026-11-29 (canvas readability fix): every word is fitted by nodeText.ts so it never leaves the node (a card title wraps to 2 lines
+// then an ellipsis, a decision's words sit inside the diamond, an end node's caption is drawn outside its circle), and the full text is each
+// line's tooltip.
+
 import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefinition';
 import type { GraphNode } from '../../domain/types';
 import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '../../domain/runs/runOverlay';
@@ -50,6 +54,7 @@ import { isTerminalDefinition } from '../../domain/nodeTypes/terminalNodeType';
 import { isParallelGateway, type JoinCaption } from './gatewayInfo';
 import { formatDecisionRule } from './ruleText';
 import { captionPlacement } from './loopFrameGeometry';
+import { cardTextLayout, decisionTextLayout, gatewayTextLayout, terminalCaptionLayout } from './nodeText';
 
 /** How far beyond the connection port the "+" add-next affordance sits, in SVG units (horizontal flow). */
 const ADD_NEXT_GAP = 24;
@@ -81,6 +86,8 @@ export interface NodeShapeProps {
   readonly joinCaption?: JoinCaption;
   /** A short line under the node: a body step's "5 of 8 done" in a run, or "3 steps inside" on a collapsed For Each. */
   readonly caption?: string;
+  /** True under a collapsed For Each: its exit line leaves the bottom port, so the caption sits left of that line (the run page always does this). */
+  readonly captionBesideLine?: boolean;
 }
 
 /**
@@ -140,7 +147,7 @@ function pickNodeColors(category: string, isTerminal: boolean, properties: Reado
  * 4. Unless read-only, draw the "+" add-next affordance one step beyond the connection port; it shows
  *    while the node is hovered or focused.
  */
-export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIssue, direction, isConnectTarget, port, hovered, focused, onRequestAddNext, readOnly = false, runOverlay, joinCaption, caption }: NodeShapeProps) {
+export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIssue, direction, isConnectTarget, port, hovered, focused, onRequestAddNext, readOnly = false, runOverlay, joinCaption, caption, captionBesideLine = false }: NodeShapeProps) {
   const category = definition?.category ?? 'action';
   const isDecision = category === 'decision';
   const isGateway = isParallelGateway(node.nodeType);
@@ -158,6 +165,12 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
 
   // Horizontal: "+" continues past the port along the flow. Vertical: the port is on the bottom
   // edge, so "+" keeps its original right-edge spot (where AddNextNodeMenu's popover opens).
+  const cardText = isTaskCard ? cardTextLayout(label, subLabel) : undefined;
+  const decisionText = isDecision ? decisionTextLayout(label, rule?.text) : undefined;
+  const gatewayText = isGateway ? gatewayTextLayout(label) : undefined;
+  const captionText = isTerminal ? terminalCaptionLayout(label, direction) : undefined;
+  const textLayout = { title: cardText?.title ?? decisionText?.title ?? (gatewayText ? [gatewayText] : captionText ? [] : []) };
+
   const addNext = direction === 'horizontal' ? { x: port.x + ADD_NEXT_GAP, y: port.y } : { x: NODE_WIDTH, y: NODE_HEIGHT / 2 };
 
   return (
@@ -273,28 +286,38 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
           )}
         </g>
       )}
-      <text
-        x={NODE_WIDTH / 2}
-        y={isDecision ? 25 : isGateway ? 46 : subLabel ? NODE_HEIGHT / 2 - 6 : NODE_HEIGHT / 2 + 4}
-        textAnchor="middle"
-        className={`fill-ink font-sans ${isGateway ? 'text-xs' : 'text-sm'}`}
-      >
-        {label}
-      </text>
-      {rule && (
+      {/* Words (nodeText.ts): never wider than the box. The full name is the tooltip of every line, and the group's aria-label carries it too. */}
+      {textLayout.title.map((l, i) => (
+        <text key={i} x={NODE_WIDTH / 2} y={l.y} textAnchor="middle" pointerEvents="none" className={`fill-ink font-sans ${isDiamond || isGateway ? 'text-xs' : 'text-sm'}`} data-testid={`node-title-${node.nodeId}-${i}`}>
+          <title>{label}</title>
+          {l.text}
+        </text>
+      ))}
+      {rule && decisionText?.rule && (
         <text
           x={NODE_WIDTH / 2}
-          y={43}
+          y={decisionText.rule.y}
           textAnchor="middle"
+          pointerEvents="none"
           className={`font-sans text-xs ${rule.configured ? 'fill-ink-soft' : 'fill-ink-muted italic'}`}
           data-testid={`decision-rule-${node.nodeId}`}
         >
           <title>{rule.full}</title>
-          {rule.text}
+          {decisionText.rule.text}
         </text>
       )}
+      {isTerminal && captionText && (
+        <g pointerEvents="none" data-testid={`terminal-caption-${node.nodeId}`}>
+          {captionText.lines.map((l, i) => (
+            <text key={i} x={NODE_WIDTH / 2} y={l.y} textAnchor="middle" className="fill-ink font-sans text-xs">
+              <title>{label}</title>
+              {l.text}
+            </text>
+          ))}
+        </g>
+      )}
       {caption && (
-        <text x={captionPlacement(NODE_HEIGHT, readOnly).x} y={captionPlacement(NODE_HEIGHT, readOnly).y} textAnchor={captionPlacement(NODE_HEIGHT, readOnly).anchor} pointerEvents="none" className="fill-ink-soft text-xs font-sans font-semibold" data-testid={`node-caption-${node.nodeId}`}>
+        <text x={captionPlacement(NODE_HEIGHT, readOnly || captionBesideLine).x} y={captionPlacement(NODE_HEIGHT, readOnly || captionBesideLine).y} textAnchor={captionPlacement(NODE_HEIGHT, readOnly || captionBesideLine).anchor} pointerEvents="none" className="fill-ink-soft text-xs font-sans font-semibold" data-testid={`node-caption-${node.nodeId}`}>
           {caption}
         </text>
       )}
@@ -310,9 +333,10 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
           )}
         </g>
       )}
-      {subLabel && !isDecision && !isGateway && (
-        <text x={NODE_WIDTH / 2} y={NODE_HEIGHT / 2 + 12} textAnchor="middle" className="fill-ink-soft text-xs font-sans">
-          {subLabel}
+      {cardText?.subtitle && (
+        <text x={NODE_WIDTH / 2} y={cardText.subtitle.y} textAnchor="middle" pointerEvents="none" className="fill-ink-soft text-xs font-sans" data-testid={`node-subtitle-${node.nodeId}`}>
+          <title>{subLabel}</title>
+          {cardText.subtitle.text}
         </text>
       )}
       {isStart && (

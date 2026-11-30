@@ -3,7 +3,7 @@
 // rounded corners, the arrowhead aligned with the last segment, and loops routed below the flow.
 
 import { describe, expect, it } from 'vitest';
-import { ARROW_LENGTH, CORNER_RADIUS, FAN_TRUNK_GAP, HOP_RADIUS, LOOP_CLEARANCE, arrowheadFor, choosePorts, findHops, roundedPath, routeEdge, trunkCoordinate } from './routing';
+import { ARROW_LENGTH, CORNER_RADIUS, FAN_TRUNK_GAP, HOP_RADIUS, LOOP_CLEARANCE, arrowheadFor, choosePorts, findHops, roundedPath, routeEdge, trunkCoordinate, edgeLabelBox, LABEL_PILL_HEIGHT } from './routing';
 import { NODE_HEIGHT, NODE_WIDTH, type NodePosition } from './types';
 
 const rect = (x: number, y: number): { position: NodePosition; shape: 'rect' } => ({ position: { x, y }, shape: 'rect' });
@@ -193,12 +193,19 @@ describe('routeEdge: bypass lane (a For Each exit line round its frame)', () => 
     expect(route.labelHorizontal).toBe(true);
   });
 
-  it('vertical layout: out the source right, down the lane to the right, back into the target right', () => {
+  it('vertical layout, target well below: out the source right, down the lane, along above the target, into its top', () => {
     const route = routeEdge({ from: rect(140, 0), to: rect(140, 500), direction: 'vertical', bypass: { lane: 460 } });
     expect(route.fromSide).toBe('right');
-    expect(route.toSide).toBe('right');
+    expect(route.toSide).toBe('top');
     expect(route.points[1].x).toBe(460);
     expect(route.points[2].x).toBe(460);
+    expect(route.arrow.angle).toBe(90);
+    expect(route.points[route.points.length - 1]).toEqual({ x: 140 + NODE_WIDTH / 2, y: 500 });
+  });
+
+  it('vertical layout, target not clearly below: out the source right, down the lane, back into the target right', () => {
+    const route = routeEdge({ from: rect(140, 0), to: rect(140, 100), direction: 'vertical', bypass: { lane: 460 } });
+    expect(route.toSide).toBe('right');
     expect(route.arrow.angle).toBe(180);
   });
 
@@ -277,5 +284,37 @@ describe('routeEdge: fan-out and fan-in trunks', () => {
   it('without a trunk the run stays at the midpoint', () => {
     const route = routeEdge({ from: fork, to: rect(720, 440), direction: 'horizontal' });
     expect(route.points[1].x).toBe((NODE_WIDTH + 720) / 2);
+  });
+});
+
+describe('routeEdge: explicit via points, loop clearance and label pills', () => {
+  it('routes through the given corner points and puts the label on the named run', () => {
+    const route = routeEdge({
+      from: rect(0, 0),
+      to: rect(0, 300),
+      direction: 'vertical',
+      via: { fromSide: 'bottom', toSide: 'top', labelSegment: 0, points: [{ x: 100, y: 100 }, { x: 260, y: 100 }, { x: 260, y: 280 }, { x: 100, y: 280 }] },
+    });
+    expect(route.points[0]).toEqual({ x: 100, y: NODE_HEIGHT });
+    expect(route.points[route.points.length - 1]).toEqual({ x: 100, y: 300 });
+    expect(route.labelPoint).toEqual({ x: 100, y: (NODE_HEIGHT + 100) / 2 });
+    expect(route.labelHorizontal).toBe(false);
+  });
+
+  it('a loop clearance moves the loop-back lane further out', () => {
+    const near = routeEdge({ from: rect(0, 300), to: rect(0, 0), direction: 'vertical', loop: true });
+    const far = routeEdge({ from: rect(0, 300), to: rect(0, 0), direction: 'vertical', loop: true, loopClearance: 64 });
+    expect(near.points[1].x).toBe(-LOOP_CLEARANCE);
+    expect(far.points[1].x).toBe(-64);
+  });
+
+  it('sizes a pill from its text, centred on the run, or beside it', () => {
+    const route = routeEdge({ from: rect(0, 0), to: rect(400, 0), direction: 'horizontal' });
+    const centred = edgeLabelBox(route, 'Each row');
+    expect(centred.height).toBe(LABEL_PILL_HEIGHT);
+    expect(centred.x + centred.width / 2).toBeCloseTo(route.labelPoint.x);
+    expect(centred.y + centred.height / 2).toBeCloseTo(route.labelPoint.y);
+    expect(edgeLabelBox(route, 'Each row', { side: 'before' }).y + LABEL_PILL_HEIGHT).toBeLessThan(route.labelPoint.y);
+    expect(edgeLabelBox(route, 'After all rows').width).toBeGreaterThan(centred.width);
   });
 });

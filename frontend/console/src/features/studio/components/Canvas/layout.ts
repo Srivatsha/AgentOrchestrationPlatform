@@ -5,7 +5,9 @@
 // positions are NOT part of WorkflowGraph (the real wire shape carries no x/y - GraphNodeHttpDto
 // has no such field), so this is purely a rendering concern, kept out of domain/ entirely.
 
-import { NODE_HEIGHT, NODE_WIDTH, computeFrameBounds, rectsIntersect, type FlowFrameData, type LayoutDirection, type NodePosition } from '@flow-canvas';
+import { NODE_HEIGHT, NODE_WIDTH, computeFrameBounds, rectsIntersect, type FlowFrameData, type LayoutDirection, type NodePosition, type Rect } from '@flow-canvas';
+import { terminalCaptionLayout } from './nodeText';
+import { TERMINAL_TYPE_ID } from '../../domain/nodeTypes/terminalNodeType';
 import { deriveLoopMemberships } from '../../domain/loops/loopMembership';
 import type { WorkflowGraph } from '../../domain/types';
 
@@ -15,18 +17,20 @@ import type { WorkflowGraph } from '../../domain/types';
 export { NODE_HEIGHT, NODE_WIDTH };
 export type { LayoutDirection, NodePosition };
 
-const COLUMN_WIDTH = 240;
-const ROW_HEIGHT = 110;
+/** Across (vertical layout) or along (horizontal layout) the flow, between neighbouring nodes: 100 clear of the 200-wide box, room for a word such as "Approved" on the line between them (owner request, 2026-11-29; was 240). */
+const COLUMN_WIDTH = 300;
+/** Down (vertical layout) or across (horizontal layout) between rows: a 64-high box, a two-line end caption under or over it, and room for a line to turn (owner request, 2026-11-29; was 110). */
+const ROW_HEIGHT = 130;
 const LEFT_MARGIN = 40;
 /** Vertical layout leaves room on the left for loop-closing lines, which run down the left side, and their "retry loop" label (owner, 2026-11-25). */
 const VERTICAL_LEFT_MARGIN = 140;
 const TOP_MARGIN = 40;
 /** Gap kept between a frame and a step moved out of its area. */
 const FRAME_CLEARANCE = 24;
-/** Smallest gap, down the page, from a For Each to its first body step: the frame's padding and header band (88) plus room for the "each row" word (vertical layout). */
-const LOOP_GAP_VERTICAL = 120;
-/** Smallest gap, across the page, from a For Each to its first body step: the frame's padding plus room for the "each row" word (horizontal layout). */
-const LOOP_GAP_HORIZONTAL = 120;
+/** Smallest gap, down the page, from a For Each to its first body step: the frame's padding and header band (88) plus 62 for the "Each row" pill and the turn of the line into the frame (vertical layout). */
+const LOOP_GAP_VERTICAL = 150;
+/** Smallest gap, across the page, from a For Each to its first body step: the frame's padding plus room for the "Each row" pill on the level line (horizontal layout). */
+const LOOP_GAP_HORIZONTAL = 140;
 /** Room kept above the topmost frame in horizontal layout, for the exit line and its word. */
 const LOOP_TOP_ROOM = 64;
 /** Room kept left of the leftmost body step in vertical layout, for the loop-back line (36) and its word. */
@@ -57,7 +61,7 @@ const LOOP_LEFT_ROOM = 140;
  *    its first body step (`reserveLoopSpace`), and afterwards the layout is shifted so the frame header, the exit line and the
  *    loop-back line stay on the canvas (`keepLoopLinesOnCanvas`). Studio and the run page both start from this layout, so they agree.
  */
-export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection = 'horizontal'): ReadonlyMap<string, NodePosition> {
+export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection = 'horizontal', legacyOrdering = false): ReadonlyMap<string, NodePosition> {
   const adjacency = new Map<string, string[]>();
   for (const node of graph.nodes) {
     adjacency.set(node.nodeId, []);
@@ -82,18 +86,22 @@ export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection =
     }
   }
 
+  // Forward placement (2026-11-29): a step sits after its LATEST feeder, so a forward line never climbs; only loop-backs go up.
+  if (!legacyOrdering) for (const [id, depth] of forwardDepths(graph)) depthByNode.set(id, depth);
   pushAfterLoopLayers(graph, adjacency, depthByNode);
+  deepenTerminals(graph, depthByNode);
 
   const maxDepth = Math.max(0, ...Array.from(depthByNode.values()));
   const unreachableColumn = maxDepth + 1;
 
+  const orderInLayer = legacyOrdering ? new Map<string, number>() : orderLayers(graph, depthByNode, unreachableColumn);
   const rowCountByColumn = new Map<number, number>();
   const positions = new Map<string, NodePosition>();
 
   for (const node of graph.nodes) {
     const layer = depthByNode.get(node.nodeId) ?? unreachableColumn;
-    const siblingIndex = rowCountByColumn.get(layer) ?? 0;
-    rowCountByColumn.set(layer, siblingIndex + 1);
+    const siblingIndex = orderInLayer.get(node.nodeId) ?? rowCountByColumn.get(layer) ?? 0;
+    rowCountByColumn.set(layer, (rowCountByColumn.get(layer) ?? 0) + 1);
     positions.set(
       node.nodeId,
       direction === 'horizontal'
@@ -103,7 +111,246 @@ export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection =
   }
 
   reserveLoopSpace(graph, positions, direction);
-  return keepLoopLinesOnCanvas(graph, avoidFrames(graph, positions, direction), direction);
+  keepAfterLoopBeyondFrames(graph, positions, direction);
+  avoidFrames(graph, positions, direction);
+  separateBoxes(graph, positions, direction);
+  return keepLoopLinesOnCanvas(graph, positions, direction);
+}
+
+/**
+ * Layers by the longest forward path from the start, ignoring the edges that close a cycle (a loop-back).
+ * @param graph The workflow graph.
+ * @returns The layer of every step reachable from the start.
+ * @remarks
+ * Steps:
+ * 1. Walk depth-first from the start; an edge to a step still on the walk's stack closes a cycle and is set aside.
+ * 2. Take the steps in reverse finishing order (a topological order of the remaining edges).
+ * 3. A step's layer is one more than its deepest feeder over the remaining edges, so every forward line runs from an earlier layer to a later one.
+ */
+function forwardDepths(graph: WorkflowGraph): Map<string, number> {
+  const depth = new Map<string, number>();
+  const ids = new Set(graph.nodes.map((n) => n.nodeId));
+  if (!ids.has(graph.startNodeId)) return depth;
+  const outgoing = new Map<string, string[]>();
+  for (const e of graph.edges) if (ids.has(e.fromNodeId) && ids.has(e.toNodeId)) outgoing.set(e.fromNodeId, [...(outgoing.get(e.fromNodeId) ?? []), e.toNodeId]);
+  const state = new Map<string, 'open' | 'done'>();
+  const back = new Set<string>();
+  const finished: string[] = [];
+  const stack: { id: string; next: number }[] = [{ id: graph.startNodeId, next: 0 }];
+  state.set(graph.startNodeId, 'open');
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    const targets = outgoing.get(top.id) ?? [];
+    if (top.next >= targets.length) {
+      state.set(top.id, 'done');
+      finished.push(top.id);
+      stack.pop();
+      continue;
+    }
+    const to = targets[top.next];
+    top.next += 1;
+    const seen = state.get(to);
+    if (seen === 'open') back.add(`${top.id}>${to}`);
+    else if (seen === undefined) {
+      state.set(to, 'open');
+      stack.push({ id: to, next: 0 });
+    }
+  }
+  depth.set(graph.startNodeId, 0);
+  for (const id of [...finished].reverse()) {
+    const d = depth.get(id) ?? 0;
+    depth.set(id, d);
+    for (const to of outgoing.get(id) ?? []) {
+      if (back.has(`${id}>${to}`)) continue;
+      depth.set(to, Math.max(depth.get(to) ?? 0, d + 1));
+    }
+  }
+  return depth;
+}
+
+/**
+ * Orders the steps inside each layer to cut line crossings (barycenter sweeps), keeping each For Each's body together.
+ * @param graph The workflow graph.
+ * @param depthByNode The layer of each step.
+ * @param unreachableLayer The layer that holds steps with none.
+ * @returns The place (0, 1, 2 ...) of every step within its layer.
+ * @remarks
+ * Steps:
+ * 1. Start from the graph's own order, so a graph with nothing to untangle keeps its familiar look.
+ * 2. Sweep down (each layer ordered by the mean place of the steps feeding it) and up (by the mean place of the steps it feeds), four rounds, stable on ties.
+ * 3. The body steps of one For Each that share a layer move as one block, at the mean of their members, so a frame is never split by a step that is not in it.
+ * 4. Lines that close a cycle (a loop-back, from a later layer to an earlier or the same one) are not counted.
+ */
+function orderLayers(graph: WorkflowGraph, depthByNode: ReadonlyMap<string, number>, unreachableLayer: number): Map<string, number> {
+  const layerOf = (id: string) => depthByNode.get(id) ?? unreachableLayer;
+  const layers = new Map<number, string[]>();
+  for (const n of graph.nodes) layers.set(layerOf(n.nodeId), [...(layers.get(layerOf(n.nodeId)) ?? []), n.nodeId]);
+  const feeders = new Map<string, string[]>();
+  const followers = new Map<string, string[]>();
+  const byId = new Map(graph.nodes.map((n) => [n.nodeId, n]));
+  const link = (from: string, to: string) => {
+    feeders.set(to, [...(feeders.get(to) ?? []), from]);
+    followers.set(from, [...(followers.get(from) ?? []), to]);
+  };
+  for (const e of graph.edges) {
+    if (!depthByNode.has(e.fromNodeId) || !depthByNode.has(e.toNodeId) || layerOf(e.fromNodeId) >= layerOf(e.toNodeId)) continue;
+    const span = layerOf(e.toNodeId) - layerOf(e.fromNodeId);
+    // A line that skips layers keeps a slot free in each layer it passes (a "dummy" step), so no step is put on its path. Error lines into an end
+    // bundle on a lane beside the column, and a For Each's exit runs round its frame, so neither reserves slots.
+    const bundled = e.conditionType === 'OnFailure' && byId.get(e.toNodeId)?.nodeType === TERMINAL_TYPE_ID;
+    const exit = byId.get(e.fromNodeId)?.nodeType === 'loop.foreach' && e.conditionType === 'Always';
+    if (span <= 1 || bundled || exit) {
+      link(e.fromNodeId, e.toNodeId);
+      continue;
+    }
+    let previous = e.fromNodeId;
+    for (let layer = layerOf(e.fromNodeId) + 1; layer < layerOf(e.toNodeId); layer += 1) {
+      const dummy = `~${e.edgeId}~${layer}`;
+      layers.set(layer, [...(layers.get(layer) ?? []), dummy]);
+      link(previous, dummy);
+      previous = dummy;
+    }
+    link(previous, e.toNodeId);
+  }
+  const groupOf = new Map<string, string>();
+  for (const m of deriveLoopMemberships(graph).sort((a, b) => b.memberIds.length - a.memberIds.length)) for (const id of m.memberIds) groupOf.set(id, m.loopNodeId);
+  const place = new Map<string, number>();
+  const refresh = () => {
+    for (const ids of layers.values()) ids.forEach((id, i) => place.set(id, i));
+  };
+  refresh();
+  const sweep = (layerNo: number, neighbours: ReadonlyMap<string, string[]>) => {
+    const ids = layers.get(layerNo);
+    if (!ids || ids.length < 2) return;
+    const value = (id: string) => {
+      const ns = neighbours.get(id) ?? [];
+      return ns.length === 0 ? place.get(id)! : ns.reduce((sum, n) => sum + place.get(n)!, 0) / ns.length;
+    };
+    const items: { ids: string[]; value: number; first: number }[] = [];
+    const grouped = new Map<string, string[]>();
+    for (const id of ids) {
+      const g = groupOf.get(id);
+      if (g === undefined) items.push({ ids: [id], value: value(id), first: place.get(id)! });
+      else grouped.set(g, [...(grouped.get(g) ?? []), id]);
+    }
+    for (const members of grouped.values()) {
+      const sorted = [...members].sort((a, b) => value(a) - value(b) || place.get(a)! - place.get(b)!);
+      items.push({ ids: sorted, value: members.reduce((s, id) => s + value(id), 0) / members.length, first: Math.min(...members.map((id) => place.get(id)!)) });
+    }
+    items.sort((a, b) => a.value - b.value || a.first - b.first);
+    layers.set(layerNo, items.flatMap((i) => i.ids));
+    refresh();
+  };
+  const layerNumbers = [...layers.keys()].sort((a, b) => a - b);
+  for (let round = 0; round < 4; round += 1) {
+    for (const l of layerNumbers) sweep(l, feeders);
+    for (const l of [...layerNumbers].reverse()) sweep(l, followers);
+  }
+  for (const key of [...place.keys()]) if (key.startsWith('~')) place.delete(key);
+  return place;
+}
+
+/** Room kept between a frame's far edge and the steps after its loop: the exit line's turn above the target (24) and its arrowhead, down the page. */
+const AFTER_LOOP_GAP_VERTICAL = 72;
+/** Room kept between a frame's far edge and the steps after its loop, across the page (horizontal layout). */
+const AFTER_LOOP_GAP_HORIZONTAL = 56;
+/** Space kept between two boxes (a node, or an end node with its caption) by the overlap rule. */
+const BOX_GAP = 10;
+
+/**
+ * Puts every step that runs after a For Each beyond the whole frame, treating the frame as one block (owner request, 2026-11-29).
+ * @param graph The workflow graph.
+ * @param positions Positions to adjust in place.
+ * @param direction Which way the flow reads.
+ * @remarks
+ * Steps:
+ * 1. For each loop that has a framed body, smallest first, collect the steps after it: everything reachable from its exit (Always) targets without entering the loop or its body.
+ * 2. Take the frame's bounds from the current positions; the steps after the loop must start at least AFTER_LOOP_GAP beyond its far edge along the flow (below it in vertical layout, right of it in horizontal layout).
+ * 3. When the nearest of them starts closer, move all of them together along the flow by the shortfall, so their layout relative to each other is kept.
+ */
+function keepAfterLoopBeyondFrames(graph: WorkflowGraph, positions: Map<string, NodePosition>, direction: LayoutDirection): void {
+  const vertical = direction === 'vertical';
+  const outgoing = new Map<string, string[]>();
+  for (const e of graph.edges) outgoing.set(e.fromNodeId, [...(outgoing.get(e.fromNodeId) ?? []), e.toNodeId]);
+  for (const m of deriveLoopMemberships(graph).sort((a, b) => a.memberIds.length - b.memberIds.length)) {
+    if (m.memberIds.length === 0 || !positions.has(m.loopNodeId)) continue;
+    const inside = new Set([m.loopNodeId, ...m.memberIds]);
+    const after = new Set<string>();
+    const stack = m.exitEdges.map((e) => e.toNodeId);
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (after.has(id) || inside.has(id)) continue;
+      after.add(id);
+      for (const next of outgoing.get(id) ?? []) stack.push(next);
+    }
+    const placed = [...after].filter((id) => positions.has(id));
+    if (placed.length === 0) continue;
+    const frame: FlowFrameData = { id: m.loopNodeId, variant: 'loop', ownerNodeId: m.loopNodeId, memberNodeIds: m.memberIds, collapsed: false, header: { title: '' } };
+    const rect = computeFrameBounds([frame], positions, direction).get(m.loopNodeId);
+    if (!rect) continue;
+    const need = vertical ? rect.y + rect.height + AFTER_LOOP_GAP_VERTICAL : rect.x + rect.width + AFTER_LOOP_GAP_HORIZONTAL;
+    const nearest = Math.min(...placed.map((id) => (vertical ? positions.get(id)!.y : positions.get(id)!.x)));
+    const shortfall = need - nearest;
+    if (shortfall <= 0) continue;
+    for (const id of placed) {
+      const p = positions.get(id)!;
+      positions.set(id, vertical ? { x: p.x, y: p.y + shortfall } : { x: p.x + shortfall, y: p.y });
+    }
+  }
+}
+
+/**
+ * The overlap rule: no node box, end circle or end caption overlaps another box or a frame it is not part of.
+ * @param graph The workflow graph.
+ * @param positions Positions to adjust in place.
+ * @param direction Which way the flow reads.
+ * @remarks
+ * Steps:
+ * 1. Visit nodes along the flow (then across it), so earlier rows keep their places.
+ * 2. A node's boxes are its own box and, for an end node, its caption box (below it in vertical layout, above it in horizontal layout).
+ * 3. While any of them touches a box already placed (BOX_GAP apart) or a frame that does not hold the node, slide the node across the flow by 20 units (right, or down), up to a limit.
+ * Auto layout never produces an overlap on its own in ordinary graphs, so this only acts on the odd case (a side column of ends, a hand-drawn long chain).
+ */
+function separateBoxes(graph: WorkflowGraph, positions: Map<string, NodePosition>, direction: LayoutDirection): void {
+  const vertical = direction === 'vertical';
+  const memberships = deriveLoopMemberships(graph).filter((m) => m.memberIds.length > 0);
+  const frameRects = new Map<string, Rect>();
+  for (const m of memberships) {
+    const frame: FlowFrameData = { id: m.loopNodeId, variant: 'loop', ownerNodeId: m.loopNodeId, memberNodeIds: m.memberIds, collapsed: false, header: { title: '' } };
+    const rect = computeFrameBounds([frame], positions, direction).get(m.loopNodeId);
+    if (rect) frameRects.set(m.loopNodeId, rect);
+  }
+  const heldBy = (id: string): Set<string> => new Set(memberships.filter((m) => m.memberIds.includes(id) || m.loopNodeId === id).map((m) => m.loopNodeId));
+  const byId = new Map(graph.nodes.map((n) => [n.nodeId, n]));
+  const boxesAt = (id: string, p: NodePosition): Rect[] => {
+    const node = byId.get(id);
+    const boxes: Rect[] = [{ x: p.x, y: p.y, width: NODE_WIDTH, height: NODE_HEIGHT }];
+    if (node?.nodeType === TERMINAL_TYPE_ID) {
+      const c = terminalCaptionLayout(node.displayName ?? node.nodeId, direction).box;
+      boxes.push({ x: p.x + c.x, y: p.y + c.y, width: c.width, height: c.height });
+    }
+    return boxes;
+  };
+  const grow = (r: Rect): Rect => ({ x: r.x - BOX_GAP, y: r.y - BOX_GAP, width: r.width + 2 * BOX_GAP, height: r.height + 2 * BOX_GAP });
+  const order = graph.nodes.map((n) => n.nodeId).filter((id) => positions.has(id)).sort((a, b) => {
+    const pa = positions.get(a)!;
+    const pb = positions.get(b)!;
+    return vertical ? pa.y - pb.y || pa.x - pb.x : pa.x - pb.x || pa.y - pb.y;
+  });
+  const placed: Rect[] = [];
+  for (const id of order) {
+    let p = positions.get(id)!;
+    const mine = heldBy(id);
+    for (let tries = 0; tries < 120; tries += 1) {
+      const boxes = boxesAt(id, p);
+      const hitsPlaced = boxes.some((b) => placed.some((o) => rectsIntersect(grow(b), o)));
+      const hitsFrame = [...frameRects].some(([loopId, r]) => !mine.has(loopId) && boxes.some((b) => rectsIntersect(b, r)));
+      if (!hitsPlaced && !hitsFrame) break;
+      p = vertical ? { x: p.x + 20, y: p.y } : { x: p.x, y: p.y + 20 };
+    }
+    positions.set(id, p);
+    placed.push(...boxesAt(id, p));
+  }
 }
 
 /**
@@ -159,6 +406,22 @@ function keepLoopLinesOnCanvas(graph: WorkflowGraph, positions: Map<string, Node
   const dx = direction === 'vertical' ? Math.max(0, LOOP_LEFT_ROOM - leftmostBody) : 0;
   if (dx === 0 && dy === 0) return positions;
   return new Map([...positions].map(([id, p]) => [id, { x: p.x + dx, y: p.y + dy }]));
+}
+
+/**
+ * Moves an end node that several steps feed to one layer past the last of them (owner request, 2026-11-29), so every line into it
+ * runs forward and several On error lines into one failed end can share one lane instead of some of them climbing back up.
+ * Steps: for every terminal node with a layer, take the deepest layer among the steps that have an edge into it and move the terminal one beyond that when it is not already. Terminals have no outgoing edges, so nothing else moves.
+ */
+function deepenTerminals(graph: WorkflowGraph, depthByNode: Map<string, number>): void {
+  const terminals = new Set(graph.nodes.filter((n) => n.nodeType === TERMINAL_TYPE_ID).map((n) => n.nodeId));
+  for (const id of terminals) {
+    const own = depthByNode.get(id);
+    if (own === undefined) continue;
+    const feeders = graph.edges.filter((e) => e.toNodeId === id && e.fromNodeId !== id && !terminals.has(e.fromNodeId)).map((e) => depthByNode.get(e.fromNodeId));
+    const deepest = Math.max(own - 1, ...feeders.filter((d): d is number => d !== undefined));
+    if (deepest + 1 > own) depthByNode.set(id, deepest + 1);
+  }
 }
 
 /**

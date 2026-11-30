@@ -68,6 +68,17 @@ A project's login must meet the same rule as the connection's own login: it can 
 - **A connection that is not a database** (a mailbox or browser) shows no login line and no button.
 - **Links that existed before this check** keep running, but any change to them needs a read-only check before it can be approved.
 
+## Troubleshooting: a link I cannot approve
+
+The approval panel can show several of these at once. Work through them in order:
+
+1. **"You cannot approve your own request."** A second person must approve. Sign in as someone else with the approve permission (in the demo, **Maya Approver**).
+2. **"This project's login for this connection is not in the vault yet, so nothing was run."** The login is only a pointer, and nothing is stored at its vault entry yet. Open the login (Projects > the project > assets, or the link's **Signs in with** login) to see its **vault entry name**, for example `credentials/<tenant>/relational/customer-onboarding-demolab`, and ask your vault team to store a **read-only** login there. For local development, run `scripts\dev-add-vault-login.ps1 -EntryName <that name>`. A side-port app reads the vault file of the folder it was started from, so store it in that folder's `scripts\.logs`.
+3. **"This project's login can change data..."** with Approve off. This also shows while the login has not been checked. Click **Check this login** once the login is stored. It must come back **read-only** before Approve turns on. If it says the login can change data, ask your DBA for a read-only login (in the demo lab, `demolab_reader`), store that one at the same entry, and check again.
+4. **Approve.** After approval, runs in that project sign in with that login.
+
+If the project does not really need the connection, **withdraw** the request instead (the person who asked, or a tenant Admin).
+
 ## What takes effect when
 
 - **A change waits for approval.** While a new login or new data waits for a second person, runs keep using the current approved login and data. Nothing changes until it is approved.

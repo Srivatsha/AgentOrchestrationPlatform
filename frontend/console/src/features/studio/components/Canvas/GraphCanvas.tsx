@@ -43,7 +43,7 @@ import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { WorkflowGraph } from '../../domain/types';
 import { planConnect, planReconnect } from '../../state/graphSelectionOps';
 import { AddNextNodeMenu } from './AddNextNodeMenu';
-import { ALIGN_TOLERANCE, studioEdgeStyle, type LoopRole, type StudioEdgeFacts } from './edgeStyle';
+import { ALIGN_TOLERANCE, sharedInputEdgeIds, studioEdgeStyle, type LoopRole, type StudioEdgeFacts } from './edgeStyle';
 import { DECISION_TYPE_ID } from '../../domain/nodeTypes/decisionNodeType';
 import { PARALLEL_JOIN_TYPE_ID } from '../../domain/nodeTypes/parallelJoinNodeType';
 import { joinCaption } from './gatewayInfo';
@@ -52,10 +52,9 @@ import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '../../domain/runs/runOve
 import type { LayoutDirection, NodePosition } from './layout';
 import { shapeKindOf } from './nodeBoundary';
 import { NodeShape } from './NodeShape';
-import { entryLaneFor } from './loopFrameGeometry';
-
-/** How far outside the frame a For Each's exit line runs (canvas units). */
-const EXIT_LANE_GAP = 28;
+import { entryViaFor, exitLaneFor, loopBackClearanceFor } from './loopFrameGeometry';
+import { terminalCaptionLayout } from './nodeText';
+import { isTerminalDefinition } from '../../domain/nodeTypes/terminalNodeType';
 
 /** Props for the canvas. */
 export interface GraphCanvasProps {
@@ -209,10 +208,12 @@ export function GraphCanvas({
             ariaLabel: `${label} node (${definition?.displayName ?? node.nodeType})${startNote}${ruleNote}${joinNote}${runNote}`,
             className: overlay === 'not-reached' ? 'opacity-60' : undefined,
             attributes: { 'data-run-overlay': overlay },
+            // A terminal's caption sits outside its circle: lines route around it, words keep off it and the canvas is sized to hold it.
+            clearBoxes: isTerminalDefinition(definition) ? [terminalCaptionLayout(label, direction).box] : undefined,
           },
         ];
       }),
-    [graph, nodeTypes, positions, runOverlay],
+    [graph, nodeTypes, positions, runOverlay, direction],
   );
   const joinCaptions = useMemo(
     () => new Map(graph.nodes.filter((n) => n.nodeType === PARALLEL_JOIN_TYPE_ID).map((n) => [n.nodeId, joinCaption(graph, n.nodeId, runOverlay)] as const)),
@@ -236,6 +237,16 @@ export function GraphCanvas({
     }
     // The frame each For Each draws, so its exit line can run around it instead of through its body (same bounds the canvas draws).
     const frameRects = computeFrameBounds(frames, positions, direction);
+    // Forward lines that share a target and a condition merge into one trunk above the target.
+    const merging = sharedInputEdgeIds(
+      graph.edges.flatMap((edge) => {
+        const a = positions.get(edge.fromNodeId);
+        const b = positions.get(edge.toNodeId);
+        if (!a || !b) return [];
+        const cyc = cycles.some((c) => c.has(edge.fromNodeId) && c.has(edge.toNodeId));
+        return [{ id: edge.edgeId, to: edge.toNodeId, conditionType: edge.conditionType, loopClose: cyc && (direction === 'horizontal' ? b.x <= a.x : b.y <= a.y) }];
+      }),
+    );
     for (const edge of graph.edges) {
       const fromPosition = positions.get(edge.fromNodeId);
       const toPosition = positions.get(edge.toNodeId);
@@ -254,27 +265,29 @@ export function GraphCanvas({
         yesInLine: yesInLineBySource.get(edge.fromNodeId) ?? true,
         loopRole: loopRole?.role,
         loopWords: loopRole ? loopWordsFor(graph, loopRole.loopNodeId) : undefined,
+        sharedInput: merging.has(edge.edgeId),
       });
-      // The exit line of an open For Each with a body leaves round the frame: over it (horizontal flow) or to its right (vertical flow).
+      // The exit line of an open For Each with a body leaves round the frame, in its own lane: over it (horizontal flow) or well to its right (vertical flow).
       const exitFrame = loopRole?.role === 'exit' ? frames.find((f) => f.id === loopRole.loopNodeId && !f.collapsed && f.memberNodeIds.length > 0) : undefined;
       const exitRect = exitFrame ? frameRects.get(exitFrame.id) : undefined;
-      let bypass = exitRect ? { lane: direction === 'horizontal' ? exitRect.y - EXIT_LANE_GAP : exitRect.x + exitRect.width + EXIT_LANE_GAP } : undefined;
-      // Run page only (Studio is unchanged): the line into the body (vertical flow) runs down a lane just right of the frame and enters the first step's side, below the header band, so it never crosses the title or progress bar.
+      const bypass = exitRect ? { lane: exitLaneFor(direction, exitRect) } : undefined;
+      // The line into the body (vertical flow) leaves the For Each's bottom, runs down a lane just right of the frame and enters the frame below the header band, so it never crosses the title or progress bar.
       const entryFrame = loopRole?.role === 'body-entry' ? frames.find((f) => f.id === loopRole.loopNodeId && !f.collapsed && f.memberNodeIds.length > 0) : undefined;
       const entryRect = entryFrame ? frameRects.get(entryFrame.id) : undefined;
-      const entryLane = entryRect && loopProgress ? entryLaneFor(direction, entryRect) : undefined;
-      if (entryLane !== undefined) bypass = { lane: entryLane };
+      const via = entryRect ? entryViaFor(direction, fromPosition, toPosition, entryRect) : undefined;
       list.push({
         id: edge.edgeId,
         from: edge.fromNodeId,
         to: edge.toNodeId,
         loop: isLoopClose,
         bypass,
+        via,
+        loopClearance: loopRole?.role === 'loop-back' ? loopBackClearanceFor(direction) : undefined,
         runState: takenEdgeIds ? (takenEdgeIds.has(edge.edgeId) ? 'taken' : 'untaken') : undefined,
       });
     }
     return { canvasEdges: list, edgeFacts: facts };
-  }, [graph, nodesById, positions, cycles, direction, takenEdgeIds, loopRoles, frames, loopProgress]);
+  }, [graph, nodesById, positions, cycles, direction, takenEdgeIds, loopRoles, frames]);
 
   /** Studio's look for one canvas edge (see edgeStyle.ts). */
   const edgeStyle = (edge: FlowEdgeData) => {
@@ -330,6 +343,7 @@ export function GraphCanvas({
         runOverlay={runOverlay?.get(node.nodeId)}
         joinCaption={joinCaptions.get(node.nodeId)}
         caption={captionFor(node.nodeId)}
+        captionBesideLine={collapsedLoops.has(node.nodeId)}
       />
     );
   };

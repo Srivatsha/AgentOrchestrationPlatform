@@ -105,7 +105,7 @@ describe('loop frame warnings', () => {
 describe('loop wording', () => {
   it('says rows after a Read table and names the source and cap', () => {
     const words = loopWordsFor(rowsLoopGraph({ loopProps: { MaxItems: '500' } }), 'loop');
-    expect(words).toMatchObject({ each: 'each row', next: 'next row', after: 'after all rows', title: 'For each row', chip: '{{item}}' });
+    expect(words).toMatchObject({ each: 'Each row', next: 'Next row', after: 'After all rows', title: 'For each row', chip: '{{item}}' });
     expect(words.subtitle).toBe('rows from Read attachment, up to 500, one at a time');
   });
 
@@ -113,7 +113,7 @@ describe('loop wording', () => {
     const graph = rowsLoopGraph();
     const other = { ...graph, nodes: graph.nodes.map((n) => (n.nodeId === 'read' ? { ...n, nodeType: 'tool.run' } : n)) };
     const words = loopWordsFor(other, 'loop');
-    expect(words).toMatchObject({ each: 'each item', next: 'next item', after: 'after all items' });
+    expect(words).toMatchObject({ each: 'Each item', next: 'Next item', after: 'After all items' });
     expect(words.subtitle).toBe('items from Read attachment, up to 50, one at a time');
   });
 

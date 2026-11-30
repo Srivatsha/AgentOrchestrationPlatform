@@ -10,8 +10,8 @@
 // This file only reports presses (select, reconnect start); FlowCanvas owns the gesture and the host owns saving.
 
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { routeEdge, type RouteEnd } from './routing';
-import type { LayoutDirection, Point, PortSide } from './types';
+import { edgeLabelBox, routeEdge, type RouteEnd, type RouteOptions } from './routing';
+import type { LayoutDirection, Point, PortSide, Rect } from './types';
 
 /** What the canvas needs to know about an edge to draw it. */
 export interface FlowEdgeData {
@@ -22,8 +22,14 @@ export interface FlowEdgeData {
   readonly loop?: boolean;
   /** Route this line around an area between its ends, along this lane (see `RouteOptions.bypass`); a For Each's exit line uses it to pass the frame. */
   readonly bypass?: { readonly lane: number };
+  /** A loop-closing line's distance from the nodes (see `RouteOptions.loopClearance`). */
+  readonly loopClearance?: number;
+  /** Explicit route through corner points (see `RouteOptions.via`); a For Each's line into its body uses it to enter the frame below the header band. */
+  readonly via?: RouteOptions['via'];
   /** Run view only: whether the watched run travelled this edge. Absent when no run is shown. */
   readonly runState?: 'taken' | 'untaken';
+  /** Set by the canvas for an edge that joins a shared lane with others into the same target (see bundles.ts). */
+  readonly bundle?: { readonly lane: number; readonly role: 'trunk' | 'stub' };
 }
 
 /** How the host wants one edge to look and read. Every field is optional; the defaults are neutral. */
@@ -37,6 +43,18 @@ export interface FlowEdgeStyle {
    * Default: above a horizontal run, to the right of a vertical one. A host uses it to keep a label off a frame the line runs beside.
    */
   readonly labelSide?: 'before' | 'after';
+  /**
+   * Draw the label on a pill (a rounded box filled with the surface colour and outlined in the line's colour) instead of bare text.
+   * The pill sits centred on its run, so the line never strikes through the text; with `labelSide` set it sits beside the run instead.
+   */
+  readonly labelPill?: boolean;
+  /**
+   * Let the canvas place the label (always on a pill): it picks a straight run and a spot that touches no node, caption or other label (labels.ts).
+   * Without it the label sits where `labelPosition`, `labelSide` and `labelPill` say.
+   */
+  readonly labelAuto?: boolean;
+  /** Lines with the same key and the same target share one lane and enter the target once (bundles.ts); absent means the line is never bundled. */
+  readonly bundleKey?: string;
   /** Any CSS colour or `var(...)` for the line and arrowhead. */
   readonly color?: string;
   /** Colour of the label; defaults to the line colour. */
@@ -72,6 +90,13 @@ export interface FlowEdgeProps {
   readonly className?: string;
   /** Where this line hops over crossing vertical lines (computed by the canvas from every route). */
   readonly hops?: readonly Point[];
+  /** Boxes the line must route around (see `RouteOptions.obstacles`). */
+  readonly obstacles?: readonly Rect[];
+  /**
+   * Where the canvas placed this edge's label pill (see labels.ts). A rectangle draws the label there; null draws no label (a duplicate on a
+   * bundled lane); absent keeps the label's own placement.
+   */
+  readonly labelRect?: Rect | null;
 }
 
 /**
@@ -84,8 +109,11 @@ export interface FlowEdgeProps {
  * 4. The group is a keyboard-focusable button: Enter or Space selects the edge.
  * 5. A selected edge with `onReconnectStart` shows a handle on each end.
  */
-export function FlowEdge({ edge, from, to, direction, style, isSelected, onSelect, onReconnectStart, isBeingReconnected = false, className = '', hops }: FlowEdgeProps) {
-  const route = routeEdge({ from, to, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk, hops, bypass: edge.bypass });
+export function FlowEdge({ edge, from, to, direction, style, isSelected, onSelect, onReconnectStart, isBeingReconnected = false, className = '', hops, obstacles, labelRect }: FlowEdgeProps) {
+  const route = routeEdge({ from, to, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk, hops, bypass: edge.bypass, loopClearance: edge.loopClearance, via: edge.via, obstacles, bundle: edge.bundle });
+  const legacyPill = style.label && style.labelPill && !(style.labelAuto && labelRect !== undefined) ? edgeLabelBox(route, style.label, { atSource: style.labelPosition === 'source', side: style.labelSide }) : undefined;
+  const pill = style.label && style.labelAuto && labelRect !== undefined ? (labelRect ?? undefined) : legacyPill;
+  const labelDropped = style.labelAuto && labelRect === null;
   const defaultColor = isSelected ? 'var(--flow-accent, #2563eb)' : 'var(--flow-edge-color, #64748b)';
   const color = style.color ?? (edge.runState === 'untaken' ? 'var(--flow-edge-muted, #94a3b8)' : defaultColor);
   const width = style.width ?? (edge.runState === 'taken' ? 3 : edge.runState === 'untaken' ? 1.25 : isSelected ? 3 : 1.5);
@@ -120,12 +148,16 @@ export function FlowEdge({ edge, from, to, direction, style, isSelected, onSelec
       {/* A wider invisible stroke so a thin line is easy to hit with the pointer. */}
       <path d={route.path} fill="none" stroke="transparent" strokeWidth={12} />
       <path d={route.path} fill="none" stroke={color} strokeWidth={width} strokeDasharray={dash} strokeLinejoin="round" data-testid={`edge-path-${edge.id}`} />
-      <polygon points={route.arrow.points} fill={color} stroke={color} strokeWidth={1} strokeLinejoin="round" data-testid={`edge-arrow-${edge.id}`} />
-      {style.label && (
+      {route.arrowVisible && <polygon points={route.arrow.points} fill={color} stroke={color} strokeWidth={1} strokeLinejoin="round" data-testid={`edge-arrow-${edge.id}`} />}
+      {pill && (
+        <rect x={pill.x} y={pill.y} width={pill.width} height={pill.height} rx={pill.height / 2} fill="var(--flow-label-bg, var(--color-surface, #ffffff))" stroke={color} strokeWidth={1} data-testid={`edge-label-pill-${edge.id}`} />
+      )}
+      {style.label && !labelDropped && (
         <text
-          x={labelX}
-          y={labelY}
-          textAnchor={labelAnchor}
+          x={pill ? pill.x + pill.width / 2 : labelX}
+          y={pill ? pill.y + pill.height / 2 : labelY}
+          textAnchor={pill ? 'middle' : labelAnchor}
+          dominantBaseline={pill ? 'central' : undefined}
           fill={labelColor}
           style={{ fontSize: 'var(--flow-label-size, 12px)', fontFamily: 'var(--flow-font, inherit)' }}
           data-testid={`edge-label-${edge.id}`}
