@@ -214,6 +214,23 @@ describe('Decision compare with', () => {
     expect(screen.queryByTestId('decision-compare-with-problem')).toBeNull();
   });
 
+  it('with both fields set the bound value wins: the panel opens on Another value, hides the fixed box and says the fixed value is ignored', () => {
+    render(<Harness nodeId="check" nodeType="decision" initial={{ Field: field, Operator: 'Equals', ExpectedValue: '80', CompareWithBinding: '{{nodes.invoice.output.qty}}' }} />);
+    expect(screen.getByRole('radio', { name: 'Another value from the run' })).toBeChecked();
+    expect(screen.queryByLabelText(/Expected value/)).toBeNull();
+    expect(screen.getByLabelText(/Value from the run/)).toHaveValue('{{nodes.invoice.output.qty}}');
+    const note = screen.getByTestId('decision-compare-with-replaces');
+    expect(note).toHaveTextContent('replaces the fixed expected value');
+    expect(note).toHaveTextContent('still stored on this step and is ignored');
+  });
+
+  it('says a bound value replaces the fixed one, without the stored-value remark when no fixed value is stored', () => {
+    render(<Harness nodeId="check" nodeType="decision" initial={{ Field: field, Operator: 'Equals', CompareWithBinding: '{{nodes.invoice.output.qty}}' }} />);
+    const note = screen.getByTestId('decision-compare-with-replaces');
+    expect(note).toHaveTextContent('replaces the fixed expected value');
+    expect(note).not.toHaveTextContent('still stored');
+  });
+
   it('draws Compare with as one labelled group (a fieldset with a legend)', () => {
     render(<Harness nodeId="check" nodeType="decision" initial={{}} />);
     expect(screen.getByRole('group', { name: 'Compare with' })).toBeInTheDocument();

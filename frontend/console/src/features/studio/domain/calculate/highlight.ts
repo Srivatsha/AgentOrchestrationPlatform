@@ -18,11 +18,27 @@ const tokenizeLine = createRuleTokenizer([
   { kind: 'punct', pattern: /[=+\-*/<>!&|?:,.()[\]]+/ },
 ]);
 
+/**
+ * The most characters of one line that are coloured. The regular expression rules can retry from every position of an unfinished {{ or quote, which is quadratic on a very long
+ * line, so only the head of a line (longer than any valid expression plus its name) is coloured and the rest is left plain.
+ */
+const MAX_COLOURED = 2200;
+
 /** One run of text with its colour kind and whether it is under an error. */
 export interface Segment {
   readonly kind: TokenKind;
   readonly text: string;
   readonly error: boolean;
+}
+
+/**
+ * Colours a line, but only its first MAX_COLOURED characters (see above); the rest is one plain token, so the tokens still concatenate to the line.
+ * @param line The physical line.
+ * @returns The tokens.
+ */
+function colourLine(line: string): Token[] {
+  if (line.length <= MAX_COLOURED) return tokenizeLine(line);
+  return [...tokenizeLine(line.slice(0, MAX_COLOURED)), { kind: 'plain', text: line.slice(MAX_COLOURED) }];
 }
 
 /**
@@ -33,15 +49,15 @@ export interface Segment {
  * @remarks Steps: colour the line; when there is an error, work out the range to underline (the word, text or {{binding}} that starts at the column, at least one character, and the last character when the column is past the end of the line); cut the runs at the range edges and mark the inside.
  */
 export function lineSegments(line: string, errorColumn: number | null): Segment[] {
-  const tokens: readonly Token[] = tokenizeLine(line);
+  const tokens: readonly Token[] = colourLine(line);
   if (errorColumn === null || line.length === 0) return tokens.map((t) => ({ kind: t.kind, text: t.text, error: false }));
   let start = Math.min(Math.max(errorColumn - 1, 0), line.length - 1);
   if (line[start] === ' ' || line[start] === '\t') {
     // Point at the next visible character when the column lands on a space.
-    const next = line.slice(start).search(/\S/);
+    const next = line.slice(start, start + MAX_COLOURED).search(/\S/);
     if (next > 0) start += next;
   }
-  const word = /^(?:\{\{[^}\n]*\}\}|"(?:[^"\\\n]|\\.)*"?|[A-Za-z0-9_]+|\S)/.exec(line.slice(start));
+  const word = /^(?:\{\{[^}\n]*\}\}|"(?:[^"\\\n]|\\.)*"?|[A-Za-z0-9_]+|\S)/.exec(line.slice(start, start + MAX_COLOURED));
   const end = start + Math.max(word ? word[0].length : 1, 1);
   const out: Segment[] = [];
   let offset = 0;

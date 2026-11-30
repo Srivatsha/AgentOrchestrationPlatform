@@ -28,9 +28,18 @@ function ordinal(a: string, b: string): number {
   return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
 }
 
+/** True for one character of whitespace (JavaScript's own whitespace set plus U+0085). */
+function isWhite(ch: string): boolean {
+  return ch === '\u0085' || ch.trim() === '';
+}
+
 /** Trims the whitespace the C# default Trim removes (used only for the Decision's numeric-text coercion). */
 function trimWhite(text: string): string {
-  return text.replace(/^[\s\u0085]+|[\s\u0085]+$/g, '');
+  let start = 0;
+  let end = text.length;
+  while (start < end && isWhite(text[start]!)) start++;
+  while (end > start && isWhite(text[end - 1]!)) end--;
+  return text.slice(start, end);
 }
 
 /**

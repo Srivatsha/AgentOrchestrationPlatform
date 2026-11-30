@@ -7,7 +7,7 @@ export type ReasonCode =
   | 'InvalidCharacter' | 'Syntax' | 'InvalidName' | 'DuplicateName' | 'UnknownName' | 'UnknownFunction' | 'UnknownMethod'
   | 'InvalidLambda' | 'InvalidFormat' | 'WrongArguments' | 'NumberOutOfRange' | 'InvalidDate' | 'InvalidArgument'
   | 'MissingValue' | 'IndexOutOfRange' | 'TypeMismatch' | 'DivisionByZero' | 'Overflow' | 'EmptyList' | 'ExpressionTooLong'
-  | 'TooManyLines' | 'TooDeep' | 'ListTooLarge' | 'TextTooLong' | 'TooMuchWork';
+  | 'TooManyLines' | 'TooDeep' | 'ListTooLarge' | 'TextTooLong' | 'TooMuchWork' | 'InvalidText' | 'TimedOut' | 'InternalError';
 
 /** The size limits of the engine (GRAMMAR section 7). */
 export const LIMITS = {
@@ -19,6 +19,10 @@ export const LIMITS = {
   maxTextLength: 65_536,
   maxBindingLength: 500,
   maxRowVisits: 1_000_000,
+  maxWorkUnits: 5_000_000,
+  divisionWorkUnits: 8,
+  workTextChars: 64,
+  maxNumberTextLength: 400,
   maxNumberDigits: 28,
   divisionScale: 10,
 } as const;
@@ -54,7 +58,10 @@ export function describeCode(code: string): string {
     case 'TooDeep': return 'the expression is nested too deeply';
     case 'ListTooLarge': return 'the list has more rows than the limit allows';
     case 'TextTooLong': return 'the text is longer than the limit allows';
-    case 'TooMuchWork': return 'more list rows would be read than the limit allows';
+    case 'InvalidText': return 'the text is not valid Unicode (it holds a lone surrogate)';
+    case 'TimedOut': return 'the calculation took too long and was stopped';
+    case 'InternalError': return 'the calculation failed unexpectedly';
+    case 'TooMuchWork': return 'more list rows would be read, or more work would be done, than the limit allows';
     default: return 'the calculation failed';
   }
 }
@@ -120,4 +127,22 @@ export function isDigit(c: string | undefined): boolean {
 /** True for an ASCII letter. */
 export function isLetter(c: string | undefined): boolean {
   return c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'));
+}
+
+/** True for a space or a tab. */
+export function isBlankChar(c: string | undefined): boolean {
+  return c === ' ' || c === '\t';
+}
+
+/**
+ * Trims spaces and tabs only, in one linear pass (no regular expression, so a very long run of blanks cannot make it slow).
+ * @param s The text.
+ * @returns The text without leading and trailing spaces and tabs.
+ */
+export function trimBlank(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && isBlankChar(s[start])) start++;
+  while (end > start && isBlankChar(s[end - 1])) end--;
+  return s.slice(start, end);
 }

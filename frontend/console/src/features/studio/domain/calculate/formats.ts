@@ -84,9 +84,18 @@ export function toLowerAscii(text: string): string {
   return text.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
 }
 
+/** True for the code of a space, tab, carriage return or line feed. */
+function isAsciiBlank(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0d || code === 0x0a;
+}
+
 /** Removes leading and trailing space, tab, carriage return and line feed (and nothing else). */
 export function trimAscii(text: string): string {
-  return text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+  let start = 0;
+  let end = text.length;
+  while (start < end && isAsciiBlank(text.charCodeAt(start))) start++;
+  while (end > start && isAsciiBlank(text.charCodeAt(end - 1))) end--;
+  return text.slice(start, end);
 }
 
 /** One thing an unknown word might have been: the text compared against and the text to show. */

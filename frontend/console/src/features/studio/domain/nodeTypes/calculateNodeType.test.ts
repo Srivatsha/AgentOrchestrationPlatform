@@ -95,6 +95,15 @@ describe('decision compare-with', () => {
     expect(run({ CompareWithBinding: '{{nodes.calc.output.tolerance}}' })).toEqual([]);
   });
 
+  it('lets CompareWithBinding win when both fields are set: the fixed value is ignored, never required or checked', () => {
+    expect(run({ ExpectedValue: '80', CompareWithBinding: '{{nodes.calc.output.tolerance}}' })).toEqual([]);
+    expect(run({ ExpectedValue: '', CompareWithBinding: '{{nodes.calc.output.tolerance}}' })).toEqual([]);
+    // The binding is still checked, and a good fixed value does not rescue a bad binding.
+    expect(run({ ExpectedValue: '80', CompareWithBinding: 'x {{nodes.calc.output.t}}' }).map((i) => i.code)).toEqual(['DECISION_COMPARE_WITH_INVALID']);
+    // The canvas rule reads the binding too, not the fixed value.
+    expect(formatDecisionRule({ Field: 'score', Operator: 'Equals', ExpectedValue: '80', CompareWithBinding: '{{nodes.calc.output.tolerance}}' }).text).toContain('tolerance');
+  });
+
   it('refuses a compare-with that is not exactly one binding', () => {
     expect(run({ CompareWithBinding: '5' }).map((i) => i.code)).toEqual(['DECISION_COMPARE_WITH_INVALID']);
     expect(run({ CompareWithBinding: 'x {{nodes.calc.output.t}}' }).map((i) => i.code)).toEqual(['DECISION_COMPARE_WITH_INVALID']);

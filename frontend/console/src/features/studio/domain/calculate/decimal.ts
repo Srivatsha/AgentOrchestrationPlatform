@@ -60,38 +60,38 @@ export function decFromInt(n: number): Dec {
   return { m: BigInt(n), s: 0 };
 }
 
+/** True for an ASCII digit (0 to 9); false for undefined and every other character. */
+function isD(c: string | undefined): boolean {
+  return c !== undefined && c >= '0' && c <= '9';
+}
+
 /**
- * Parses a number literal or a JSON number's text into a normalized number.
+ * Parses a number literal or a JSON number's text into a normalized number (the one number text rule of GRAMMAR section 4, linear in the text).
  * @param text The text, such as 12, 0.10, -3.5 or 1E3.
- * @param allowSignAndExponent True for JSON numbers; false for grammar literals (digits and one optional fraction only).
+ * @param allowSignAndExponent True for JSON numbers (leading minus, e/E with 1 to 5 exponent digits); false for grammar literals (digits and one optional fraction only).
  * @returns The number, or null when the text is not a number in range.
- * @remarks Steps: split sign, integer digits, fraction digits and exponent by hand; build mantissa and scale; apply the exponent (up to 60 up, scale up to 400 down); refuse out-of-range results.
+ * @remarks Steps: refuse text over 400 characters; scan sign, integer digits, fraction digits and exponent by hand (at most 5 exponent digits); refuse a positive exponent above 60 and a negative one with (fraction digits - exponent) above 400, even for zero; skip leading zeros without copying; the scale is (fraction digits - exponent), trailing zeros are dropped while the scale is above 0, a negative scale appends zeros; refuse more than 28 significant digits or a scale above 28 on the STRING, before any BigInt exists; then build the BigInt from at most 28 digits.
  */
 export function parseDec(text: string, allowSignAndExponent: boolean): Dec | null {
+  if (text.length > LIMITS.maxNumberTextLength) return null;
   let i = 0;
   let negative = false;
   if (allowSignAndExponent && text[i] === '-') {
     negative = true;
     i++;
   }
-  let digits = '';
-  let scale = 0;
-  let intDigits = 0;
-  const isD = (c: string | undefined): boolean => c !== undefined && c >= '0' && c <= '9';
-  while (i < text.length && isD(text[i])) {
-    digits += text[i++];
-    intDigits++;
-  }
-  if (intDigits === 0) return null;
+  const intStart = i;
+  while (i < text.length && isD(text[i])) i++;
+  const intEnd = i;
+  if (intEnd === intStart) return null;
+  let fractionStart = i;
+  let fractionEnd = i;
   if (text[i] === '.') {
     i++;
-    let fractionDigits = 0;
-    while (i < text.length && isD(text[i])) {
-      digits += text[i++];
-      fractionDigits++;
-    }
-    if (fractionDigits === 0) return null;
-    scale = fractionDigits;
+    fractionStart = i;
+    while (i < text.length && isD(text[i])) i++;
+    fractionEnd = i;
+    if (fractionEnd === fractionStart) return null;
   }
   let exponent = 0;
   if (i < text.length && allowSignAndExponent && (text[i] === 'e' || text[i] === 'E')) {
@@ -110,20 +110,24 @@ export function parseDec(text: string, allowSignAndExponent: boolean): Dec | nul
     if (expNegative) exponent = -exponent;
   }
   if (i !== text.length) return null;
-  let mantissa = BigInt(digits);
-  if (negative) mantissa = -mantissa;
-  if (exponent > 0) {
-    if (exponent > 60) return null;
-    const shifted = scale - exponent;
-    if (shifted >= 0) scale = shifted;
-    else {
-      mantissa *= pow10(-shifted);
-      scale = 0;
-    }
-  } else if (exponent < 0) {
-    scale += -exponent;
-    if (scale > 400) return null;
+  const fractionLength = fractionEnd - fractionStart;
+  if (exponent > 60 || (exponent < 0 && fractionLength - exponent > 400)) return null;
+  const digits = text.slice(intStart, intEnd) + text.slice(fractionStart, fractionEnd);
+  let lead = 0;
+  while (lead < digits.length && digits[lead] === '0') lead++;
+  if (lead === digits.length) return ZERO;
+  let scale = fractionLength - exponent;
+  let end = digits.length;
+  while (scale > 0 && end > lead && digits[end - 1] === '0') {
+    end--;
+    scale--;
   }
+  const significant = end - lead;
+  const extraZeros = scale < 0 ? -scale : 0;
+  if (scale < 0) scale = 0;
+  if (significant + extraZeros > LIMITS.maxNumberDigits || scale > LIMITS.maxNumberDigits) return null;
+  let mantissa = BigInt(digits.slice(lead, end) + '0'.repeat(extraZeros));
+  if (negative) mantissa = -mantissa;
   return makeDec(mantissa, scale);
 }
 

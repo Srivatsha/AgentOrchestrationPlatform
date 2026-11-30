@@ -8,7 +8,7 @@
 import { addDec, cmpDec, decFromInt, divDec, makeDec, mulDec, negDec, absDec, roundDec, subDec, ZERO, type Dec } from './decimal';
 import { compareValues } from './compare';
 import { daysBetween, formatDateOnly, parseIsoDate } from './dates';
-import { ExprError, LIMITS, describeCode } from './errors';
+import { ExprError, LIMITS, describeCode, isBlankChar, trimBlank } from './errors';
 import { formatNumber, parseFormat, toLowerAscii, toUpperAscii, trimAscii } from './formats';
 import { findBindings, tokenize } from './lexer';
 import { isReserved, parseTokens, type Node, type ParseScope } from './parser';
@@ -81,18 +81,13 @@ export function splitLines(text: string | null | undefined): string[] {
 
 /** True when a line holds only spaces and tabs. */
 function isBlank(line: string): boolean {
-  return /^[ \t]*$/.test(line);
-}
-
-/** Trims spaces and tabs only. */
-function trimBlank(s: string): string {
-  return s.replace(/^[ \t]+|[ \t]+$/g, '');
+  return firstNonBlank(line) === line.length;
 }
 
 /** The 0-based index of the first character that is not a space or tab. */
 function firstNonBlank(line: string): number {
   let i = 0;
-  while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i++;
+  while (i < line.length && isBlankChar(line[i])) i++;
   return i;
 }
 
@@ -202,7 +197,7 @@ export function parseExpressions(input: string | null | undefined | readonly str
         throw new ExprError('DuplicateName', { body: `'${duplicate}' is already defined on an earlier line`, absoluteColumn: firstColumn });
       }
       const rest = raw.slice(eq + 1);
-      expressionOffset = eq + 1 + (rest.length - rest.replace(/^[ \t]+/, '').length);
+      expressionOffset = eq + 1 + firstNonBlank(rest);
       const expression = trimBlank(rest);
       if (expression.length === 0) throw new ExprError('Syntax', { body: "there is nothing after '='; write the expression to calculate", absoluteColumn: eq + 1 });
       if (expression.length > LIMITS.maxExpressionLength) {
@@ -370,6 +365,7 @@ function average(total: Dec, count: number): Scalar {
 class Evaluator {
   private readonly bindings: ReadonlyMap<string, BindingValue>;
   private rowVisits = 0;
+  private work = 0;
   private row: Row | null = null;
 
   /**
@@ -381,14 +377,28 @@ class Evaluator {
   }
 
   /**
+   * Charges work units against the evaluation's budget (GRAMMAR section 7, Work budget).
+   * @param units The units to add (0 or more).
+   * @param position The 0-based position the failure points at, or -1 to let the node being evaluated supply its own.
+   * @remarks Steps: add the units; when the running total exceeds 5,000,000 fail with TooMuchWork (a total of exactly 5,000,000 passes). The charge is made before the work is done.
+   */
+  private charge(units: number, position = -1): void {
+    this.work += units;
+    if (this.work > LIMITS.maxWorkUnits) {
+      throw new ExprError('TooMuchWork', { body: 'the calculation would do more than 5000000 units of work', position });
+    }
+  }
+
+  /**
    * Evaluates one node, giving a failure without a position the position of the node.
    * @param node The node.
    * @param scope The values of earlier lines by name.
    * @returns The value.
-   * @remarks Steps: evaluate the node; a failure with no position yet (the innermost failing node is reached first) takes this node's position and is rethrown.
+   * @remarks Steps: charge one work unit for the node (inside the try, so a budget failure points at this node); evaluate it; a failure with no position yet (the innermost failing node is reached first) takes this node's position and is rethrown.
    */
   eval(node: Node, scope: ReadonlyMap<string, Value>): Value {
     try {
+      this.charge(1);
       return this.evalCore(node, scope);
     } catch (ex) {
       if (ex instanceof ExprError && ex.position < 0) throw ex.withPosition(node.pos);
@@ -423,6 +433,7 @@ class Evaluator {
       case 'compare': {
         const left = scalar(node.left, this.eval(node.left, scope));
         const right = scalar(node.right, this.eval(node.right, scope));
+        this.charge(left.t === 'text' && right.t === 'text' ? textUnits(left.v.length + right.v.length) : 0);
         const r = compareValues(left, right, node.op);
         if (r.ok) return boolV(r.value);
         throw r.errorCode === 'TypeMismatch'
@@ -438,7 +449,7 @@ class Evaluator {
 
   /**
    * Evaluates a flat chain of + - * / left to right with exact decimal arithmetic.
-   * @remarks Steps: evaluate the first operand; for each step evaluate the next operand, then require both to be numbers (TypeMismatch at the operand), refuse division by zero, compute exactly, and map a result that does not fit to Overflow (both at the operator).
+   * @remarks Steps: evaluate the first operand; for each step evaluate the next operand, then require both to be numbers (TypeMismatch at the operand), charge the step (1 unit, 8 for a division, at the operator), refuse division by zero, compute exactly, and map a result that does not fit to Overflow (both at the operator).
    */
   private evalArithmetic(node: Extract<Node, { k: 'arith' }>, scope: ReadonlyMap<string, Value>): Value {
     let accumulator = this.eval(node.first, scope);
@@ -447,6 +458,7 @@ class Evaluator {
       const right = this.eval(step.operand, scope);
       const a = numberOf(accumulatorNode, accumulator);
       const b = numberOf(step.operand, right);
+      this.charge(step.op === '/' ? LIMITS.divisionWorkUnits : 1, step.pos);
       let result: Dec | null;
       if (step.op === '+') result = addDec(a, b);
       else if (step.op === '-') result = subDec(a, b);
@@ -476,6 +488,7 @@ class Evaluator {
         let total: Dec = ZERO;
         for (const row of rows) {
           this.countRow();
+          this.charge(1);
           const cell = row.get(field);
           if (cell === undefined) throw new ExprError('MissingValue', { body: `a row has no value for field '${field}'` });
           const next = addDec(total, numberOf(args[1]!, cell));
@@ -491,6 +504,7 @@ class Evaluator {
           text += canonical(scalar(node, value));
           checkLength(text);
         }
+        this.charge(textUnits(text.length));
         return textV(text);
       }
       case 'string.Join': {
@@ -502,15 +516,20 @@ class Evaluator {
           text += canonical(scalar(values[i]!.node, values[i]!.value));
           checkLength(text);
         }
+        this.charge(textUnits(text.length));
         return textV(text);
       }
       case 'days': {
         const first = this.eval(args[0]!, scope);
         const second = this.eval(args[1]!, scope);
+        this.charge(dateTextUnits(first) + dateTextUnits(second));
         return numV(decFromInt(daysBetween(asDate(args[0]!, first), asDate(args[1]!, second))));
       }
-      case 'date':
-        return dateV(asDate(args[0]!, this.eval(args[0]!, scope)));
+      case 'date': {
+        const argument = this.eval(args[0]!, scope);
+        this.charge(dateTextUnits(argument));
+        return dateV(asDate(args[0]!, argument));
+      }
       default:
         break;
     }
@@ -534,7 +553,7 @@ class Evaluator {
 
   /**
    * Evaluates a method call: Count, Sum, Average, Any, All, ToUpper, ToLower, Trim or ToString.
-   * @remarks Steps: evaluate the receiver; Count needs a list; Sum, Average, Any, All need a list and run the lambda per row; ToUpper, ToLower, Trim need text and map ASCII only; ToString() gives the canonical text; ToString(format) needs a number with a numeric format or a date with yyyy-MM-dd.
+   * @remarks Work: ToUpper, ToLower and Trim charge by the receiver length, ToString() by the result length, ToString(format) 1 unit. Steps: evaluate the receiver; Count needs a list; Sum, Average, Any, All need a list and run the lambda per row; ToUpper, ToLower, Trim need text and map ASCII only; ToString() gives the canonical text; ToString(format) needs a number with a numeric format or a date with yyyy-MM-dd.
    */
   private evalMethod(method: Extract<Node, { k: 'method' }>, scope: ReadonlyMap<string, Value>): Value {
     const receiver = this.eval(method.receiver, scope);
@@ -542,21 +561,27 @@ class Evaluator {
       case 'Count': return numV(decFromInt(listRows(method.receiver, receiver).length));
       case 'Sum': case 'Average': case 'Any': case 'All':
         return this.evalLambdaMethod(method, listRows(method.receiver, receiver), scope);
-      case 'ToUpper': return textV(toUpperAscii(textOf(method.receiver, receiver)));
-      case 'ToLower': return textV(toLowerAscii(textOf(method.receiver, receiver)));
-      case 'Trim': return textV(trimAscii(textOf(method.receiver, receiver)));
+      case 'ToUpper': return textV(toUpperAscii(this.chargedText(method.receiver, receiver)));
+      case 'ToLower': return textV(toLowerAscii(this.chargedText(method.receiver, receiver)));
+      case 'Trim': return textV(trimAscii(this.chargedText(method.receiver, receiver)));
       case 'ToString': {
         const value = scalar(method.receiver, receiver);
-        if (method.args.length === 0) return textV(canonical(value));
+        if (method.args.length === 0) {
+          const shownText = canonical(value);
+          this.charge(textUnits(shownText.length));
+          return textV(shownText);
+        }
         const formatNode = method.args[0] as Extract<Node, { k: 'text' }>;
         const parsed = parseFormat(formatNode.value)!;
         if (value.t !== 'number' && value.t !== 'date') {
           throw new ExprError('TypeMismatch', { body: `ToString with a format needs a number or a date but found ${typeName(value)}`, position: method.receiver.pos });
         }
         if (parsed.isDate) {
+          this.charge(1);
           if (value.t === 'date') return textV(formatDateOnly(value.ms));
           throw new ExprError('InvalidFormat', { body: 'the format yyyy-MM-dd is for dates but the value is a number', position: formatNode.pos });
         }
+        this.charge(1);
         if (value.t === 'number') return textV(formatNumber(value.n, parsed.numeric!));
         throw new ExprError('InvalidFormat', { body: 'a numeric format needs a number but the value is a date', position: formatNode.pos });
       }
@@ -567,7 +592,7 @@ class Evaluator {
 
   /**
    * Runs Sum, Average, Any or All over the rows of a list.
-   * @remarks Steps: for each row count one row read (TooMuchWork past 1,000,000), bind the row, evaluate the body, then add (Sum, Average) or test (Any, All, stopping at the first deciding row); the row binding is always restored afterwards.
+   * @remarks Steps: for each row count one row read (TooMuchWork past 1,000,000) and charge one work unit, bind the row, evaluate the body, then add (Sum, Average) or test (Any, All, stopping at the first deciding row); the row binding is always restored afterwards.
    */
   private evalLambdaMethod(method: Extract<Node, { k: 'method' }>, rows: readonly Row[], scope: ReadonlyMap<string, Value>): Value {
     const body = method.body!;
@@ -576,6 +601,7 @@ class Evaluator {
     try {
       for (const row of rows) {
         this.countRow();
+        this.charge(1);
         this.row = row;
         const value = this.eval(body, scope);
         if (method.method === 'Sum' || method.method === 'Average') {
@@ -615,7 +641,20 @@ class Evaluator {
     return cell;
   }
 
-  /** Counts one list row read against the work limit (TooMuchWork past 1,000,000 in one evaluation). */
+  /**
+   * Requires text and charges the text operation that is about to read it.
+   * @param node The node that produced the value.
+   * @param value The value.
+   * @returns The text.
+   * @remarks Steps: require text (TypeMismatch otherwise); charge ceil(length / 64) work units.
+   */
+  private chargedText(node: Node, value: Value): string {
+    const text = textOf(node, value);
+    this.charge(textUnits(text.length));
+    return text;
+  }
+
+  /** Counts one list row read against the row limit (TooMuchWork past 1,000,000 in one evaluation; the work budget is charged separately). */
   private countRow(): void {
     if (++this.rowVisits > LIMITS.maxRowVisits) throw new ExprError('TooMuchWork', { body: 'more than 1000000 list rows would be read' });
   }
@@ -634,6 +673,16 @@ class Evaluator {
     if (value.t === 'text' && value.v.length > LIMITS.maxTextLength) throw new ExprError('TextTooLong', { body: 'the text is longer than 65536 characters' });
     return value;
   }
+}
+
+/** The work units of a text operation over n characters: ceil(n / 64), 0 for none. */
+function textUnits(characters: number): number {
+  return Math.ceil(characters / LIMITS.workTextChars);
+}
+
+/** The work units for reading a date argument: the text units of its text, or 0 when it is already a date. */
+function dateTextUnits(value: Value): number {
+  return value.t === 'text' ? textUnits(value.v.length) : 0;
 }
 
 /** Refuses text longer than the text limit. */

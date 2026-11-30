@@ -5,7 +5,7 @@
 // Pure and bounded: nesting is limited to 64 levels, so no input can overflow the call stack; invalid text gives null, never an exception.
 
 import { parseDec } from './decimal';
-import { LIMITS } from './errors';
+import { LIMITS, isDigit } from './errors';
 import { boolV, numV, textV, type BindingValue, type Row, type Scalar } from './values';
 
 /** A JSON value whose numbers keep their source text. */
@@ -18,7 +18,6 @@ export type ExactJson =
   | { readonly kind: 'object'; readonly entries: readonly (readonly [string, ExactJson])[] };
 
 const MAX_JSON_DEPTH = 64;
-const NUMBER_PATTERN = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/;
 
 /** The cursor state of one parse. */
 class Reader {
@@ -68,12 +67,53 @@ function readValue(r: Reader, depth: number): ExactJson | null {
   if (rest.startsWith('true')) { r.pos += 4; return { kind: 'bool', value: true }; }
   if (rest.startsWith('false')) { r.pos += 5; return { kind: 'bool', value: false }; }
   if (rest.startsWith('null')) { r.pos += 4; return { kind: 'null' }; }
-  const m = NUMBER_PATTERN.exec(r.text.slice(r.pos, r.pos + 400));
-  if (m) {
-    r.pos += m[0].length;
-    return { kind: 'number', raw: m[0] };
+  const raw = readNumber(r);
+  return raw === null ? null : { kind: 'number', raw };
+}
+
+/**
+ * Reads a JSON number at the cursor by hand (linear, no regular expression): an optional minus, 0 or a non-zero digit followed by digits, an optional fraction of 1 or more digits, an optional e/E exponent with an optional sign and 1 or more digits.
+ * @param r The reader.
+ * @returns The number's exact source text (any length; the number rules of decimal.ts refuse a long one later, as NumberOutOfRange), or null when there is no number here.
+ */
+function readNumber(r: Reader): string | null {
+  const t = r.text;
+  const start = r.pos;
+  let i = start;
+  if (t[i] === '-') i++;
+  if (t[i] === '0') i++;
+  else if (isDigit(t[i])) while (isDigit(t[i])) i++;
+  else return null;
+  if (t[i] === '.') {
+    i++;
+    if (!isDigit(t[i])) return null;
+    while (isDigit(t[i])) i++;
   }
-  return null;
+  if (t[i] === 'e' || t[i] === 'E') {
+    i++;
+    if (t[i] === '+' || t[i] === '-') i++;
+    if (!isDigit(t[i])) return null;
+    while (isDigit(t[i])) i++;
+  }
+  r.pos = i;
+  return t.slice(start, i);
+}
+
+/**
+ * True when the text holds a lone UTF-16 surrogate (a high one not directly followed by a low one, or a low one not preceded by a high one). JSON.parse-style readers accept such text; the engine cannot hold it.
+ * @param text The text.
+ * @returns True for a lone surrogate.
+ */
+export function hasLoneSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) return true;
+  }
+  return false;
 }
 
 /** Reads a JSON string at the opening quote (escapes \" \\ \/ \b \f \n \r \t \uXXXX); null when malformed. */
@@ -160,7 +200,9 @@ function scalarOf(v: ExactJson): { value: Scalar } | { errorCode: string } {
       const n = parseDec(v.raw, true);
       return n === null ? { errorCode: 'NumberOutOfRange' } : { value: numV(n) };
     }
-    case 'string': return v.value.length > LIMITS.maxTextLength ? { errorCode: 'TextTooLong' } : { value: textV(v.value) };
+    case 'string':
+      if (hasLoneSurrogate(v.value)) return { errorCode: 'InvalidText' };
+      return v.value.length > LIMITS.maxTextLength ? { errorCode: 'TextTooLong' } : { value: textV(v.value) };
     case 'bool': return { value: boolV(v.value) };
     case 'null': return { errorCode: 'MissingValue' };
     default: return { errorCode: 'TypeMismatch' };
@@ -171,7 +213,7 @@ function scalarOf(v: ExactJson): { value: Scalar } | { errorCode: string } {
  * Converts parsed JSON to an engine binding value, exactly as the server does.
  * @param v The parsed JSON.
  * @returns A number (exact), text, yes/no, or a list of rows (fields that are numbers, strings or booleans; null and nested fields are left out); a failed binding carrying a code otherwise.
- * @remarks Steps: an array becomes a list (over 10,000 rows is ListTooLarge; an element that is not an object is TypeMismatch; a field with a hard error such as NumberOutOfRange fails the whole binding); anything else is one scalar.
+ * @remarks Steps: an array becomes a list (over 10,000 rows is ListTooLarge; an element that is not an object is TypeMismatch; a field with a hard error such as NumberOutOfRange or InvalidText (a string or a property name holding a lone surrogate) fails the whole binding, in field order); anything else is one scalar.
  */
 export function toBindingValue(v: ExactJson): BindingValue {
   if (v.kind === 'array') {
@@ -186,6 +228,7 @@ export function toBindingValue(v: ExactJson): BindingValue {
           if (cell.errorCode !== 'MissingValue' && cell.errorCode !== 'TypeMismatch') return { errorCode: cell.errorCode };
           continue;
         }
+        if (hasLoneSurrogate(name)) return { errorCode: 'InvalidText' };
         row.set(name, cell.value);
       }
       rows.push(row);
@@ -194,6 +237,16 @@ export function toBindingValue(v: ExactJson): BindingValue {
   }
   const s = scalarOf(v);
   return 'errorCode' in s ? { errorCode: s.errorCode } : { value: s.value };
+}
+
+/**
+ * The JSON bridge for raw JSON text (the server's JsonValues.FromJson).
+ * @param json The raw JSON text of one binding.
+ * @returns The binding value; text that is not valid JSON (leading zeros such as 007, trailing text, nesting over 64) is a TypeMismatch binding.
+ */
+export function jsonTextToBinding(json: string): BindingValue {
+  const parsed = parseExactJson(json);
+  return parsed === null ? { errorCode: 'TypeMismatch' } : toBindingValue(parsed);
 }
 
 /**
@@ -217,7 +270,7 @@ export function parseSampleValue(text: string): BindingValue | null {
   }
   if (t.startsWith('"')) {
     const json = parseExactJson(t);
-    if (json !== null && json.kind === 'string') return { value: textV(json.value) };
+    if (json !== null && json.kind === 'string') return hasLoneSurrogate(json.value) ? { errorCode: 'InvalidText' } : { value: textV(json.value) };
   }
   return { value: textV(text) };
 }

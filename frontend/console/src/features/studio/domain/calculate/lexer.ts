@@ -3,7 +3,7 @@
 // ASCII only outside text literals, plain digit numbers, double-quoted text with two escapes, and {{ reference }} as ONE token that is never parsed.
 // Every token records its 0-based position (UTF-16 units) in the expression.
 
-import { ExprError, LIMITS, charText, isDigit, isLetter } from './errors';
+import { ExprError, LIMITS, charText, isDigit, isLetter, trimBlank } from './errors';
 
 /** The kinds of token. */
 export type TokenKind =
@@ -38,7 +38,7 @@ function invalid(c: string, position: number): ExprError {
  * @param text The expression.
  * @param start The position of the opening quote.
  * @returns The unescaped text and the position after the closing quote.
- * @remarks Steps: read until the closing quote; only \" and \\ are escapes (else Syntax); control characters are InvalidCharacter; running out of input is Syntax.
+ * @remarks Steps: read until the closing quote; only \" and \\ are escapes (else Syntax); control characters and a lone UTF-16 surrogate (a high one not followed by a low one, or a low one not preceded by a high one) are InvalidCharacter, a valid pair is kept; running out of input is Syntax.
  */
 function readText(text: string, start: number): { value: string; next: number } {
   let i = start + 1;
@@ -49,7 +49,16 @@ function readText(text: string, start: number): { value: string; next: number } 
     const c = text[i++]!;
     if (c === '"') return { value: out, next: i };
     const code = c.charCodeAt(0);
-    if (code < 0x20 || code === 0x7f) throw new ExprError('InvalidCharacter', { body: `character '${charText(c)}' is not allowed inside text`, position: at });
+    const isHigh = code >= 0xd800 && code <= 0xdbff;
+    const isSurrogate = isHigh || (code >= 0xdc00 && code <= 0xdfff);
+    const pairedLow = isHigh && i < text.length && text.charCodeAt(i) >= 0xdc00 && text.charCodeAt(i) <= 0xdfff;
+    if (code < 0x20 || code === 0x7f || (isSurrogate && !pairedLow)) {
+      throw new ExprError('InvalidCharacter', { body: `character '${charText(c)}' is not allowed inside text`, position: at });
+    }
+    if (isHigh) {
+      out += c + text[i++];
+      continue;
+    }
     if (c === '\\') {
       if (i >= text.length || (text[i] !== '"' && text[i] !== '\\')) {
         throw new ExprError('Syntax', { body: 'text can only escape a quote (\\") or a backslash (\\\\)', position: at });
@@ -84,7 +93,7 @@ function readBinding(text: string, start: number): { value: string; next: number
     }
     i++;
   }
-  const reference = text.slice(refStart, i).replace(/^[ \t]+|[ \t]+$/g, '');
+  const reference = trimBlank(text.slice(refStart, i));
   if (reference.length === 0 || reference.length > LIMITS.maxBindingLength) {
     throw new ExprError('Syntax', { body: 'a {{...}} reference must be 1 to 500 characters', position: start });
   }

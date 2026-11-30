@@ -1,7 +1,7 @@
 // File: DecisionCompareEditor.tsx
 // The "compare with" part of a Decision's settings, added 2026-11-30 (build-calculate-step): the person chooses "A fixed value" (the existing Expected value box, unchanged) or
 // "Another value from the run" (exactly one binding, picked with the same binding picker as everywhere else, for example a value a Calculate step produced). When the second is
-// chosen the stored CompareWithBinding replaces ExpectedValue at run time; a decision that never sets it behaves exactly as before. The choice itself is derived from the stored
+// chosen the stored CompareWithBinding replaces ExpectedValue at run time (if both are set, CompareWithBinding wins and ExpectedValue is ignored, and the panel says so); a decision that never sets it behaves exactly as before. The choice itself is derived from the stored
 // properties (a non-blank CompareWithBinding means "another value"), so nothing extra is saved. Pure display plus two property writes; the rules live in decisionNodeType.ts.
 
 import { useState, type ChangeEvent } from 'react';
@@ -80,6 +80,10 @@ export function DecisionCompareEditor({ node, onPropertyChange, graph, registry,
               Use exactly one value from the run, with no other text, for example {'{{nodes.calc.output.tolerance}}'}.
             </p>
           )}
+          <p className="text-xs text-ink-muted" data-testid="decision-compare-with-replaces">
+            A value from the run replaces the fixed expected value: when both are set, only the value from the run is used.
+            {expected.trim() !== '' && ' A fixed expected value is still stored on this step and is ignored.'}
+          </p>
           <p className="text-xs text-ink-muted">Numbers are compared as numbers (12.50 equals 12.5), text ignores upper and lower case, dates are compared by day and time. Two values that cannot be compared fail the step with a plain reason.</p>
         </div>
       )}
