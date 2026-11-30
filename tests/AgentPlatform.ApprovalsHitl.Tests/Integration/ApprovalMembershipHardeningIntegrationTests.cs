@@ -35,14 +35,62 @@ public sealed class ApprovalMembershipHardeningIntegrationTests : IAsyncLifetime
     private Guid _customAdminUser, _lookalikeUser;
     private string _customRoleName = "", _lookalikeRoleName = "";
 
-    private IAsyncDisposable _hold = null!;
+    private IAsyncDisposable? _hold;
+
+    /// <summary>Deletes orphan temporary roles (named Admin-&lt;8 hex&gt; or mh-ops-&lt;8 hex&gt;, held by no user and no project member) with their permissions, in one transaction.</summary>
+    /// <param name="connection">An open connection.</param>
+    /// <returns>A task that completes when the cleanup transaction committed.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Begin a transaction. 2. Delete the RolePermissions of orphan temporary roles; the pattern is eight hex characters after the exact prefix, so none of the six real personas
+    /// (Admin, Project Owner, Author, Approver, Viewer, Operator) can match. 3. Delete the orphan roles themselves. 4. Commit.
+    /// Callers hold Test Settings, so no concurrent hardening test owns a role that is "orphan" only because it is still being built.
+    /// </remarks>
+    private static async Task DeleteOrphanTemporaryRolesAsync(SqlConnection connection)
+    {
+        const string orphans = @"SELECT r.RoleId FROM tenancy.Roles r
+            WHERE (r.Name LIKE 'Admin-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]' OR r.Name LIKE 'mh-ops-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]')
+              AND NOT EXISTS (SELECT 1 FROM tenancy.TenantUserRoles x WHERE x.RoleId = r.RoleId)
+              AND NOT EXISTS (SELECT 1 FROM projects.ProjectMembers m WHERE m.RoleId = r.RoleId)";
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $"DELETE FROM tenancy.RolePermissions WHERE RoleId IN ({orphans}); DELETE FROM tenancy.Roles WHERE RoleId IN ({orphans});";
+        await command.ExecuteNonQueryAsync();
+        await transaction.CommitAsync();
+    }
 
     /// <inheritdoc />
+    /// <remarks>Steps: 1. Take the tenant holds. 2. Heal stale orphan temporary roles of killed runs. 3. Seed; on any failure run the same cleanup (this fixture's own roles then have grants removed by the hold) and rethrow.</remarks>
     public async Task InitializeAsync()
     {
         _hold = await TestSupport.HoldTenantsAsync(withOther: true);
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
+        await DeleteOrphanTemporaryRolesAsync(connection);
+        try
+        {
+            await SeedAsync(connection);
+        }
+        catch
+        {
+            try
+            {
+                await DisposeAsync();
+            }
+            catch (Exception)
+            {
+                // The original seeding failure is the one to report.
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Seeds the tenants' users, grants, the two custom roles, the project and the runs.</summary>
+    /// <param name="connection">An open connection.</param>
+    private async Task SeedAsync(SqlConnection connection)
+    {
         var tag = Guid.NewGuid().ToString("N")[..8];
         _tenant = await TestSupport.SeedTenantAsync(connection, "mh-" + tag);
         _otherTenant = await TestSupport.SeedOtherTenantAsync(connection);
@@ -117,7 +165,11 @@ public sealed class ApprovalMembershipHardeningIntegrationTests : IAsyncLifetime
         }
         finally
         {
-            await _hold.DisposeAsync();
+            if (_hold is not null)
+            {
+                await _hold.DisposeAsync();
+                _hold = null;
+            }
         }
     }
 
