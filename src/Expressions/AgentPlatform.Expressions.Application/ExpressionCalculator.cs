@@ -1,0 +1,72 @@
+// File: ExpressionCalculator.cs
+// The service the Runner's Calculate step calls, and the one the Agent Harness will call later for an agent's Calculate capability. It wraps the pure
+// ExpressionEngine with JSON in and JSON out, and with logging of line numbers and reason codes ONLY: it never logs an expression, a binding value or a result,
+// because they can carry personal data. A bad input is a typed failure in the outcome, never an exception.
+
+using AgentPlatform.Expressions.Domain;
+using Microsoft.Extensions.Logging;
+
+namespace AgentPlatform.Expressions.Application;
+
+/// <summary>The outcome of one Calculate evaluation.</summary>
+/// <param name="Succeeded">True when every line was evaluated.</param>
+/// <param name="OutputJson">The JSON object of the named values (null on failure).</param>
+/// <param name="Values">The named values (empty on failure).</param>
+/// <param name="Failure">The failure naming line and reason code (null on success).</param>
+public sealed record CalculationOutcome(bool Succeeded, string? OutputJson, IReadOnlyList<NamedValue> Values, ExpressionFailure? Failure);
+
+/// <summary>Evaluates a Calculate step's lines against resolved bindings.</summary>
+public interface IExpressionCalculator
+{
+    /// <summary>Evaluates the text with bindings given as raw JSON by reference text.</summary>
+    /// <param name="expressions">The step's "Values to calculate" text.</param>
+    /// <param name="bindingJsonByReference">Raw JSON of each resolved binding, keyed by the reference text between the braces; a missing key is a missing value.</param>
+    /// <returns>The outcome.</returns>
+    CalculationOutcome Calculate(string? expressions, IReadOnlyDictionary<string, string> bindingJsonByReference);
+}
+
+/// <summary>The default calculator.</summary>
+public sealed class ExpressionCalculator : IExpressionCalculator
+{
+    private readonly ILogger<ExpressionCalculator> _logger;
+
+    /// <summary>Creates the calculator.</summary>
+    /// <param name="logger">The logger (line numbers and reason codes only).</param>
+    public ExpressionCalculator(ILogger<ExpressionCalculator> logger) => _logger = logger;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse the text; a parse failure is returned with its line and code.
+    /// 2. Convert each binding's JSON to a value (a conversion failure becomes that binding's error code, reported on the line that uses it).
+    /// 3. Evaluate; on success write the values as one JSON object; on failure log only the line number and reason code.
+    /// </remarks>
+    public CalculationOutcome Calculate(string? expressions, IReadOnlyDictionary<string, string> bindingJsonByReference)
+    {
+        var parsed = ExpressionEngine.Parse(expressions);
+        if (parsed.Program is null)
+        {
+            return Failed(parsed.FirstError!);
+        }
+
+        var bindings = new Dictionary<string, BindingValue>(StringComparer.Ordinal);
+        foreach (var pair in bindingJsonByReference)
+        {
+            bindings[pair.Key] = JsonValues.FromJson(pair.Value);
+        }
+
+        var result = ExpressionEngine.Evaluate(parsed.Program, bindings);
+        if (!result.Succeeded)
+        {
+            return Failed(result.Failure!);
+        }
+
+        return new CalculationOutcome(true, JsonValues.ToJson(result.Values), result.Values, null);
+    }
+
+    private CalculationOutcome Failed(ExpressionFailure failure)
+    {
+        _logger.LogInformation("Calculate step failed at line {Line}: {ReasonCode}", failure.Line, failure.Code);
+        return new CalculationOutcome(false, null, Array.Empty<NamedValue>(), failure);
+    }
+}
