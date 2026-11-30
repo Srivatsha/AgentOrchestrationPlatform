@@ -38,7 +38,7 @@ The whole expression is tokenized **before** parsing, so a bad character is repo
 | --- | --- |
 | whitespace | space (U+0020) and tab (U+0009) only. Every other whitespace character is `InvalidCharacter`. |
 | number | ASCII digits, optionally `.` and one or more ASCII digits: `12`, `0.10`, `007`. No sign (minus is an operator), no leading `.`, no trailing `.` (`Syntax`), no exponent, no `_`, no thousands separator. A digit run followed by a letter or `_` is `Syntax`. |
-| text | `"` ... `"`. Only the escapes `\"` and `\\` exist; any other escape, or a missing closing quote, is `Syntax`. Control characters (below U+0020, U+007F) inside are `InvalidCharacter`. Any other character, including Unicode, is allowed inside text. Text is a value: `{{` inside it is not a binding. |
+| text | `"` ... `"`. Only the escapes `\"` and `\\` exist; any other escape, or a missing closing quote, is `Syntax`. Control characters (below U+0020, U+007F) inside are `InvalidCharacter`, and so is a **lone UTF-16 surrogate** (a high surrogate U+D800 to U+DBFF not directly followed by a low one, or a low surrogate U+DC00 to U+DFFF not directly preceded by a high one; the message is `character 'U+D800' is not allowed inside text` and the column is that character). A valid surrogate pair (an emoji) is kept as one character pair. Any other character, including Unicode, is allowed inside text, so a text value is always well-formed Unicode and the C# and TypeScript engines write it identically. Text is a value: `{{` inside it is not a binding. |
 | identifier | ASCII letter or `_`, then ASCII letters, digits, `_`. Case-sensitive. |
 | binding | `{{` reference `}}` as ONE token. The reference is the text between the braces with spaces and tabs trimmed; 1 to 500 characters; it may not contain `{`, `}` or control characters. A missing `}}`, an empty reference or a `}` alone is `Syntax`. A single `{` is `InvalidCharacter`. The engine never looks inside a reference; the caller resolves it. |
 | operators | `+ - * / ( ) ,` `== != < <= > >=` and (since 2026-11-29) `. [ ] ? : && \|\| ! =>`. Two-character operators are read first (`==`, `=>`, `!=`, `<=`, `>=`, `&&`, `\|\|`), so `!x` is `!` and `!=` is not-equal. |
@@ -113,6 +113,12 @@ A binding is a **value, never re-parsed**: text such as `1 + 2` or `{{nodes.b.ou
 
 - Exact decimal. A number has at most 28 significant digits and at most 28 digits after the point (trailing fractional zeros ignored). `+ - *` are exact; a result that
   does not fit is `Overflow` (never silently rounded). A literal or bound number that does not fit is `NumberOutOfRange`.
+- **Number text rules (one definition, used for literals and for bound JSON numbers; security review S2).** The parser is linear in the text and refuses before doing any big-number work:
+  1. The raw text is at most **400 characters** (a longer number is `NumberOutOfRange`, whatever its digits).
+  2. Shape: JSON numbers may have a leading `-`, grammar literals may not; digits, optionally `.` and at least one digit, and (JSON only) `e`/`E`, an optional sign and 1 to 5 exponent digits (more exponent digits than 5 are not part of the number, so the text does not end and the number is refused).
+  3. A positive exponent above 60 is refused; a negative exponent with (fraction digits + exponent size) above 400 is refused (both even for zero).
+  4. Leading zeros of the digit string are dropped (a number whose digits are all zero is `0`); the scale is (fraction digits - exponent); while the scale is above 0, trailing zeros are dropped and the scale lowered; a negative scale appends zeros.
+  5. More than **28 significant digits** after that, or a scale above 28, is `NumberOutOfRange`. So `1.` followed by 398 zeros is 1, `0.` followed by 398 zeros is 0, `10000000000000000000000000000E-1` is 10^27, and `1.5E-30` is out of range.
 - **Division** is the one inexact operation: the quotient is rounded **half away from zero to 10 decimal places**. Division by zero is `DivisionByZero`.
 - **round(x, digits)** rounds **half away from zero** (`round(2.5, 0)` = 3, `round(-2.5, 0)` = -3, `round(1.005, 2)` = 1.01). `digits` must be a whole number from 0 to 10, else `InvalidArgument`.
 - **Canonical text** of a number (used in vectors, `join` and JSON output): plain digits, a leading `-` when negative, a `.` only when there is a fraction, **no trailing zeros**,
@@ -277,7 +283,10 @@ All failures are Validation failures: never retried, and they follow the step's 
 | `TooDeep` | nesting over 32 |
 | `ListTooLarge` | a list of more than 10,000 rows |
 | `TextTooLong` | a text value over 65,536 characters |
-| `TooMuchWork` | more than 1,000,000 list rows read by `sum`/`avg` or a lambda method in one evaluation |
+| `TooMuchWork` | more than 1,000,000 list rows read by `sum`/`avg` or a lambda method in one evaluation (message `more than 1000000 list rows would be read`), or more than 5,000,000 work units in one evaluation (message `the calculation would do more than 5000000 units of work`); see "Work budget" in section 7 |
+| `InvalidText` | (added 2026-11-30) a bound JSON string or property name holds a lone UTF-16 surrogate (JSON allows the `\ud800` escape, text cannot hold it). Raised only by the JSON-to-value bridge, so it reaches the line that uses the binding as a failed binding: message `Line n: the text is not valid Unicode (it holds a lone surrogate) (in '{{ref}}').` |
+| `TimedOut` | (added 2026-11-30) the host's wall-clock deadline fired during evaluation. Only a host passes a token, so no vector uses it. Message `Line n: the calculation took too long and was stopped.` |
+| `InternalError` | (added 2026-11-30) an unexpected exception was caught by the host calculator. Line 0, message `The calculation failed unexpectedly (an internal error); no value is shown.` with no exception text. No vector uses it. |
 
 The message and structured error are specified in sections 10 to 12.
 
@@ -296,8 +305,28 @@ The message and structured error are specified in sections 10 to 12.
 | Row index in `list[n]` | 0 to 9,999 | `Syntax` / `IndexOutOfRange` |
 | ToString format length | 32 characters (fraction part 10) | `InvalidFormat` |
 | Suggestion work | at most 100 candidates, words up to 64 characters | (no suggestion) |
-| Number | 28 significant digits, 28 decimals | `NumberOutOfRange` / `Overflow` |
+| Number | 28 significant digits, 28 decimals, 400 characters of text | `NumberOutOfRange` / `Overflow` |
+| Work units per evaluation | 5,000,000 | `TooMuchWork` |
 | Result object | the step output cap (applied by the Runner, not the engine) | |
+
+### Work budget (security review S1)
+
+One evaluation (all lines of a step together) is charged work units, and fails with `TooMuchWork` the moment the running total **exceeds 5,000,000** (a total of exactly 5,000,000 passes). The units, which a port must reproduce exactly:
+
+| What | Units |
+| --- | --- |
+| each expression node evaluated (every literal, name, binding, field read, operator node, call, method and lambda body, **every time it is evaluated**, so a lambda body node costs once per row) | 1 |
+| each list row read by `sum`/`avg` or by a lambda method (`Sum`, `Average`, `Any`, `All`), in addition to the body's nodes | 1 |
+| each `+`, `-` or `*` step of an arithmetic chain (an operand node costs its own unit; the chain node costs one; a chain of n operators is n steps) | 1 |
+| each `/` step | 8 |
+| text operations, ceil(characters / 64) where characters is: the receiver length for `ToUpper`, `ToLower`, `Trim`; the result length for `ToString()`, `join` and `string.Join`; (left length + right length) for `==`, `!=`, `<`, `<=`, `>`, `>=` when **both** sides are text; the text length of each argument that is text (not already a date) for `days` and `date` | ceil(n / 64) (0 for empty) |
+| `ToString(format)` | 1 (after the node) |
+| `count`, `Count`, `list[n].Field`, `abs`, `round`, `min`, `max`, `and`, `or`, `not`, ternary | their node units only |
+
+The charge is made **before** the work is done, and the failure points at the node being evaluated (so for a node charge, the column of that node; for an arithmetic step, the operator; for a row read or text operation, the node of the call or method). The row-read limit (1,000,000, message `more than 1000000 list rows would be read`) is checked first and separately, so 1,000,000 row reads pass and the 1,000,001st fails whatever the units are. Trivial row reads cost 1 unit (`sum`) or 2 to 3 (a lambda), so one million of them stay well inside 5,000,000 units.
+With the Runner's host deadline (a linked token checked every 1,024 units, 5 seconds by default) as a backstop; the pure engine has no clock. Measured on the build machine (Release): the worst shapes (10,000 rows, 50 lines of 490 products or 400 divisions) stop at the budget in about 0.2 to 0.4 seconds.
+
+The engine's arithmetic uses 128-bit integers for the common small cases (exact, same results as the big-number path) and falls back to big integers otherwise; a port may use any exact method.
 
 ## 8. Static check (live check, promotion)
 
@@ -314,6 +343,7 @@ no value is computed, so `1 / 0`, `"a" + 1`, `round(1, 99)` and a method on a wr
 ## 9. Test vector file
 
 `src/Expressions/test-vectors/expression-vectors.json` is an array of vectors, one per line. Both languages load it; decimals and dates are strings so they agree exactly.
+`src/Expressions/test-vectors/expression-vectors.meta.json` (added 2026-11-30) is a sibling `{"vectorCount": N, "evaluateCount": E, "validateCount": V}`; each language's test asserts the **exact** counts of the array (a validate vector has `"kind":"validate"`, every other vector is an evaluate vector), so a vector cannot be dropped silently. Change the numbers in the same commit as any added or removed vector.
 
 ```jsonc
 { "name": "...", "lines": [ ... ], "bindings": { ... }, "expected": { ... } }                  // evaluate (default)
@@ -322,14 +352,17 @@ no value is computed, so `1 / 0`, `"a" + 1`, `round(1, 99)` and a method on a wr
 
 - **lines**: physical lines (the text is the lines joined with `\n`; line number = index + 1). An item is a string, or a **generator**:
   - `{"concat": [part, ...]}`: one line made by concatenating parts; a part is a string or `{"repeat": "<unit>", "count": N}` (the unit repeated N times);
-  - `{"lines": {"count": N, "template": "v{i} = {i}"}}`: N lines, with `{i}` replaced by 1..N.
+  - `{"lines": {"count": N, "template": "v{i} = {i}"}}`: N lines, with `{i}` replaced by 1..N;
+  - `{"lines": {"count": N, "templateConcat": [part, ...]}}` (added 2026-11-30): the same, but the template is built like a `concat` (strings and `{"repeat","count"}` parts, for the repeated-multiplication and repeated-sum lines of the work-budget vectors); `{i}` is replaced in the built text.
+  A `concat` part may also be `{"codeUnit": 55296}` (added 2026-11-30): one UTF-16 code unit with that number, to build a lone surrogate (a JSON file cannot carry one as text).
   Generators are used for the limit vectors (2,000-character expressions, 50/51 lines, depth, text and list sizes, thousands-deep ternary and `!` chains, row-read limits) to keep the file small.
   A line item may be any JSON string, so control characters appear as `\u0001`-style escapes and non-ASCII characters appear as themselves.
 - **bindings**: reference text (trimmed, as between the braces) to a typed value. A reference that is absent is a missing value. A typed value is one of:
   - `{"type":"number","value":"12.50"}`; `{"type":"text","value":"..."}`; `{"type":"bool","value":true}`;
   - `{"type":"text","repeat":N,"unit":"a"}`: text made of the unit repeated N times;
   - `{"type":"list","value":[ {"Field": <typed scalar>, ...}, ... ]}`, or `{"type":"list","repeat":N,"row":{...}}`: N identical rows;
-  - `{"error":"<ReasonCode>"}`: a binding that failed with that code (used where the caller could not turn the value into one).
+  - `{"error":"<ReasonCode>"}`: a binding that failed with that code (used where the caller could not turn the value into one);
+  - `{"json":"<raw JSON text>"}` or `{"jsonConcat":[part, ...]}` (added 2026-11-30): the binding is whatever the engine's JSON bridge makes of that raw JSON text (C# `JsonValues.FromJson`): a value, or a failed binding with `NumberOutOfRange`, `InvalidText`, `TypeMismatch` (not valid JSON, for example leading zeros) and so on. Used for the number-text limits and lone surrogates in bound JSON; a port's bridge must give the same code or value.
   Bound values are never dates (a date binding is JSON text; use `date()`).
 - **expected** (evaluate): either
   - `{"values": {"name": {"type":"number|text|bool|date","value":"..."}, ...}}`: every value, **in line order** (bool `value` is a JSON boolean; all others strings, canonical text); or
