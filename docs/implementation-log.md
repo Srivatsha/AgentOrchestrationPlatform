@@ -9,7 +9,7 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
-## 2026-11-29: A decision's "No" shown as a normal answer (branch fix/decision-no-not-failed; G7; Gateway read model only)
+## 2026-11-29: A decision's "No" shown as a normal answer (merged c33c817b; branch fix/decision-no-not-failed; G7; Gateway read model only)
 - The Runner records a decision's "No" as Status Failed with no error category. The Gateway's `RunHistoryParser.OnTaskCompleted` turned that into a Failed step, so the run page, timeline and Steps tab showed it as failed and listed a STEP_FAILED issue.
 - Now a decision with Status Failed and no category closes as Succeeded with its summary ("Decision 'x': no."); no issue is raised. A decision that errors (category set, or the activity threw) stays Failed with its issue. Other node types are unchanged.
 - The fix reads the recorded history, so older runs display correctly with no migration and no Runner change (orchestration untouched, no flag needed).
