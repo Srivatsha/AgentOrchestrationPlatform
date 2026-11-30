@@ -118,4 +118,5 @@ Environment items (not gaps): vault logins for `mailbox/greenmail-intake` and `b
 | G21 | A Queue trigger counts runs waiting at an approval against maxConcurrency, so two waiting exceptions block the queue | Raise maxConcurrency for the exceptions queue | Count only running work toward the trigger limit (ADR 0005: a waiting run releases its slot) |
 | G22 | Reporting fields on exceptions-queue items could not be read back through the item detail route (not confirmed stored) | Check in Runs > Queues | Verify; fix the read if they are stored |
 | G23 | Missing reporting fields varianceAmount, approver, resolutionMinutes | none | Calculate step (G16) for variance and minutes; approver from the approval step output |
+| G24 | Calculate has no .Max/.Min over a list (only Sum, Count, Average, Any, All; min and max take single values) | The Resolver reports varianceAmount and overTolerance instead of maxVariancePct | Add rows.Max(r => ...) and rows.Min(r => ...) plus the plain max(list, "Field") form (with the describe-it follow-up) |
 Environment: the demo portal grid is empty for supplier1 (no invoices dropped); `scripts\demo-lab-portal-drop.ps1` loads them.
