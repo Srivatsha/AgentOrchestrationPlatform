@@ -33,6 +33,12 @@ public sealed class HeldTenants : IAsyncDisposable
     /// </summary>
     public DateTime AuditSince { get; }
 
+    /// <summary>
+    /// The audit export filter <c>from=</c> for the time the hold was taken (URL-escaped, without a leading separator). The held tenants keep a long append-only audit trail, and an unfiltered export
+    /// or list of all of it outlasts the request, so a test that needs "the export route" narrows it to what its own requests wrote.
+    /// </summary>
+    public string AuditFromQuery => "from=" + Uri.EscapeDataString(DateTime.SpecifyKind(AuditSince, DateTimeKind.Utc).ToString("o"));
+
     /// <summary>The held Test Settings tenant with one user per persona label ("Admin", "Project Owner", "Author", "Approver", "Viewer", "None").</summary>
     public PersonaTenant Tenant { get; }
 

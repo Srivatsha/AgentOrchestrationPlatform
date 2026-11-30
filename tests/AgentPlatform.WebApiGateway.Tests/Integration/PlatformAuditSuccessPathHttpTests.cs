@@ -7,8 +7,9 @@
 // Studio chat sessions, runs (start, cancel, run again), queues (create, add item, re-queue), catalog (agent create, publish, archive; connector
 // definition version publish with its maker-checker refusal; connection create and archive), LLM routing, settings and keys, secret health, and the
 // artifact settings.
-// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
-// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
+// Queue step 16: every test holds the fixed Test Settings tenant through HeldTenants (InitializeAsync and DisposeAsync): the success paths change personas, memberships, settings and keys of the tenant
+// (the lock's reset restores them), and the checker is the fixed Maker+Checker user granted the Admin persona. Workflow, agent, queue, definition and connection names carry the "tst-" prefix, and every
+// audit read is scoped by the request's unique User-Agent marker.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -149,6 +150,7 @@ public sealed class PlatformAuditSuccessPathHttpTests : IClassFixture<AuthAndHea
     private const string AllowedHost = "api.example.test";
 
     private readonly AuthAndHealthIntegrationTests.GatewayFactory _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _t = null!;
     private Guid _checker;
 
@@ -156,15 +158,17 @@ public sealed class PlatformAuditSuccessPathHttpTests : IClassFixture<AuthAndHea
     /// <param name="factory">The real Platform API host.</param>
     public PlatformAuditSuccessPathHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
-    /// <summary>Seeds a persona tenant and a second Admin (the checker of maker-checker actions).</summary>
+    /// <summary>Holds the fixed Test Settings tenant and a second Admin (the checker of maker-checker actions: the fixed Maker+Checker user granted the Admin persona).</summary>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateLegacyAsync();
-        _checker = await TestSupport.CreateLegacyUserWithPersonaAsync(_t.TenantId, "Admin");
+        _held = await HeldTenants.AcquireAsync();
+        _t = _held.Tenant;
+        _checker = await _held.SecondAsync("Admin");
     }
 
-    /// <summary>Nothing to clean up (throwaway tenant; the audit table is append-only).</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenant (the audit table is append-only: the rows stay, and every read is scoped by a unique User-Agent marker).</summary>
+    /// <returns>A task that completes when the lock is released.</returns>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     private static string Marker() => "audit-success/" + Guid.NewGuid().ToString("N");
 
@@ -400,17 +404,17 @@ public sealed class PlatformAuditSuccessPathHttpTests : IClassFixture<AuthAndHea
         using var maker = await ClientAsync("Admin", marker);
         using var checker = await CheckerAsync(marker);
 
-        using var agent = await maker.PostAsJsonAsync("/api/v1/agents", new { name = "agent " + Guid.NewGuid().ToString("N")[..10], description = "d" });
+        using var agent = await maker.PostAsJsonAsync("/api/v1/agents", new { name = FixedTestData.UniqueName("agent"), description = "d" });
         await AuditFlows.ExpectAsync(HttpStatusCode.Created, agent, "create agent");
         var agentId = (await AuditFlows.JsonAsync(agent)).GetProperty("agentId").GetGuid();
         using var draft = await maker.PutAsJsonAsync($"/api/v1/agents/{agentId}/draft", new { systemInstructions = "You help.", modelAlias = "standard", maxIterations = 5, maxContextTokens = 4000, toolVersionIds = Array.Empty<Guid>() });
         await AuditFlows.ExpectAsync(HttpStatusCode.OK, draft, "agent draft");
         var agentVersion = (await AuditFlows.JsonAsync(draft)).GetProperty("agentVersionId").GetGuid();
         await AuditFlows.ExpectAsync(HttpStatusCode.NoContent, await maker.SendAsync(await WithEtagAsync(maker, $"/api/v1/agents/versions/{agentVersion}", $"/api/v1/agents/versions/{agentVersion}/publish")), "publish agent");
-        await AuditFlows.ExpectAsync(HttpStatusCode.OK, await maker.PatchAsJsonAsync($"/api/v1/agents/{agentId}", new { name = "renamed " + Guid.NewGuid().ToString("N")[..10] }), "update agent");
+        await AuditFlows.ExpectAsync(HttpStatusCode.OK, await maker.PatchAsJsonAsync($"/api/v1/agents/{agentId}", new { name = FixedTestData.UniqueName("renamed") }), "update agent");
         await AuditFlows.ExpectAsync(HttpStatusCode.NoContent, await maker.PostAsync($"/api/v1/agents/{agentId}/archive", null), "archive agent");
 
-        using var definition = await maker.PostAsJsonAsync("/api/v1/connector-definitions", new { key = "k" + Guid.NewGuid().ToString("N")[..14], engine = "HttpApi", provider = "generic", displayName = "sk-proj-" + new string('d', 40), description = "d", iconKey = "http", manifest = JsonDocument.Parse(Manifest()).RootElement });
+        using var definition = await maker.PostAsJsonAsync("/api/v1/connector-definitions", new { key = FixedTestData.UniqueName("k"), engine = "HttpApi", provider = "generic", displayName = "sk-proj-" + new string('d', 40), description = "d", iconKey = "http", manifest = JsonDocument.Parse(Manifest()).RootElement });
         await AuditFlows.ExpectAsync(HttpStatusCode.Created, definition, "create definition");
         var definitionBody = await AuditFlows.JsonAsync(definition);
         var definitionId = definitionBody.GetProperty("definitionId").GetGuid();
@@ -422,7 +426,7 @@ public sealed class PlatformAuditSuccessPathHttpTests : IClassFixture<AuthAndHea
 
         await AuditFlows.ExpectAsync(HttpStatusCode.NoContent, await checker.SendAsync(await WithEtagAsync(checker, $"/api/v1/connector-definitions/versions/{definitionVersion}", $"/api/v1/connector-definitions/versions/{definitionVersion}/publish")), "publish definition");
 
-        using var connection = await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = "c-" + Guid.NewGuid().ToString("N")[..10], description = "d", baseUrl = $"https://{AllowedHost}/v1", parameters = new { region = "eu" } });
+        using var connection = await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = FixedTestData.UniqueName("c"), description = "d", baseUrl = $"https://{AllowedHost}/v1", parameters = new { region = "eu" } });
         await AuditFlows.ExpectAsync(HttpStatusCode.Created, connection, "create connection");
         var connectionId = (await AuditFlows.JsonAsync(connection)).GetProperty("connectionId").GetGuid();
         using var archived = await maker.PostAsync($"/api/v1/connections/{connectionId}/archive", null);
@@ -452,7 +456,7 @@ public sealed class PlatformAuditSuccessPathHttpTests : IClassFixture<AuthAndHea
         var project = await AuditFlows.InsertProjectAsync(_t);
         using var client = await ClientAsync("Admin", marker);
         var chain = new[] { new { providerId = "anthropic", modelId = "model-one", contextWindowTokens = 200000, inputPricePer1KUsd = 0.003m, outputPricePer1KUsd = 0.015m, enabled = true } };
-        var routeKey = "audit-" + Guid.NewGuid().ToString("N")[..8];
+        var routeKey = FixedTestData.UniqueName("audit");
         using (var created = await client.PostAsJsonAsync("/api/v1/llm/routes", new { routeKind = "Alias", routeKey, chain }))
         {
             Assert.True(created.IsSuccessStatusCode, "create route: " + (int)created.StatusCode + " " + await created.Content.ReadAsStringAsync());

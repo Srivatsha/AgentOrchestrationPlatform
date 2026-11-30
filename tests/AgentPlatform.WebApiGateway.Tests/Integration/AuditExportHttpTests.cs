@@ -6,8 +6,8 @@
 //           truncates beyond it (proven on a host whose cap is lowered to 50; the production cap stays 10,000, QA-10), and is itself audited
 //           (audit.exported with the row count).
 //   Filters projectId and principalType narrow the list.
-// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
-// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
+// Queue step 16: every test holds the fixed Test Settings tenant and Test Isolation (the other tenant) through HeldTenants (InitializeAsync and DisposeAsync): the tests write audit rows into both tenants and
+// export them per tenant, always narrowed by a unique client marker (the audit trail is append-only and keeps every earlier test's rows).
 
 using System.Net;
 using System.Net.Http.Json;
@@ -27,6 +27,7 @@ public sealed class AuditExportHttpTests : IClassFixture<AuthAndHealthIntegratio
     private static readonly string[] HiddenFieldNames = { "calledMachine", "CalledMachine", "calledProcessId", "CalledProcessId", "calledService", "CalledService", "calledEndpoint", "CalledEndpoint", "tokenId", "TokenId", "callerHostReported", "CallerHostReported" };
 
     private readonly WebApplicationFactory<Program> _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _tenant = null!;
     private PersonaTenant _other = null!;
 
@@ -34,15 +35,16 @@ public sealed class AuditExportHttpTests : IClassFixture<AuthAndHealthIntegratio
     /// <param name="factory">The real Platform API host.</param>
     public AuditExportHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
-    /// <summary>Seeds two tenants.</summary>
+    /// <summary>Holds the fixed Test Settings tenant and Test Isolation (the other tenant).</summary>
     public async Task InitializeAsync()
     {
-        _tenant = await PersonaTenant.CreateLegacyAsync();
-        _other = await PersonaTenant.CreateLegacyAsync();
+        _held = await HeldTenants.AcquireAsync(withOther: true);
+        _tenant = _held.Tenant;
+        _other = _held.Other!;
     }
 
-    /// <summary>Nothing to clean up.</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenants (the audit rows stay, append-only; every read is scoped by a unique marker).</summary>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     private Task AppendAsync(Guid tenant, string clientId, string? userAgent = null, string machine = "PLATFORM-HOST-7", string tokenId = "jti-0001", Guid? project = null, AuditPrincipalType kind = AuditPrincipalType.Service) =>
         _factory.Services.GetRequiredService<IAuditWriter>().AppendAsync(new AuditEvent

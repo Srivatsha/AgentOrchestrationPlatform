@@ -503,7 +503,7 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
                 c => c.PostAsJsonAsync($"/api/v1/projects/{seeded.ProjectId}/members", new { userId = target, personaRoleId = author }),
                 async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.ProjectMembers WHERE ProjectId = @P AND UserId = @U", ("@P", seeded.ProjectId), ("@U", target)))),
             ["GET api/v1/audit/events/export"] = (
-                c => c.GetAsync("/api/v1/audit/events/export?from=" + Uri.EscapeDataString(DateTime.SpecifyKind(_held.AuditSince, DateTimeKind.Utc).ToString("o"))), // from the time of the hold: the held tenant keeps a long audit trail, and an unfiltered export of all of it outlasts the request
+                c => c.GetAsync("/api/v1/audit/events/export?" + _held.AuditFromQuery), // from the time of the hold: the held tenant keeps a long audit trail, and an unfiltered export of all of it outlasts the request
                 async r => Assert.DoesNotContain("Sequence", await r.Content.ReadAsStringAsync(), StringComparison.Ordinal)),
             ["GET api/v1/queues/{}/items/export"] = (
                 c => c.GetAsync($"/api/v1/queues/{exportQueue}/items/export"),

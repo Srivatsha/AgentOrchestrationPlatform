@@ -4,8 +4,9 @@
 // a service principal (a validly signed Runner service token, here also carrying the signed host claim, which validation must tolerate) is refused with
 // 403 on this person route; an Admin sees ONLY their own tenant's rows (never another tenant's, never a row with no tenant) whatever filter they send;
 // paging, the page-size ceiling and the filters work; reading the log is itself audited (event audit.read, with the reader's user id and persona).
-// LEFT (queue step 16): this class counts whole-tenant rows or needs more personas than the fixed Settings and Isolation tenants hold users for, so it still
-// builds a throwaway tenant through the Legacy helpers of TestSupport/PersonaTenant (see the queue step 16 report). It is the only reason those helpers exist.
+// Queue step 16: every test holds the fixed Test Settings tenant and Test Isolation (the other tenant) through HeldTenants (InitializeAsync and DisposeAsync): the tests write audit rows into both tenants and
+// read them back per tenant, always narrowed by a unique client marker (the audit trail is append-only and keeps every earlier test's rows), and the "audit.read" check reads the Admin's newest row, which
+// no other test's Admin may overwrite while the tenant is held.
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
@@ -30,6 +31,7 @@ public sealed class AuditEventsHttpTests : IClassFixture<AuthAndHealthIntegratio
     private static readonly string[] NotAdmins = { "Project Owner", "Author", "Approver", "Viewer", PersonaTenant.None };
 
     private readonly WebApplicationFactory<Program> _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _tenant = null!;
     private PersonaTenant _other = null!;
 
@@ -37,15 +39,16 @@ public sealed class AuditEventsHttpTests : IClassFixture<AuthAndHealthIntegratio
     /// <param name="factory">The real Platform API host.</param>
     public AuditEventsHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
 
-    /// <summary>Seeds two tenants with one user per persona.</summary>
+    /// <summary>Holds the fixed Test Settings tenant and Test Isolation (the other tenant), each with its fixed users.</summary>
     public async Task InitializeAsync()
     {
-        _tenant = await PersonaTenant.CreateLegacyAsync();
-        _other = await PersonaTenant.CreateLegacyAsync();
+        _held = await HeldTenants.AcquireAsync(withOther: true);
+        _tenant = _held.Tenant;
+        _other = _held.Other!;
     }
 
-    /// <summary>Nothing to clean up (throwaway tenants; the audit table is append-only by design).</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenants (the audit table is append-only by design: the rows stay, and every read is scoped by a unique marker).</summary>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     /// <summary>The route: method, path, admitted personas, refused personas (feeds the route-enumeration guard).</summary>
     public static IEnumerable<object[]> Routes()
