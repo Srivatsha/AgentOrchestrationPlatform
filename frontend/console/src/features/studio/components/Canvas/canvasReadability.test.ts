@@ -1,50 +1,18 @@
-﻿// File: canvasReadability.test.ts
+// File: canvasReadability.test.ts
 // Geometry tests for the canvas readability fix (2026-11-29): text stays inside its node, words sit clear of nodes, captions
 // and each other, lines never run through a box that is not theirs, On error lines into one end share one lane and enter it
 // once, a decision's words stay inside its diamond, and a For Each saved through the API is framed around its whole body.
 // The graphs are the fixtures in canvasFixtures.ts, laid out by the same auto layout the canvas uses, in both directions.
 
 import { describe, expect, it } from 'vitest';
-import { NODE_HEIGHT, NODE_WIDTH, computeFrameBounds, planLines, segmentHitsRect, type FlowEdgeData, type FlowFrameData, type PlanNode, type Rect } from '@flow-canvas';
+import { NODE_HEIGHT, NODE_WIDTH, computeFrameBounds, segmentHitsRect, type FlowFrameData, type Rect } from '@flow-canvas';
 import { deriveLoopMemberships } from '../../domain/loops/loopMembership';
-import { buildNodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { WorkflowGraph } from '../../domain/types';
-import { findCycles } from '../../domain/validation/cycles';
 import { resolverGraph } from './resolverGraph';
 import { apiForEachGraph, decisionChainGraph, performerGraph, twoApprovalsGraph } from './canvasFixtures';
-import { studioEdgeStyle } from './edgeStyle';
 import { computeLayout, type LayoutDirection } from './layout';
-import { shapeKindOf } from './nodeBoundary';
+import { planFor } from './planHarness';
 import { cardTextLayout, decisionTextLayout, diamondChord, terminalCaptionLayout } from './nodeText';
-
-const REGISTRY = buildNodeTypeRegistry([]);
-
-/** Plans the lines of a graph the way GraphCanvas feeds the canvas (nodes with caption boxes, edges with Studio's style). */
-function planFor(graph: WorkflowGraph, direction: LayoutDirection) {
-  const positions = computeLayout(graph, direction);
-  const cycles = findCycles(graph);
-  const byId = new Map(graph.nodes.map((n) => [n.nodeId, n]));
-  const nodes: PlanNode[] = graph.nodes.map((n) => {
-    const definition = REGISTRY.get(n.nodeType);
-    return {
-      id: n.nodeId,
-      position: positions.get(n.nodeId)!,
-      shape: shapeKindOf(definition),
-      clearBoxes: n.nodeType === 'terminal' ? [terminalCaptionLayout(n.displayName ?? n.nodeId, direction).box] : undefined,
-    };
-  });
-  const facts = new Map<string, Parameters<typeof studioEdgeStyle>[0]>();
-  const edges: FlowEdgeData[] = graph.edges.map((e) => {
-    const from = positions.get(e.fromNodeId)!;
-    const to = positions.get(e.toNodeId)!;
-    const isCycleMember = cycles.some((c) => c.has(e.fromNodeId) && c.has(e.toNodeId));
-    const isLoopClose = isCycleMember && (direction === 'horizontal' ? to.x <= from.x : to.y <= from.y);
-    facts.set(e.edgeId, { edge: e, isCycleMember, isLoopClose, isSelected: false, sourceTypeId: byId.get(e.fromNodeId)?.nodeType, targetTypeId: byId.get(e.toNodeId)?.nodeType, direction, crossOffset: direction === 'horizontal' ? to.y - from.y : to.x - from.x });
-    return { id: e.edgeId, from: e.fromNodeId, to: e.toNodeId, loop: isLoopClose };
-  });
-  const plan = planLines(nodes, edges, direction, (edge) => studioEdgeStyle(facts.get(edge.id)!, undefined));
-  return { graph, positions, nodes, edges, plan, direction };
-}
 
 const FIXTURES: ReadonlyArray<readonly [string, () => WorkflowGraph]> = [
   ['performer', performerGraph],

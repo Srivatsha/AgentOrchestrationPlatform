@@ -43,7 +43,7 @@ import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { WorkflowGraph } from '../../domain/types';
 import { planConnect, planReconnect } from '../../state/graphSelectionOps';
 import { AddNextNodeMenu } from './AddNextNodeMenu';
-import { ALIGN_TOLERANCE, studioEdgeStyle, type LoopRole, type StudioEdgeFacts } from './edgeStyle';
+import { ALIGN_TOLERANCE, sharedInputEdgeIds, studioEdgeStyle, type LoopRole, type StudioEdgeFacts } from './edgeStyle';
 import { DECISION_TYPE_ID } from '../../domain/nodeTypes/decisionNodeType';
 import { PARALLEL_JOIN_TYPE_ID } from '../../domain/nodeTypes/parallelJoinNodeType';
 import { joinCaption } from './gatewayInfo';
@@ -237,6 +237,16 @@ export function GraphCanvas({
     }
     // The frame each For Each draws, so its exit line can run around it instead of through its body (same bounds the canvas draws).
     const frameRects = computeFrameBounds(frames, positions, direction);
+    // Forward lines that share a target and a condition merge into one trunk above the target.
+    const merging = sharedInputEdgeIds(
+      graph.edges.flatMap((edge) => {
+        const a = positions.get(edge.fromNodeId);
+        const b = positions.get(edge.toNodeId);
+        if (!a || !b) return [];
+        const cyc = cycles.some((c) => c.has(edge.fromNodeId) && c.has(edge.toNodeId));
+        return [{ id: edge.edgeId, to: edge.toNodeId, conditionType: edge.conditionType, loopClose: cyc && (direction === 'horizontal' ? b.x <= a.x : b.y <= a.y) }];
+      }),
+    );
     for (const edge of graph.edges) {
       const fromPosition = positions.get(edge.fromNodeId);
       const toPosition = positions.get(edge.toNodeId);
@@ -255,6 +265,7 @@ export function GraphCanvas({
         yesInLine: yesInLineBySource.get(edge.fromNodeId) ?? true,
         loopRole: loopRole?.role,
         loopWords: loopRole ? loopWordsFor(graph, loopRole.loopNodeId) : undefined,
+        sharedInput: merging.has(edge.edgeId),
       });
       // The exit line of an open For Each with a body leaves round the frame, in its own lane: over it (horizontal flow) or well to its right (vertical flow).
       const exitFrame = loopRole?.role === 'exit' ? frames.find((f) => f.id === loopRole.loopNodeId && !f.collapsed && f.memberNodeIds.length > 0) : undefined;

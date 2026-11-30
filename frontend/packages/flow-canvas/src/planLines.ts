@@ -120,14 +120,21 @@ export function planLines(nodes: readonly PlanNode[], edges: readonly FlowEdgeDa
   const labels = new Map<string, Rect | null>();
   const fixed: Rect[] = [];
   const requests: LabelRequest[] = [];
+  const shownMerged = new Set<string>();
   for (const e of edges) {
     const style = styles.get(e.id) ?? {};
     const route = fullRoutes.get(e.id);
     if (!route || !style.label) continue;
     if (style.labelAuto) {
       const slot = bundles.get(e.id);
+      // Lines merged into one trunk above the same target (trunk 'in') that carry the same word show it once.
+      const mergeKey = style.trunk === 'in' ? `${e.to}|${style.label}` : undefined;
       if (slot && slot.role === 'stub') labels.set(e.id, null);
-      else requests.push({ id: e.id, route, text: style.label, atSource: style.labelPosition === 'source' && !slot });
+      else if (mergeKey && shownMerged.has(mergeKey)) labels.set(e.id, null);
+      else {
+        if (mergeKey) shownMerged.add(mergeKey);
+        requests.push({ id: e.id, route, text: style.label, atSource: style.labelPosition === 'source' && !slot && !mergeKey });
+      }
     } else if (style.labelPill) {
       fixed.push(edgeLabelBox(route, style.label, { atSource: style.labelPosition === 'source', side: style.labelSide }));
     }

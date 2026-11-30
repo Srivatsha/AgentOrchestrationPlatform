@@ -61,7 +61,7 @@ const LOOP_LEFT_ROOM = 140;
  *    its first body step (`reserveLoopSpace`), and afterwards the layout is shifted so the frame header, the exit line and the
  *    loop-back line stay on the canvas (`keepLoopLinesOnCanvas`). Studio and the run page both start from this layout, so they agree.
  */
-export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection = 'horizontal'): ReadonlyMap<string, NodePosition> {
+export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection = 'horizontal', legacyOrdering = false): ReadonlyMap<string, NodePosition> {
   const adjacency = new Map<string, string[]>();
   for (const node of graph.nodes) {
     adjacency.set(node.nodeId, []);
@@ -86,19 +86,22 @@ export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection =
     }
   }
 
+  // Forward placement (2026-11-29): a step sits after its LATEST feeder, so a forward line never climbs; only loop-backs go up.
+  if (!legacyOrdering) for (const [id, depth] of forwardDepths(graph)) depthByNode.set(id, depth);
   pushAfterLoopLayers(graph, adjacency, depthByNode);
   deepenTerminals(graph, depthByNode);
 
   const maxDepth = Math.max(0, ...Array.from(depthByNode.values()));
   const unreachableColumn = maxDepth + 1;
 
+  const orderInLayer = legacyOrdering ? new Map<string, number>() : orderLayers(graph, depthByNode, unreachableColumn);
   const rowCountByColumn = new Map<number, number>();
   const positions = new Map<string, NodePosition>();
 
   for (const node of graph.nodes) {
     const layer = depthByNode.get(node.nodeId) ?? unreachableColumn;
-    const siblingIndex = rowCountByColumn.get(layer) ?? 0;
-    rowCountByColumn.set(layer, siblingIndex + 1);
+    const siblingIndex = orderInLayer.get(node.nodeId) ?? rowCountByColumn.get(layer) ?? 0;
+    rowCountByColumn.set(layer, (rowCountByColumn.get(layer) ?? 0) + 1);
     positions.set(
       node.nodeId,
       direction === 'horizontal'
@@ -112,6 +115,139 @@ export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection =
   avoidFrames(graph, positions, direction);
   separateBoxes(graph, positions, direction);
   return keepLoopLinesOnCanvas(graph, positions, direction);
+}
+
+/**
+ * Layers by the longest forward path from the start, ignoring the edges that close a cycle (a loop-back).
+ * @param graph The workflow graph.
+ * @returns The layer of every step reachable from the start.
+ * @remarks
+ * Steps:
+ * 1. Walk depth-first from the start; an edge to a step still on the walk's stack closes a cycle and is set aside.
+ * 2. Take the steps in reverse finishing order (a topological order of the remaining edges).
+ * 3. A step's layer is one more than its deepest feeder over the remaining edges, so every forward line runs from an earlier layer to a later one.
+ */
+function forwardDepths(graph: WorkflowGraph): Map<string, number> {
+  const depth = new Map<string, number>();
+  const ids = new Set(graph.nodes.map((n) => n.nodeId));
+  if (!ids.has(graph.startNodeId)) return depth;
+  const outgoing = new Map<string, string[]>();
+  for (const e of graph.edges) if (ids.has(e.fromNodeId) && ids.has(e.toNodeId)) outgoing.set(e.fromNodeId, [...(outgoing.get(e.fromNodeId) ?? []), e.toNodeId]);
+  const state = new Map<string, 'open' | 'done'>();
+  const back = new Set<string>();
+  const finished: string[] = [];
+  const stack: { id: string; next: number }[] = [{ id: graph.startNodeId, next: 0 }];
+  state.set(graph.startNodeId, 'open');
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    const targets = outgoing.get(top.id) ?? [];
+    if (top.next >= targets.length) {
+      state.set(top.id, 'done');
+      finished.push(top.id);
+      stack.pop();
+      continue;
+    }
+    const to = targets[top.next];
+    top.next += 1;
+    const seen = state.get(to);
+    if (seen === 'open') back.add(`${top.id}>${to}`);
+    else if (seen === undefined) {
+      state.set(to, 'open');
+      stack.push({ id: to, next: 0 });
+    }
+  }
+  depth.set(graph.startNodeId, 0);
+  for (const id of [...finished].reverse()) {
+    const d = depth.get(id) ?? 0;
+    depth.set(id, d);
+    for (const to of outgoing.get(id) ?? []) {
+      if (back.has(`${id}>${to}`)) continue;
+      depth.set(to, Math.max(depth.get(to) ?? 0, d + 1));
+    }
+  }
+  return depth;
+}
+
+/**
+ * Orders the steps inside each layer to cut line crossings (barycenter sweeps), keeping each For Each's body together.
+ * @param graph The workflow graph.
+ * @param depthByNode The layer of each step.
+ * @param unreachableLayer The layer that holds steps with none.
+ * @returns The place (0, 1, 2 ...) of every step within its layer.
+ * @remarks
+ * Steps:
+ * 1. Start from the graph's own order, so a graph with nothing to untangle keeps its familiar look.
+ * 2. Sweep down (each layer ordered by the mean place of the steps feeding it) and up (by the mean place of the steps it feeds), four rounds, stable on ties.
+ * 3. The body steps of one For Each that share a layer move as one block, at the mean of their members, so a frame is never split by a step that is not in it.
+ * 4. Lines that close a cycle (a loop-back, from a later layer to an earlier or the same one) are not counted.
+ */
+function orderLayers(graph: WorkflowGraph, depthByNode: ReadonlyMap<string, number>, unreachableLayer: number): Map<string, number> {
+  const layerOf = (id: string) => depthByNode.get(id) ?? unreachableLayer;
+  const layers = new Map<number, string[]>();
+  for (const n of graph.nodes) layers.set(layerOf(n.nodeId), [...(layers.get(layerOf(n.nodeId)) ?? []), n.nodeId]);
+  const feeders = new Map<string, string[]>();
+  const followers = new Map<string, string[]>();
+  const byId = new Map(graph.nodes.map((n) => [n.nodeId, n]));
+  const link = (from: string, to: string) => {
+    feeders.set(to, [...(feeders.get(to) ?? []), from]);
+    followers.set(from, [...(followers.get(from) ?? []), to]);
+  };
+  for (const e of graph.edges) {
+    if (!depthByNode.has(e.fromNodeId) || !depthByNode.has(e.toNodeId) || layerOf(e.fromNodeId) >= layerOf(e.toNodeId)) continue;
+    const span = layerOf(e.toNodeId) - layerOf(e.fromNodeId);
+    // A line that skips layers keeps a slot free in each layer it passes (a "dummy" step), so no step is put on its path. Error lines into an end
+    // bundle on a lane beside the column, and a For Each's exit runs round its frame, so neither reserves slots.
+    const bundled = e.conditionType === 'OnFailure' && byId.get(e.toNodeId)?.nodeType === TERMINAL_TYPE_ID;
+    const exit = byId.get(e.fromNodeId)?.nodeType === 'loop.foreach' && e.conditionType === 'Always';
+    if (span <= 1 || bundled || exit) {
+      link(e.fromNodeId, e.toNodeId);
+      continue;
+    }
+    let previous = e.fromNodeId;
+    for (let layer = layerOf(e.fromNodeId) + 1; layer < layerOf(e.toNodeId); layer += 1) {
+      const dummy = `~${e.edgeId}~${layer}`;
+      layers.set(layer, [...(layers.get(layer) ?? []), dummy]);
+      link(previous, dummy);
+      previous = dummy;
+    }
+    link(previous, e.toNodeId);
+  }
+  const groupOf = new Map<string, string>();
+  for (const m of deriveLoopMemberships(graph).sort((a, b) => b.memberIds.length - a.memberIds.length)) for (const id of m.memberIds) groupOf.set(id, m.loopNodeId);
+  const place = new Map<string, number>();
+  const refresh = () => {
+    for (const ids of layers.values()) ids.forEach((id, i) => place.set(id, i));
+  };
+  refresh();
+  const sweep = (layerNo: number, neighbours: ReadonlyMap<string, string[]>) => {
+    const ids = layers.get(layerNo);
+    if (!ids || ids.length < 2) return;
+    const value = (id: string) => {
+      const ns = neighbours.get(id) ?? [];
+      return ns.length === 0 ? place.get(id)! : ns.reduce((sum, n) => sum + place.get(n)!, 0) / ns.length;
+    };
+    const items: { ids: string[]; value: number; first: number }[] = [];
+    const grouped = new Map<string, string[]>();
+    for (const id of ids) {
+      const g = groupOf.get(id);
+      if (g === undefined) items.push({ ids: [id], value: value(id), first: place.get(id)! });
+      else grouped.set(g, [...(grouped.get(g) ?? []), id]);
+    }
+    for (const members of grouped.values()) {
+      const sorted = [...members].sort((a, b) => value(a) - value(b) || place.get(a)! - place.get(b)!);
+      items.push({ ids: sorted, value: members.reduce((s, id) => s + value(id), 0) / members.length, first: Math.min(...members.map((id) => place.get(id)!)) });
+    }
+    items.sort((a, b) => a.value - b.value || a.first - b.first);
+    layers.set(layerNo, items.flatMap((i) => i.ids));
+    refresh();
+  };
+  const layerNumbers = [...layers.keys()].sort((a, b) => a - b);
+  for (let round = 0; round < 4; round += 1) {
+    for (const l of layerNumbers) sweep(l, feeders);
+    for (const l of [...layerNumbers].reverse()) sweep(l, followers);
+  }
+  for (const key of [...place.keys()]) if (key.startsWith('~')) place.delete(key);
+  return place;
 }
 
 /** Room kept between a frame's far edge and the steps after its loop: the exit line's turn above the target (24) and its arrowhead, down the page. */
