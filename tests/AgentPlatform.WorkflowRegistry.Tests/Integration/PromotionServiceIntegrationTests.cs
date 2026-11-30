@@ -34,15 +34,15 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
     /// <summary>The workflow this test run's rows belong to.</summary>
     private Guid _workflowId;
 
-    /// <summary>A second real <c>tenancy.Users</c> id, distinct from <see cref="TestSupport.DevUserId"/>.</summary>
+    /// <summary>A second real <c>tenancy.Users</c> id, distinct from <see cref="TestSupport.DevUserId"/>: the fixed Test Main Checker (nothing is inserted).</summary>
     private Guid _secondUserId;
 
-    /// <summary>Inserts a fresh, real <c>registry.WorkflowDefinitions</c> row and a second real
-    /// <c>tenancy.Users</c> row for this test run's maker-checker cases.</summary>
+    /// <summary>Inserts a fresh, real <c>registry.WorkflowDefinitions</c> row; the second user for this test run's maker-checker cases is the fixed Test Main Checker.</summary>
     public async Task InitializeAsync()
     {
         _workflowId = Guid.NewGuid();
-        _secondUserId = Guid.NewGuid();
+        await FixedTestData.EnsureAsync();
+        _secondUserId = FixedTestData.Users.MainChecker;
 
         // The promotion tests that promote an HttpApi request node need the connector catalog to hold the HttpApi 'request' operation, which the
         // Agent Runner (not a migration) registers at start. Arrange it here (idempotent; a no-op when a Runner or an earlier suite created it)
@@ -51,13 +51,7 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
 
         await using var context = TestSupport.BuildContext();
 
-        // A second real tenancy.Users row (raw SQL - tenancy.Users has no EF mapping in this
-        // component's own DbContext, since this component doesn't own that table) so
-        // maker-checker's "different approver" case has a genuinely different, real user id to
-        // satisfy the AuthorId/ApproverId -> tenancy.Users FK.
-        await context.Database.ExecuteSqlInterpolatedAsync($@"
-            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
-            VALUES ({_secondUserId}, {$"it-{_secondUserId:N}@agentplatform.local"}, {$"it-idp|{_secondUserId:N}"}, 'IT Approver', SYSUTCDATETIME())");
+        // maker-checker's "different approver" case uses the fixed Test Main Checker: a genuinely different, real user id that satisfies the AuthorId/ApproverId -> tenancy.Users FK.
 
         context.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
         {
@@ -70,7 +64,7 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
         await context.SaveChangesAsync();
     }
 
-    /// <summary>Deletes every row (and the second test user) this test run created, in FK-safe order.</summary>
+    /// <summary>Deletes every row this test run created, in FK-safe order (the second user is a fixed user and stays).</summary>
     public async Task DisposeAsync()
     {
         await using var context = TestSupport.BuildContext();
@@ -84,8 +78,6 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
 
         context.WorkflowDefinitions.RemoveRange(context.WorkflowDefinitions.Where(d => d.WorkflowId == _workflowId));
         await context.SaveChangesAsync();
-
-        await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM tenancy.Users WHERE UserId = {_secondUserId}");
     }
 
     /// <summary>Saves a minimal single-node draft version authored by <paramref name="authorId"/>.</summary>

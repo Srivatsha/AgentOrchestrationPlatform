@@ -26,13 +26,13 @@ public sealed class ConnectionLoginMarkerTests
     [Fact]
     public async Task ReplacedMarker_ReachesTheConnectionDetail_AndTheApprovalCredentialLine()
     {
-        var scope = "marked-" + Guid.NewGuid().ToString("N")[..8];
+        var scope = FixedTestData.UniqueName("marked");
         var markers = new FakeMarkers { Scope = scope };
         Markers = markers;
         try
         {
             var (_, maker, checker) = await NewTenantAsync();
-            var plainScope = "plain-" + Guid.NewGuid().ToString("N")[..8];
+            var plainScope = FixedTestData.UniqueName("plain");
             await CatalogTestSupport.ExecAsync("INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'HttpApi', @A), (N'HttpApi', @B);", ("@A", scope), ("@B", plainScope));
             var saved = await maker.Wizard.SaveDraftAsync(Save(scope: scope), default);
             var unmarked = await maker.Wizard.SaveDraftAsync(Save(scope: plainScope), default);
@@ -60,7 +60,7 @@ public sealed class ConnectionLoginMarkerTests
     public async Task WithoutAReader_TheMarkerFieldsAreNull()
     {
         var (_, maker, checker) = await NewTenantAsync();
-        var unread = "unread-" + Guid.NewGuid().ToString("N")[..8];
+        var unread = FixedTestData.UniqueName("unread");
         await CatalogTestSupport.ExecAsync("INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'HttpApi', @A);", ("@A", unread));
         var saved = await maker.Wizard.SaveDraftAsync(Save(scope: unread), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);

@@ -27,8 +27,18 @@ using AgentPlatform.AssetsService.Tests.Fakes;
 using Xunit;
 
 /// <summary>Secret Text assets against the real database.</summary>
-public sealed class AssetSecretIntegrationTests
+public sealed class AssetSecretIntegrationTests : IAsyncLifetime
 {
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Takes the exclusive hold on the Test Settings tenant and the Test Isolation tenant (the other tenant) for this test (strips persona grants, purges leftovers).</summary>
+    /// <returns>A task that completes when the locks are held.</returns>
+    public async Task InitializeAsync() => _hold = await TestTenantHold.AcquireAsync(withOther: true);
+
+    /// <summary>Releases the hold: purges the workflow, run, approval and asset rows this test made and lets the lock reset restore the fixed state.</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
+
     private const string SecretValue = "super-secret-VALUE-1f9c";
 
     private static AssetWriterService BuildWriter(Guid tenantId)
@@ -198,7 +208,7 @@ public sealed class AssetSecretIntegrationTests
     {
         var (connection, tenantId, projectId) = await SeedAsync("Tenant");
         await using var conn = connection;
-        var otherTenantId = await TestSupport.SeedTenantAsync(connection, $"AssetsService IT secret other {Guid.NewGuid():N}");
+        var otherTenantId = await TestSupport.SeedOtherTenantAsync(connection);
 
         await BuildWriter(tenantId).CreateTextAsync("Token", projectId, SecretValue, isSecret: true);
 

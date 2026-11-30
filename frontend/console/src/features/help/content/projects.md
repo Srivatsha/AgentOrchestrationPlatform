@@ -41,7 +41,7 @@ Membership decides who can see a project and its workflows, runs, queues and ass
 The **Members** tab lists each member's name and persona. If you are an Admin or an owner of the project, you also see the controls:
 
 1. Choose a **User** from the tenant. People who are already members are not offered.
-2. Choose the **Persona in this project**: Project Owner, Author, Approver or Viewer. Admin cannot be a project persona.
+2. Choose the **Persona in this project**: Project Owner, Author, Approver, Viewer or Operator (an Operator runs and watches workflows but cannot edit or publish them). Admin cannot be a project persona.
 3. Select **Add member**.
 
 To remove someone, select **Remove** on their row and confirm. They can no longer see the project. Their account and other projects are not affected.

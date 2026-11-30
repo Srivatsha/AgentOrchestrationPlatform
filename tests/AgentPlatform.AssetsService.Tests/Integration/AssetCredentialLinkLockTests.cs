@@ -26,8 +26,28 @@ using AgentPlatform.AssetsService.Tests.Fakes;
 using Xunit;
 
 /// <summary>The Credential kind and the project-link lock on Credential assets, against the real store.</summary>
-public sealed class AssetCredentialLinkLockTests
+public sealed class AssetCredentialLinkLockTests : IAsyncLifetime
 {
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Takes the exclusive hold on the Test Settings tenant for this test (strips persona grants, purges leftovers).</summary>
+    /// <returns>A task that completes when the locks are held.</returns>
+    public async Task InitializeAsync()
+    {
+        _hold = await TestTenantHold.AcquireAsync(withOther: false);
+        _maker = null;
+        _checker = null;
+    }
+
+    /// <summary>The maker and checker fixed users of the current test, handed out once so a looping test does not use up the tenant's few users.</summary>
+    private static Guid? _maker;
+
+    private static Guid? _checker;
+
+    /// <summary>Releases the hold: purges the workflow, run, approval and asset rows this test made and lets the lock reset restore the fixed state.</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
+
     private sealed record World(Guid TenantId, Guid UserId, Guid CheckerId, Guid ProjectId, string ConnectionName, Guid ConnectionId);
 
     /// <summary>Builds the real writer over a real EfAssetStore for one tenant; permission and project checks are fakes that allow.</summary>
@@ -46,8 +66,8 @@ public sealed class AssetCredentialLinkLockTests
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"AssetsService IT links {Guid.NewGuid():N}");
-        var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Maker");
-        var checkerId = await TestSupport.SeedUserAsync(connection, tenantId, "Checker");
+        var userId = _maker ??= await TestSupport.SeedUserAsync(connection, tenantId, "Maker");
+        var checkerId = _checker ??= await TestSupport.SeedUserAsync(connection, tenantId, "Checker");
         var projectId = await TestSupport.SeedProjectAsync(connection, tenantId, userId, $"Project {Guid.NewGuid():N}");
         var definition = Guid.NewGuid();
         var connectionId = Guid.NewGuid();
@@ -293,6 +313,8 @@ public sealed class AssetCredentialLinkLockTests
 
     private static async Task<(World W, Guid AssetId, LinkAssetFacts Facts)> RaceWorldAsync(string name)
     {
+        // One fixed tenant serves every iteration: clear the previous iteration's links and assets first (the lock is held).
+        await LockedTenantPurge.PurgeAsync(FixedTestData.TestSettings);
         var w = await SeedAsync();
         await BuildWriter(w.TenantId).CreateCredentialPointerAsync(name, w.ProjectId, "Relational", "race-scope", "UsernamePassword");
         var id = await AssetIdAsync(w, name, w.ProjectId);

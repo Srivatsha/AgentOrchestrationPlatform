@@ -106,14 +106,18 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
         _factory = factory;
     }
 
-    /// <summary>Seeds a throwaway tenant whose user holds the Admin persona.</summary>
+    /// <summary>Uses the fixed Test Main tenant and its fixed Admin user.</summary>
     public async Task InitializeAsync()
     {
         (_tenantId, _userId) = await TestSupport.CreateTenantWithPersonaAsync("Admin");
     }
 
-    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Cancels the runs this class started through the Gateway (no worker serves the test host, so they would stay Running and count against the tenant's quota); rows are otherwise uniquely named or id-keyed inside the fixed tenant.</summary>
+    /// <remarks>Steps: 1. Mark the open runs of the workflows this class promoted as Cancelled through <see cref="TestSupport.RunCleanup"/>.</remarks>
+    public Task DisposeAsync() => _runCleanup.CancelAsync();
+
+    /// <summary>Tracks the workflows this class starts runs of, so DisposeAsync can cancel them.</summary>
+    private readonly TestSupport.RunCleanup _runCleanup = new();
 
     private static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
     {
@@ -147,7 +151,7 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
     /// <summary>Seeds a workflow (graph with an approval node) and one version, returning their ids.</summary>
     private async Task<Guid> SeedVersionAsync()
     {
-        var workflowId = Guid.NewGuid();
+        var workflowId = _runCleanup.Track(Guid.NewGuid());
         var versionId = Guid.NewGuid();
         const string graph = "{\"StartNodeId\":\"gate\",\"Nodes\":[{\"NodeId\":\"gate\",\"NodeType\":\"approval.human\",\"DisplayName\":\"Sign-off\"}]}";
         await ExecAsync(@"
@@ -374,7 +378,7 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
     /// <summary>Seeds a workflow with a promoted Dev version through the real Registry services, in this test's tenant.</summary>
     private async Task<Guid> SeedAndPromoteWorkflowAsync()
     {
-        var workflowId = Guid.NewGuid();
+        var workflowId = _runCleanup.Track(Guid.NewGuid());
         await TestSupport.RunAsTenantAsync(_factory.Services, _tenantId, async scoped =>
         {
             var registryDb = scoped.GetRequiredService<WorkflowRegistryDbContext>();
@@ -382,7 +386,7 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
             {
                 WorkflowId = workflowId,
                 TenantId = new AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId(_tenantId),
-                Name = "Redaction rerun workflow",
+                Name = $"Redaction rerun workflow {workflowId:N}",
                 CreatedBy = _userId,
                 CreatedAt = DateTime.UtcNow,
             });
@@ -398,10 +402,7 @@ public sealed class RunDataRedactionIntegrationTests : IClassFixture<AuthAndHeal
                 graph,
                 new AgentPlatform.WorkflowRegistry.Domain.ValueObjects.UserId(_userId));
 
-            var approverUserId = Guid.NewGuid();
-            await ExecAsync(
-                "INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@Id, @Email, @Sub, 'Redaction Test Approver');",
-                ("@Id", approverUserId), ("@Email", $"{approverUserId:N}@webapigateway.tests.local"), ("@Sub", $"webapigateway-redaction-approver-{approverUserId:N}"));
+            var approverUserId = FixedTestData.Users.MainChecker; // the fixed Test Main Approver; the promotion's maker-checker needs a user other than the author
 
             await scoped.GetRequiredService<AgentPlatform.WorkflowRegistry.Application.Interfaces.IPromotionService>()
                 .PromoteAsync(versionId, AgentPlatform.WorkflowRegistry.Domain.ValueObjects.EnvironmentName.Dev, new AgentPlatform.WorkflowRegistry.Domain.ValueObjects.UserId(approverUserId));

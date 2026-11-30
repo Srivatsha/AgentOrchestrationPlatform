@@ -10,6 +10,7 @@
 //   SpecImportByUrlTests (W16): import by URL is fetched BY THE RUNNER only, under the fixed protections, with NO credential header ever (even when the job names a connection that
 //     has a credential), refusing redirects, anything over 2 MiB, wrong content types and signed links; it writes only the importer's proposal (never the raw document), clears the URL
 //     when it finishes, and the Platform API then creates the Draft AS THE REQUESTER.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using System.Net;
 using System.Security.Cryptography;
@@ -61,7 +62,7 @@ public sealed class SampleRequestRunnerTests
         var connectionId = Guid.NewGuid();
         var revisionId = Guid.NewGuid();
         await ExecAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
-            ("@C", connectionId), ("@T", rig.World.TenantId), ("@D", rig.DefinitionId), ("@N", "sr-" + connectionId.ToString("N")), ("@U", rig.Maker));
+            ("@C", connectionId), ("@T", rig.World.TenantId), ("@D", rig.DefinitionId), ("@N", FixedTestData.UniqueName("sr")), ("@U", rig.Maker));
         await ExecAsync("INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, MaxRecordsPerCall, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', @B, 1000, @A);",
             ("@R", revisionId), ("@C", connectionId), ("@T", rig.World.TenantId), ("@B", baseUrl), ("@A", rig.Maker));
         return (connectionId, revisionId);
@@ -92,7 +93,7 @@ public sealed class SampleRequestRunnerTests
     [Fact]
     public async Task ProposalHoldsNoValues_AndTheRequestPathIsCleared()
     {
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", VendorsBody), replace: RealAudit());
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", VendorsBody), replace: RealAudit(), lockIsolation: true);
         var (connectionId, revisionId) = await AddDraftAsync(rig, rig.Server.Origin + "/v1");
 
         var testId = await RunSampleAsync(rig, connectionId, revisionId, "/vendors/12345?page=2&q=MARKER-QUERY-VALUE");
@@ -127,7 +128,7 @@ public sealed class SampleRequestRunnerTests
     [Fact]
     public async Task MetadataLiteral_IsRefused_AndNoListRefusesAnUnknownHost()
     {
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", VendorsBody));
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", VendorsBody), lockIsolation: true);
         var unknownHost = await AddDraftAsync(rig, $"http://not-allowed.example.test:{rig.Server.Port}/v1");
         var metadataLiteral = await AddDraftAsync(rig, $"http://169.254.169.254:{rig.Server.Port}/v1");
 
@@ -145,7 +146,7 @@ public sealed class SampleRequestRunnerTests
     [Fact]
     public async Task HostResolvingToLoopback_OutsideDevelopment_IsRefused()
     {
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", VendorsBody), replace: s => s.AddSingleton<INetworkAddressClassifier>(new DefaultNetworkAddressClassifier(isDevelopment: false)));
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", VendorsBody), replace: s => s.AddSingleton<INetworkAddressClassifier>(new DefaultNetworkAddressClassifier(isDevelopment: false)), lockIsolation: true);
         var (connectionId, revisionId) = await AddDraftAsync(rig, rig.Server.Origin + "/v1");
 
         var testId = await RunSampleAsync(rig, connectionId, revisionId, "/vendors");
@@ -170,7 +171,7 @@ public sealed class SampleRequestRunnerTests
             c.Response.StatusCode = status;
             c.Response.RedirectLocation = c.Request.RawUrl!.Contains("same", StringComparison.Ordinal) ? "/v1/elsewhere" : other.Origin + "/stolen";
             return Task.CompletedTask;
-        });
+        }, lockIsolation: true);
         var (connectionId, revisionId) = await AddDraftAsync(rig, rig.Server.Origin + "/v1");
 
         var sameHost = await RunSampleAsync(rig, connectionId, revisionId, "/same");
@@ -203,10 +204,10 @@ public sealed class SampleRequestRunnerTests
     [Fact]
     public async Task CredentialOnlyForASubmittedDraftsOwnDestination()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke-fresh", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke-fresh"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var listedRig = await CredentialRigAsync(world, broker);
-        var listedDraft = await NewDraftAsync(listedRig, scopeName: "invoke-fresh");
+        var listedDraft = await NewDraftAsync(listedRig, scopeName: world.Scope("invoke-fresh"));
         await SubmitAsync(listedRig, listedDraft);
 
         var listed = await RunSampleAsync(listedRig, listedRig.ConnectionId, listedDraft, "/vendors?page=1");
@@ -216,8 +217,8 @@ public sealed class SampleRequestRunnerTests
         Assert.Equal(Key, Assert.Single(listedRig.Server.Requests).Headers["X-Api-Key"]);
         Assert.True(JsonDocument.Parse(result.Proposal!).RootElement.TryGetProperty("responseSchema", out _));
 
-        var otherWorld = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var otherBroker = await SecretServingBrokerProcess.StartAsync(otherWorld.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        var otherWorld = world; // same tenant, another scope and another Broker: the scopes are unique to the world, so nothing is shared between the two rigs
+        await using var otherBroker = await SecretServingBrokerProcess.StartAsync(otherWorld.TenantId, "HttpApi", otherWorld.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var unlistedRig = await CredentialRigAsync(otherWorld, otherBroker);
         await using var elsewhere = LoopbackServer.Start(RequiresKey(Key));
         var unlistedDraft = await NewDraftAsync(unlistedRig, elsewhere.Origin + "/api/v1"); // not submitted for approval, at a destination the scope is not approved for
@@ -239,8 +240,8 @@ public sealed class SampleRequestRunnerTests
     [Fact]
     public async Task UnsubmittedDraftAtAnApprovedDestination_GetsTheCredential()
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var world = await AgentInvokeTestSupport.CreateIsolatedWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await CredentialRigAsync(world, broker);
         var draft = await NewDraftAsync(rig); // same scope and destination as the Active revision, not submitted
 
@@ -298,7 +299,7 @@ public sealed class SpecImportByUrlTests
 
     /// <summary>A rig whose loopback upstream is the given handler, with the real platform audit unless replaced.</summary>
     private static Task<DefinitionRig> RigAsync(Func<HttpListenerContext, SeenRequest, Task> handler, Action<IServiceCollection>? replace = null, string? scope = null, object? auth = null) =>
-        CreateAsync(handler, scope: scope, auth: auth, replace: replace);
+        CreateAsync(handler, scope: scope, auth: auth, replace: replace, lockIsolation: true);
 
     /// <summary>W16: a Pending job is fetched BY THE RUNNER, converted offline and completed with the importer's proposal only (a draft manifest from the readable operations; the DELETE operation is skipped, never kept). The raw document is not stored anywhere and the source URL is cleared.</summary>
     [Fact]
@@ -437,6 +438,8 @@ public sealed class SpecImportByUrlTests
         await using var rig = await RigAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", Doc), scope: "invoke", auth: auth);
         var job = await InsertJobAsync(rig, rig.Server.Origin + "/openapi.json", connectionId: rig.ConnectionId);
 
+        // The tenant is a shared fixed one and already holds other tests' leases: compare the lease ids before and after the run.
+        var leasesBefore = (await RowsAsync("SELECT LeaseId FROM security.CredentialLeases WHERE TenantId = @T", ("@T", rig.World.TenantId))).ToHashSet();
         var result = await RunAsync(rig, job);
 
         Assert.Equal(("Completed", "OK"), (result.Status, result.Code));
@@ -447,7 +450,8 @@ public sealed class SpecImportByUrlTests
         }
 
         Assert.Empty(rig.Sessions.Opens);
-        Assert.Empty(await RowsAsync("SELECT LeaseId FROM security.CredentialLeases WHERE TenantId = @T", ("@T", rig.World.TenantId)));
+        var leasesAfter = await RowsAsync("SELECT LeaseId FROM security.CredentialLeases WHERE TenantId = @T", ("@T", rig.World.TenantId));
+        Assert.Empty(leasesAfter.Where(l => !leasesBefore.Contains(l)));
         Assert.DoesNotContain(typeof(SpecImportWorker).GetConstructors().Single().GetParameters(), p => p.ParameterType.Name.Contains("Broker", StringComparison.OrdinalIgnoreCase) || p.ParameterType.Name.Contains("Session", StringComparison.OrdinalIgnoreCase));
     }
 

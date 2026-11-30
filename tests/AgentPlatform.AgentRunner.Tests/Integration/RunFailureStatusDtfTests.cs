@@ -28,11 +28,11 @@ public sealed class RunFailureStatusDtfTests : IClassFixture<CancellationHostFix
         string start, IReadOnlyList<SqlTestSupport.GraphNodeSeed> nodes, IReadOnlyList<SqlTestSupport.GraphEdgeSeed> edges, bool queuedRow = true)
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var (wf, ver) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), start, nodes, edges);
+        var (wf, ver) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), start, nodes, edges, rows: _fx.Rows);
         var runId = Guid.NewGuid();
         if (queuedRow)
         {
-            await SqlTestSupport.SeedRunHistoryAsync(connection, runId, _fx.TenantId, ver);
+            await SqlTestSupport.SeedRunHistoryAsync(connection, runId, _fx.TenantId, ver, _fx.Rows);
             await using var queue = connection.CreateCommand();
             queue.CommandText = "UPDATE execution.RunHistory SET Status = 'Queued', StartedAt = NULL WHERE RunId = @R;";
             queue.Parameters.AddWithValue("@R", runId);

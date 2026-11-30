@@ -81,11 +81,12 @@ internal static class DataSupport
         return new DataActor(rel, data, tests, audit, tenantId, userId, wizardAudit);
     }
 
-    /// <summary>A fresh tenant with a maker, a checker (publisher) and a viewer who only holds agents.view.</summary>
-    public static async Task<(Guid TenantId, DataActor Maker, DataActor Checker, DataActor Viewer)> NewTenantAsync()
+    /// <summary>A fixed tenant (Test Main by default) with a maker, a checker (publisher) and a viewer who only holds agents.view, all fixed users.</summary>
+    /// <param name="inTenant">The fixed tenant to use: null for Test Main, <see cref="FixedTestData.AcmeCorp"/> for a foreign tenant that only probes, or <see cref="FixedTestData.TestSettings"/> when the caller holds its lock and the tenant keeps durable rows.</param>
+    public static async Task<(Guid TenantId, DataActor Maker, DataActor Checker, DataActor Viewer)> NewTenantAsync(Guid? inTenant = null)
     {
-        var tenant = await CreateTenantAsync();
-        return (tenant, Act(tenant, await CreateUserAsync(), MakerCodes), Act(tenant, await CreateUserAsync(), CheckerCodes), Act(tenant, await CreateUserAsync(), new[] { "agents.view" }));
+        var tenant = await TenantAsync(inTenant);
+        return (tenant, Act(tenant, UserFor(tenant, 0), MakerCodes), Act(tenant, UserFor(tenant, 1), CheckerCodes), Act(tenant, UserFor(tenant, 2), new[] { "agents.view" }));
     }
 
     /// <summary>Creates a SQL Server connection with one ticked table (read_orders), submits it and has the checker approve it: the connection is ACTIVE with that table Published.</summary>
@@ -94,7 +95,7 @@ internal static class DataSupport
         var saved = await maker.Rel.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var job = await maker.Rel.Relational.RequestJobAsync(saved.ConnectionId, "discover", default);
         await RelationalWizardSupport.CompleteIntrospectionAsync(job.JobId);
-        await maker.Rel.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "data-" + Guid.NewGuid().ToString("N")[..8], selection: new RelationalDiscoverySelection(job.JobId, new[] { "read_orders" })), default);
+        await maker.Rel.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("data"), selection: new RelationalDiscoverySelection(job.JobId, new[] { "read_orders" })), default);
         await ApproveAsync(maker, checker, saved.ConnectionId);
         return saved.ConnectionId;
     }
@@ -184,13 +185,13 @@ internal static class DataSupport
 }
 
 /// <summary>The Data tab's list and saves.</summary>
-public sealed class ConnectionDataTests
+public sealed class ConnectionDataTests : SettingsTenantTests
 {
     /// <summary>D1, D3: the list computes every status: approved, draft, waitingForApproval (a Pending submission covers it) and removedWhenApproved; kinds come from objectKind or tableOrView; canEdit and owned are reported.</summary>
     [Fact]
     public async Task List_ComputesTheStatuses()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
 
         var approved = await maker.Data.ListAsync(connection, default);
@@ -225,14 +226,14 @@ public sealed class ConnectionDataTests
     [Fact]
     public async Task List_HidesSqlAndReadsFromFromViewOnlyCallers()
     {
-        var (_, maker, checker, viewer) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, viewer) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
         await DataSupport.ApproveAsync(maker, checker, connection);
 
         var asViewer = (await viewer.Data.ListAsync(connection, default)).Items.Single(i => i.Kind == "query");
         var asMaker = (await maker.Data.ListAsync(connection, default)).Items.Single(i => i.Kind == "query");
-        var publisherOnly = DataSupport.Act(maker.TenantId, await CreateUserAsync(), new[] { "agents.view", "connectors.publish" });
+        var publisherOnly = DataSupport.Act(maker.TenantId, UserFor(maker.TenantId, 6), new[] { "agents.view", "connectors.publish" });
         var asPublisher = (await publisherOnly.Data.ListAsync(connection, default)).Items.Single(i => i.Kind == "query");
 
         Assert.Null(asViewer.Sql);
@@ -250,7 +251,7 @@ public sealed class ConnectionDataTests
     [Fact]
     public async Task SaveQuery_NewThenReplaceDraftOnly()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
 
         var first = await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
@@ -276,7 +277,7 @@ public sealed class ConnectionDataTests
     [Fact]
     public async Task EditPublishedQuery_SavesUnderANewKey_AndRemovesTheOldOne()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
         await DataSupport.ApproveAsync(maker, checker, connection);
@@ -297,7 +298,7 @@ public sealed class ConnectionDataTests
     [Fact]
     public async Task SaveQuery_RefusedTextIsQueryInvalid_WithoutTheSql()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var cases = new (string Sql, string Code)[]
         {
@@ -324,7 +325,7 @@ public sealed class ConnectionDataTests
     [Fact]
     public async Task AddTables_DedupesObjects_AndSuffixesClashingKeys()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var job = await DataSupport.DiscoverAsync(maker, connection, DataSupport.ClashProposal);
 
@@ -346,7 +347,7 @@ public sealed class ConnectionDataTests
     [Fact]
     public async Task AddTables_RefusesBadSelections()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var other = await DataSupport.ActiveConnectionAsync(maker, checker);
         var job = await DataSupport.DiscoverAsync(maker, connection, DataSupport.ClashProposal);
@@ -368,7 +369,7 @@ public sealed class ConnectionDataTests
     [Fact]
     public async Task Remove_KeepsTheLastItem()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
 
@@ -386,8 +387,8 @@ public sealed class ConnectionDataTests
     [Fact]
     public async Task ForeignAndMissingConnections_AreTheSame404()
     {
-        var (_, maker, checker, viewer) = await DataSupport.NewTenantAsync();
-        var (_, outsider, _, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, viewer) = await DataSupport.NewTenantAsync(HeldTenant);
+        var (_, outsider, _, _) = await DataSupport.NewTenantAsync(FixedTestData.AcmeCorp);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var job = await DataSupport.DiscoverAsync(maker, connection, DataSupport.ClashProposal);
 
@@ -409,7 +410,7 @@ public sealed class ConnectionDataTests
     [Fact]
     public async Task Archived_AndNotOwned_AreRefused()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var archived = await DataSupport.ActiveConnectionAsync(maker, checker);
         var legacy = await LegacyConnectionAsync(maker, checker);
         await ExecAsync("UPDATE connectors.Connections SET ArchivedAt = SYSUTCDATETIME(), ArchivedBy = @U WHERE ConnectionId = @C;", ("@U", maker.UserId), ("@C", archived));
@@ -434,12 +435,12 @@ public sealed class ConnectionDataTests
              "operations":[{"key":"get_po","displayName":"Get","description":"d","kind":"approvedQuery","sql":"SELECT PoNumber FROM dbo.PurchaseOrders WHERE PoNumber = @po",
                "parameters":[{"name":"po","type":"string","required":true,"maxLength":40}],"columns":[{"name":"PoNumber","type":"varchar"}]}]}
             """;
-        var created = await maker.Rel.Definitions.CreateAsync(new NewDefinition("leg-" + Guid.NewGuid().ToString("N")[..10], "Relational", "SqlServer", "Legacy lab", "d", "database"), manifest, default);
+        var created = await maker.Rel.Definitions.CreateAsync(new NewDefinition(FixedTestData.UniqueName("leg"), "Relational", "SqlServer", "Legacy lab", "d", "database"), manifest, default);
         var draft = await checker.Rel.Definitions.GetVersionAsync(created.DefinitionVersionId, default);
         await checker.Rel.Definitions.PublishAsync(created.DefinitionVersionId, draft.RowVersion, default);
         var id = Guid.NewGuid();
         await ExecAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, Description, CreatedBy) VALUES (@C, @T, @D, @N, N'legacy', @U);",
-            ("@C", id), ("@T", maker.TenantId), ("@D", created.DefinitionId), ("@N", "legacy-" + Guid.NewGuid().ToString("N")[..8]), ("@U", maker.UserId));
+            ("@C", id), ("@T", maker.TenantId), ("@D", created.DefinitionId), ("@N", FixedTestData.UniqueName("legacy")), ("@U", maker.UserId));
         return id;
     }
 
@@ -447,14 +448,14 @@ public sealed class ConnectionDataTests
     [Fact]
     public async Task ContributorCannotApprove_AndASaveSupersedesAPendingSubmission()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         await checker.Data.SaveQueryAsync(connection, DataSupport.Query(), default); // the checker becomes a contributor
         var submission = await maker.Rel.Approvals.SubmitAsync(connection, default);
         var view = await checker.Rel.Approvals.GetAsync(submission.SubmissionId, default);
 
         await Assert.ThrowsAsync<ConnectorMakerCheckerException>(() => checker.Rel.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default));
-        var second = DataSupport.Act(maker.TenantId, await CreateUserAsync(), CheckerCodes);
+        var second = DataSupport.Act(maker.TenantId, UserFor(maker.TenantId, 6), CheckerCodes);
         var secondView = await second.Rel.Approvals.GetAsync(submission.SubmissionId, default);
         await maker.Data.SaveQueryAsync(connection, DataSupport.Query(name: "Another lookup"), default); // supersedes the Pending submission
         var superseded = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => second.Rel.Approvals.ApproveAsync(submission.SubmissionId, secondView.RevisionRowVersion, new ApprovalEcho(secondView.ManifestSha256, secondView.RevisionSha256), default));
@@ -468,7 +469,7 @@ public sealed class ConnectionDataTests
     [Fact]
     public async Task Check_CodesPositionsMessages_AndTheLimit()
     {
-        var (_, maker, _, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, _, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var ok = await maker.Data.CheckAsync(Guid.NewGuid(), new QueryCheckRequest("SELECT v.VendorId FROM dbo.Vendors v INNER JOIN dbo.Orders o ON o.VendorId = v.VendorId WHERE v.VendorId = @id AND v.Name = '@notAnInput'"), default);
         Assert.True(ok.Accepted);
         Assert.Equal(new[] { "id" }, ok.InputsFound);
@@ -499,7 +500,7 @@ public sealed class ConnectionDataTests
         Assert.Equal(("PARAMETER_NOT_DECLARED", "PARAMETER_UNUSED"), (undeclared.Code, unused.Code));
 
         var clock = new ManualClock();
-        var limited = DataSupport.Act(maker.TenantId, await CreateUserAsync(), MakerCodes, limiter: new QueryCheckRateLimiter(clock));
+        var limited = DataSupport.Act(maker.TenantId, UserFor(maker.TenantId, 6), MakerCodes, limiter: new QueryCheckRateLimiter(clock));
         for (var i = 0; i < QueryCheckRateLimiter.MaxPerWindow; i++)
         {
             await limited.Data.CheckAsync(Guid.NewGuid(), new QueryCheckRequest("SELECT A FROM dbo.T"), default);
@@ -515,7 +516,7 @@ public sealed class ConnectionDataTests
     [Fact]
     public async Task Choices_CarryKindLabels_AndWaitingOperations()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var job = await DataSupport.DiscoverAsync(maker, connection, DataSupport.ClashProposal);
         await maker.Data.AddTablesAsync(connection, new AddTablesRequest(job, new[] { "read_orders", "read_vendors" }), default);

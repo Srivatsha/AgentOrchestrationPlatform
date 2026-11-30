@@ -53,16 +53,18 @@ public sealed class SqlProjectAccessPolicyIntegrationTests
     [Fact]
     public async Task Policy_MemberOwnerAdminAndCrossTenant_BehaveAsSpecified()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var settingsLock = await FixedTestData.LockAsync(FixedTestData.TestSettings);
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
-        var tenant = await TestSupport.SeedTenantAsync(connection, "Policy tenant " + Guid.NewGuid().ToString("N"));
-        var other = await TestSupport.SeedTenantAsync(connection, "Policy other " + Guid.NewGuid().ToString("N"));
-        var admin = await TestSupport.SeedUserAsync(connection, tenant, "Admin");
-        var owner = await TestSupport.SeedUserAsync(connection, tenant, "Owner");
-        var member = await TestSupport.SeedUserAsync(connection, tenant, "Member");
-        var nobody = await TestSupport.SeedUserAsync(connection, tenant, "Nobody");
-        var foreigner = await TestSupport.SeedUserAsync(connection, other, "Foreigner");
+        // The test asserts each user's whole project scope, so the tenant is Test Settings (its fixed users hold no other project) under the Settings lock; the other tenant is Acme Corp.
+        var tenant = FixedTestData.TestSettings;
+        var other = FixedTestData.AcmeCorp;
+        var admin = FixedTestData.Users.SettingsAdmin;
+        var owner = FixedTestData.Users.SettingsProjectOwner;
+        var member = FixedTestData.Users.SettingsAuthor;
+        var nobody = FixedTestData.Users.SettingsNoAccess;
+        var foreigner = FixedTestData.Users.AcmeAdmin;
         var projectA = await TestSupport.SeedProjectAsync(connection, tenant, admin, "A " + Guid.NewGuid().ToString("N"));
         var projectB = await TestSupport.SeedProjectAsync(connection, tenant, admin, "B " + Guid.NewGuid().ToString("N"));
         var foreignProject = await TestSupport.SeedProjectAsync(connection, other, foreigner, "F " + Guid.NewGuid().ToString("N"));

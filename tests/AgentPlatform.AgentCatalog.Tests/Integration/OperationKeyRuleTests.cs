@@ -15,7 +15,7 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectionWizardSuppor
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>D5 on every Draft-save and publish path of a Relational definition.</summary>
-public sealed class OperationKeyRuleTests
+public sealed class OperationKeyRuleTests : SettingsTenantTests
 {
     private const string Header = """{"manifestVersion":1,"engine":"Relational","provider":"SqlServer","version":"1.0.0","display":{"name":"Lab","description":"d"},"auth":{"type":"databaseLogin"},"operations":[""";
 
@@ -36,7 +36,7 @@ public sealed class OperationKeyRuleTests
     /// <summary>Creates a legacy Relational definition whose version 1 is Published (the maker authors, the checker publishes).</summary>
     private static async Task<(Guid DefinitionId, Guid VersionId)> PublishedAsync(DataActor maker, DataActor checker, string manifest)
     {
-        var created = await maker.Rel.Definitions.CreateAsync(new NewDefinition("key-" + Guid.NewGuid().ToString("N")[..10], "Relational", "SqlServer", "Lab", "d", "database"), manifest, default);
+        var created = await maker.Rel.Definitions.CreateAsync(new NewDefinition(FixedTestData.UniqueName("key"), "Relational", "SqlServer", "Lab", "d", "database"), manifest, default);
         await PublishVersionAsync(checker, created.DefinitionVersionId);
         return (created.DefinitionId, created.DefinitionVersionId);
     }
@@ -52,7 +52,7 @@ public sealed class OperationKeyRuleTests
     [Fact]
     public async Task DataRoutes_RefuseAForgedDraft()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
         await ExecAsync(
@@ -72,12 +72,12 @@ public sealed class OperationKeyRuleTests
     [Fact]
     public async Task WizardSave_RefusesAKeyReuse()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
         var published = (await DataSupport.PublishedManifestAsync(connection))!;
         var forged = published.Replace("\"name\":\"Orders\"", "\"name\":\"Secrets\"", StringComparison.Ordinal);
         Assert.NotEqual(published, forged);
-        var request = RelationalWizardSupport.Save(connectionId: connection, name: "renamed-" + Guid.NewGuid().ToString("N")[..6]) with { ManifestJson = forged };
+        var request = RelationalWizardSupport.Save(connectionId: connection, name: FixedTestData.UniqueName("renamed")) with { ManifestJson = forged };
 
         var nameBefore = await TextAsync("SELECT Name FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", connection));
         var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Rel.Wizard.SaveDraftAsync(request, default));
@@ -86,7 +86,7 @@ public sealed class OperationKeyRuleTests
         var allowed = await maker.Rel.Wizard.SaveDraftAsync(request with { ManifestJson = renamedKey }, default);
 
         Assert.Equal("OPERATION_KEY_REUSED", refused.Code);
-        Assert.StartsWith("renamed-", await TextAsync("SELECT Name FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", connection)), StringComparison.Ordinal);
+        Assert.StartsWith("tst-renamed-", await TextAsync("SELECT Name FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", connection)), StringComparison.Ordinal);
         Assert.NotNull(allowed.DefinitionVersionId);
     }
 
@@ -94,7 +94,7 @@ public sealed class OperationKeyRuleTests
     [Fact]
     public async Task LegacyDraftSave_RefusesAKeyReuse()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var (definition, _) = await PublishedAsync(maker, checker, Manifest(Query("get_po", SqlA)));
 
         var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Rel.Definitions.SaveDraftAsync(definition, Manifest(Query("get_po", SqlB)), default));
@@ -109,7 +109,7 @@ public sealed class OperationKeyRuleTests
     [Fact]
     public async Task LegacyManifestImport_RefusesAKeyReuse()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var (definition, _) = await PublishedAsync(maker, checker, Manifest(Query("get_po", SqlA)));
 
         var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Rel.Definitions.ImportManifestAsync(Manifest(Query("get_po", SqlB)), new ImportTarget(definition, null, null, null, null), default));
@@ -123,7 +123,7 @@ public sealed class OperationKeyRuleTests
     [Fact]
     public async Task LegacyPublish_RechecksUnderTheDefinitionLock()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var (definition, _) = await PublishedAsync(maker, checker, Manifest(Query("get_po", SqlA)));
         var draftId = await maker.Rel.Definitions.SaveDraftAsync(definition, Manifest(Query("get_po", SqlA), Query("get_po_2", SqlB)), default);
         await ExecAsync("UPDATE connectors.ConnectorDefinitionVersions SET ManifestJson = REPLACE(ManifestJson, @Old, @New) WHERE DefinitionVersionId = @V;", ("@Old", "PoNumber = @po\",\"parameters\""), ("@New", "PoNumber <> @po\",\"parameters\""), ("@V", draftId));
@@ -141,7 +141,7 @@ public sealed class OperationKeyRuleTests
     [Fact]
     public async Task AKeyRemovedInV2_ReaddedInV3WithOtherSql_IsRefused()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var (definition, _) = await PublishedAsync(maker, checker, Manifest(Query("get_po", SqlA), Query("other", SqlB)));
         var v2 = await maker.Rel.Definitions.SaveDraftAsync(definition, Manifest(Query("other", SqlB)), default);
         await PublishVersionAsync(checker, v2);
@@ -158,7 +158,7 @@ public sealed class OperationKeyRuleTests
     [Fact]
     public async Task ColumnRule_SensitiveCannotBeLowered_ButColumnsMayBeAdded()
     {
-        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync(HeldTenant);
         var (definition, _) = await PublishedAsync(maker, checker, Manifest(Table("read_t", "T", """{"name":"A","type":"int"},{"name":"Secret","type":"nvarchar","sensitive":true}""")));
 
         var lowered = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Rel.Definitions.SaveDraftAsync(definition, Manifest(Table("read_t", "T", """{"name":"A","type":"int"},{"name":"Secret","type":"nvarchar"}""")), default));

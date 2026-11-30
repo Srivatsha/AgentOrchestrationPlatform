@@ -23,8 +23,8 @@ public sealed class ProjectUpdateIntegrationTests
     [Fact]
     public async Task UpdateAsync_ComposedOverRealEfProjectStore_PersistsNewNameAndDescription_ReadableDirectlyViaAdo()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT Update {Guid.NewGuid():N}");
         var callerId = await TestSupport.SeedUserAsync(connection, tenantId, "Update Test Caller");
@@ -57,8 +57,8 @@ public sealed class ProjectUpdateIntegrationTests
     [Fact]
     public async Task UpdateAsync_RenameToNameAlreadyTakenInSameTenant_ThrowsProjectNameAlreadyExistsException_FromTheRealUniqueConstraint()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT UpdateDup {Guid.NewGuid():N}");
         var callerId = await TestSupport.SeedUserAsync(connection, tenantId, "Update Dup Caller");
@@ -94,8 +94,8 @@ public sealed class ProjectUpdateIntegrationTests
     [Fact]
     public async Task UpdateAsync_CallerLacksProjectsManage_ThrowsProjectAuthorizationException_AndNeverTouchesTheRealRow()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT UpdateAuth {Guid.NewGuid():N}");
         var ownerId = await TestSupport.SeedUserAsync(connection, tenantId, "Update Auth Owner");

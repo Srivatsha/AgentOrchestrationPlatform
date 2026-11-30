@@ -47,13 +47,13 @@ public sealed class InternalOperationTests
     [Fact]
     public async Task SaveDraft_RefusesAnInternalOperation_ButNotAnOrdinaryOne()
     {
-        var type = "IntOp" + Guid.NewGuid().ToString("N")[..8];
+        var type = FixedTestData.UniqueName("IntOp");
         try
         {
             await ArrangeConnectorAsync(type);
-            var tenant = await CreateTenantAsync();
-            var author = ActAs(tenant, await CreateUserAsync(), AuthorCodes);
-            var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, "i_" + Guid.NewGuid().ToString("N")[..10], "Internal operation test."), default);
+            var tenant = await MainTenantAsync();
+            var author = ActAs(tenant, UserFor(tenant, 6), AuthorCodes);
+            var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("i"), "Internal operation test."), default);
 
             var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => author.Tools.SaveDraftVersionAsync(toolId, Draft(type, "engine_op"), default));
             Assert.Equal("OPERATION_NOT_AVAILABLE", refused.Code);
@@ -71,14 +71,14 @@ public sealed class InternalOperationTests
     [Fact]
     public async Task Publish_RefusesAVersionWhoseOperationIsNowInternal()
     {
-        var type = "IntOp" + Guid.NewGuid().ToString("N")[..8];
+        var type = FixedTestData.UniqueName("IntOp");
         try
         {
             await ArrangeConnectorAsync(type);
-            var tenant = await CreateTenantAsync();
-            var author = ActAs(tenant, await CreateUserAsync(), AuthorCodes);
-            var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
-            var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, "p_" + Guid.NewGuid().ToString("N")[..10], "Publish refusal test."), default);
+            var tenant = await MainTenantAsync();
+            var author = ActAs(tenant, UserFor(tenant, 6), AuthorCodes);
+            var approver = ActAs(tenant, UserFor(tenant, 7), ApproverCodes);
+            var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("p"), "Publish refusal test."), default);
             var versionId = await author.Tools.SaveDraftVersionAsync(toolId, Draft(type, "public_op"), default);
             await ExecAsync("UPDATE connectors.ConnectorOperations SET IsInternal = 1 WHERE ConnectorType = @T AND OperationKey = N'public_op';", ("@T", type));
 
@@ -99,7 +99,7 @@ public sealed class InternalOperationTests
     [Fact]
     public async Task AvailabilityReader_RefusesAnInternalOperation()
     {
-        var type = "IntOp" + Guid.NewGuid().ToString("N")[..8];
+        var type = FixedTestData.UniqueName("IntOp");
         try
         {
             await ArrangeConnectorAsync(type);

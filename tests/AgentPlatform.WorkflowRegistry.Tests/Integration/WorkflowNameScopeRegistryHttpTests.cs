@@ -38,18 +38,19 @@ public sealed class WorkflowNameScopeRegistryHttpTests : IClassFixture<Permissio
     /// <param name="factory">The real Registry host.</param>
     public WorkflowNameScopeRegistryHttpTests(PermissionEnforcementIntegrationTests.RegistryFactory factory) => _factory = factory;
 
-    /// <summary>Seeds a throwaway tenant with Admin, Author and Project Owner users; project A has the Author and the Project Owner as members, project B has nobody.</summary>
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Holds Test Settings (persona grants stripped) with Admin, Author and Project Owner users from its fixed users; project A has the Author and the Project Owner as members, project B has nobody.</summary>
     public async Task InitializeAsync()
     {
-        _tenantId = Guid.NewGuid();
-        await ExecAsync("INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion) VALUES (@T, @N, 'US'); INSERT INTO tenancy.TenantQuotas (TenantId) VALUES (@T);",
-            ("@T", _tenantId), ("@N", $"RegistryNames {_tenantId:N}"));
+        _hold = await TestTenantHold.AcquireAsync();
+        _tenantId = FixedTestData.TestSettings;
         foreach (var persona in new[] { "Admin", "Author", "Project Owner" })
         {
             _user[persona] = await CreateUserAsync(persona);
         }
 
-        var tag = _tenantId.ToString("N")[..8];
+        var tag = Guid.NewGuid().ToString("N")[..8];
         _projectAName = "Finance-" + tag;
         _projectBName = "Legal-Secret-" + tag;
         _projectA = await NewProjectAsync(_projectAName);
@@ -61,8 +62,8 @@ public sealed class WorkflowNameScopeRegistryHttpTests : IClassFixture<Permissio
         }
     }
 
-    /// <summary>Nothing to clean up (throwaway tenant).</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the tenant hold, which purges the workflows and whose reset removes the projects, members and grants.</summary>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
 
     /// <summary>The same name is accepted in two projects and with no project; a repeat inside one scope is the generic 409.</summary>
     [Fact]
@@ -312,12 +313,12 @@ public sealed class WorkflowNameScopeRegistryHttpTests : IClassFixture<Permissio
         return Convert.ToInt32(await command.ExecuteScalarAsync());
     }
 
-    /// <summary>Creates a tenant member holding the persona.</summary>
+    /// <summary>Hands out the next fixed Test Settings user and grants it the persona (the grant is removed by the lock's reset).</summary>
     private async Task<Guid> CreateUserAsync(string persona)
     {
-        var id = Guid.NewGuid();
-        await ExecAsync("INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@U, @E, @S, @D); INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@T, @U); INSERT INTO tenancy.TenantUserRoles (TenantId, UserId, RoleId) SELECT @T, @U, RoleId FROM tenancy.Roles WHERE Name = @P;",
-            ("@U", id), ("@E", $"{id:N}@registry.names.tests.local"), ("@S", $"registry-names-{id:N}"), ("@D", $"Names {persona}"), ("@T", _tenantId), ("@P", persona));
+        var id = _hold.NextUser(_tenantId);
+        await ExecAsync("INSERT INTO tenancy.TenantUserRoles (TenantId, UserId, RoleId) SELECT @T, @U, RoleId FROM tenancy.Roles WHERE Name = @P;",
+            ("@U", id), ("@T", _tenantId), ("@P", persona));
         return id;
     }
 

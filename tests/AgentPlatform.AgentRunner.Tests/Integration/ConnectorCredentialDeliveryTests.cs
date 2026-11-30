@@ -9,6 +9,7 @@
 //   * database-login, no scope and no secret are refused before anything is sent; a denied lease sends nothing;
 //   * the delivery is audited (required: a failed audit write stops delivery) with run, node, scope and lease id and no value;
 //   * N1: a fixed parameter on the credential's own name is refused when the tool is defined.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -218,12 +219,12 @@ public sealed class ConnectorCredentialDeliveryTests
         Assert.Equal(Key, seen.Headers["X-Api-Key"]);
         Assert.DoesNotContain(Key, seen.PathAndQuery, StringComparison.Ordinal);
         var open = Assert.Single(sessions.Opens);
-        Assert.Equal(("HttpApi", "invoke"), (open.TargetType, open.ScopeName));
+        Assert.Equal(("HttpApi", rig.World.Scope("invoke")), (open.TargetType, open.ScopeName));
         Assert.Equal(TimeSpan.FromSeconds(60), open.RequestedCredentialTtl);
         Assert.Equal(1, sessions.CloseCount);
 
         var row = Assert.Single(await AuditRowsAsync(rig.RunId));
-        Assert.Equal(("Granted", "node1", "invoke", rig.World.TenantId), ((string?)row["Outcome"], (string?)row["NodeId"], (string?)row["ScopeName"], (Guid)row["TenantId"]));
+        Assert.Equal(("Granted", "node1", rig.World.Scope("invoke"), rig.World.TenantId), ((string?)row["Outcome"], (string?)row["NodeId"], (string?)row["ScopeName"], (Guid)row["TenantId"]));
         Assert.Equal(sessions.LeaseId, (Guid)row["LeaseId"]!);
         Assert.Equal("http-api", row["TargetSystem"]);
         Assert.Contains("\"placement\":\"header\"", (string)row["Attributes"]!, StringComparison.Ordinal);

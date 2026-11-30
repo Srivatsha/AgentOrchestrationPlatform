@@ -5,9 +5,12 @@
 //   * the submission view tells the CALLER whether they can approve and why (contributor, awaiting Discover, no permission, not pending), and lists who could (names only);
 //   * a user holding only connectors.publish (with the agents.view every persona has) reads what the approval panel needs and approves, and can do nothing that needs connectors.manage;
 //   * the seeded Approver persona holds connectors.publish (migration 0062) and still does not hold connectors.manage.
+// The guidance lists the tenant's eligible approvers by persona, which is whole-tenant state, so every test holds the fixed Test Settings tenant under its cross-process lock (TestTenantHold):
+// the persona grants are stripped when the hold is taken, each test grants exactly the personas it needs to the fixed Settings users, and the lock's reset restores names and grants.
 
 using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using Microsoft.Data.SqlClient;
 using Xunit;
 using static AgentPlatform.AgentCatalog.Tests.Integration.CatalogTestSupport;
 using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectionWizardSupport;
@@ -15,19 +18,49 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectionWizardSuppor
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Resubmission of an awaiting submission, the approval guidance and the approve-only access.</summary>
-public sealed class ConnectionResubmitAndGuidanceTests
+public sealed class ConnectionResubmitAndGuidanceTests : IAsyncLifetime
 {
+    private TestTenantHold? _hold;
+
+    /// <summary>The held Test Settings tenant every test of this class works in.</summary>
+    private static Guid Tenant => FixedTestData.TestSettings;
+
+    /// <summary>Takes the hold on Test Settings (personas stripped) before each test.</summary>
+    /// <returns>A task that completes when the hold is taken.</returns>
+    /// <remarks>Steps: 1. Arrange the HttpApi rows and the fixed data. 2. Take the Test Settings lock with its persona strip and purge.</remarks>
+    public async Task InitializeAsync()
+    {
+        await MainTenantAsync();
+        _hold = await TestTenantHold.AcquireAsync();
+    }
+
+    /// <summary>Releases the hold (purge, then the lock's reset restores names and grants).</summary>
+    /// <returns>A task that completes when the lock is released.</returns>
+    public async Task DisposeAsync()
+    {
+        if (_hold is not null)
+        {
+            await _hold.DisposeAsync();
+        }
+    }
+
     private const string NoOneElse = "No one else in this tenant can approve connections: give someone the Approver or Admin persona.";
 
-    /// <summary>Creates a user who belongs to the tenant with a display name and (optionally) a seeded persona, the way the platform records them.</summary>
-    private static async Task<Guid> PersonAsync(Guid tenant, string displayName, string? persona)
+    /// <summary>Takes the next unused fixed Test Settings user (already a member of the tenant), gives it a display name and (optionally) a persona.</summary>
+    /// <param name="tenant">The held tenant.</param>
+    /// <param name="displayName">The display name to show (the lock's reset restores the fixed one).</param>
+    /// <param name="persona">A seeded persona name, or null for a member with none.</param>
+    /// <returns>The user id.</returns>
+    /// <remarks>Steps: 1. Take the next fixed user of the hold. 2. Rename it. 3. Grant the persona by name (the reset removes the grant at release).</remarks>
+    private async Task<Guid> PersonAsync(Guid tenant, string displayName, string? persona)
     {
-        var userId = await CreateUserAsync();
+        var userId = _hold!.NextUser(tenant);
         await ExecAsync("UPDATE tenancy.Users SET DisplayName = @N WHERE UserId = @U;", ("@N", displayName), ("@U", userId));
-        await ExecAsync("INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@T, @U);", ("@T", tenant), ("@U", userId));
         if (persona is not null)
         {
-            await ExecAsync("INSERT INTO tenancy.TenantUserRoles (TenantId, UserId, RoleId) SELECT @T, @U, RoleId FROM tenancy.Roles WHERE Name = @R;", ("@T", tenant), ("@U", userId), ("@R", persona));
+            await using var connection = new SqlConnection(ConnectionString);
+            await connection.OpenAsync();
+            await TestTenantHold.GrantAsync(connection, tenant, userId, persona);
         }
 
         return userId;
@@ -38,9 +71,9 @@ public sealed class ConnectionResubmitAndGuidanceTests
         RelationalWizardSupport.Act(tenant, userId, codes, audit, new RecordingRelationalAudit());
 
     /// <summary>A tenant where "Dev User" saved a SQL Server draft (placeholder, tables not chosen) and submitted it early: the awaiting-Discover state.</summary>
-    private static async Task<(Guid Tenant, RelActor Maker, Guid MakerId, RecordingWizardAudit Audit, WizardSaveResult Saved, SubmissionRecord First)> AwaitingAsync()
+    private async Task<(Guid Tenant, RelActor Maker, Guid MakerId, RecordingWizardAudit Audit, WizardSaveResult Saved, SubmissionRecord First)> AwaitingAsync()
     {
-        var tenant = await CreateTenantAsync();
+        var tenant = Tenant;
         var audit = new RecordingWizardAudit();
         var makerId = await PersonAsync(tenant, "Dev User", "Author");
         var maker = Rel(tenant, makerId, MakerCodes, audit);
@@ -141,7 +174,7 @@ public sealed class ConnectionResubmitAndGuidanceTests
     [Fact]
     public async Task AgentsViewOnly_GetsNoApproverNames()
     {
-        var tenant = await CreateTenantAsync();
+        var tenant = Tenant;
         var audit = new RecordingWizardAudit();
         var alice = Rel(tenant, await PersonAsync(tenant, "Alice Admin", "Admin"), CheckerCodes, audit);
         await PersonAsync(tenant, "Maya Approver", "Approver");
@@ -160,7 +193,7 @@ public sealed class ConnectionResubmitAndGuidanceTests
     [Fact]
     public async Task ReadySubmission_IsNeverReplaced()
     {
-        var tenant = await CreateTenantAsync();
+        var tenant = Tenant;
         var audit = new RecordingWizardAudit();
         var maker = ActAsWizard(tenant, await PersonAsync(tenant, "Dev User", "Author"), MakerCodes, audit);
         var admin = ActAsWizard(tenant, await PersonAsync(tenant, "Alice Admin", "Admin"), MakerCodes.Append("personas.manage"), audit);
@@ -180,7 +213,7 @@ public sealed class ConnectionResubmitAndGuidanceTests
     [Fact]
     public async Task Guidance_AwaitingAndContributor_AndTheEligibleList()
     {
-        var tenant = await CreateTenantAsync();
+        var tenant = Tenant;
         var audit = new RecordingWizardAudit();
         var aliceId = await PersonAsync(tenant, "Alice Admin", "Admin");
         var alice = Rel(tenant, aliceId, CheckerCodes, audit);
@@ -207,7 +240,7 @@ public sealed class ConnectionResubmitAndGuidanceTests
     [Fact]
     public async Task Guidance_NoEligibleApprover_SaysSo()
     {
-        var tenant = await CreateTenantAsync();
+        var tenant = Tenant;
         var audit = new RecordingWizardAudit();
         var alice = Rel(tenant, await PersonAsync(tenant, "Alice Admin", "Admin"), CheckerCodes, audit);
         var dev = Rel(tenant, await PersonAsync(tenant, "Dev User", "Author"), MakerCodes, audit);
@@ -230,7 +263,7 @@ public sealed class ConnectionResubmitAndGuidanceTests
     [Fact]
     public async Task Guidance_ReadyThenApproved()
     {
-        var tenant = await CreateTenantAsync();
+        var tenant = Tenant;
         var audit = new RecordingWizardAudit();
         var maker = ActAsWizard(tenant, await PersonAsync(tenant, "Dev User", "Author"), MakerCodes, audit);
         var maya = ActAsWizard(tenant, await PersonAsync(tenant, "Maya Approver", "Approver"), new[] { "agents.view", "connectors.publish" }, audit);
@@ -249,7 +282,7 @@ public sealed class ConnectionResubmitAndGuidanceTests
     [Fact]
     public async Task PublishOnlyUser_ReadsAndApproves_ButCannotManage()
     {
-        var tenant = await CreateTenantAsync();
+        var tenant = Tenant;
         var audit = new RecordingWizardAudit();
         var maker = ActAsWizard(tenant, await PersonAsync(tenant, "Dev User", "Author"), MakerCodes, audit);
         var publishOnly = new[] { "agents.view", "connectors.publish" };

@@ -21,8 +21,8 @@ public sealed class ProjectIsolationIntegrationTests
     [Fact]
     public async Task FindAsync_TenantAOwnProject_ResolvesSuccessfully()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantAId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT Isolation A {Guid.NewGuid():N}");
         var userAId = await TestSupport.SeedUserAsync(connection, tenantAId, "Tenant A User");
@@ -42,14 +42,14 @@ public sealed class ProjectIsolationIntegrationTests
     [Fact]
     public async Task FindAsync_AnotherTenantsRealProjectId_ReturnsNull_IndistinguishableFromNonexistent()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantAId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT Isolation A {Guid.NewGuid():N}");
         var userAId = await TestSupport.SeedUserAsync(connection, tenantAId, "Tenant A User");
         var realProjectIdOwnedByTenantA = await TestSupport.SeedProjectAsync(connection, tenantAId, userAId, $"Tenant A Project {Guid.NewGuid():N}");
 
-        var tenantBId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT Isolation B {Guid.NewGuid():N}");
+        var tenantBId = await TestSupport.SeedOtherTenantAsync(connection);
 
         await using var dbAsTenantB = TestSupport.BuildTenantScopedContext(tenantBId);
         var readerAsTenantB = new EfProjectReader(dbAsTenantB);
@@ -68,15 +68,15 @@ public sealed class ProjectIsolationIntegrationTests
     [Fact]
     public async Task ListForTenantAsync_NeverReturnsAnotherTenantsProjects()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantAId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT List A {Guid.NewGuid():N}");
         var userAId = await TestSupport.SeedUserAsync(connection, tenantAId, "Tenant A User");
         var tenantAProjectName = $"Tenant A Listed Project {Guid.NewGuid():N}";
         await TestSupport.SeedProjectAsync(connection, tenantAId, userAId, tenantAProjectName);
 
-        var tenantBId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT List B {Guid.NewGuid():N}");
+        var tenantBId = await TestSupport.SeedOtherTenantAsync(connection);
         var userBId = await TestSupport.SeedUserAsync(connection, tenantBId, "Tenant B User");
         var tenantBProjectName = $"Tenant B Listed Project {Guid.NewGuid():N}";
         await TestSupport.SeedProjectAsync(connection, tenantBId, userBId, tenantBProjectName);

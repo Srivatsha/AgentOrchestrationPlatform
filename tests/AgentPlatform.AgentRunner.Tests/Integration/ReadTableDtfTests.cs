@@ -40,14 +40,17 @@ public sealed class ReadTableHostFixture : IAsyncLifetime
     /// <summary>The running host.</summary>
     public InProcessDtfHost Host { get; private set; } = null!;
 
-    /// <summary>The tenant owning every seeded workflow.</summary>
+    /// <summary>The workflows and runs the class seeds in the fixed Test Main tenant; removed when the fixture is disposed (queue step 16).</summary>
+    public SqlTestSupport.RowSet Rows { get; } = new();
+
+    /// <summary>The fixed Test Main tenant, which owns every seeded workflow.</summary>
     public Guid TenantId { get; private set; }
 
     /// <inheritdoc/>
     public async Task InitializeAsync()
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        TenantId = await SqlTestSupport.SeedTenantAsync(connection, $"rt-it-{Guid.NewGuid():N}");
+        TenantId = await SqlTestSupport.SeedTenantAsync(connection, "Test Main");
         var options = Microsoft.Extensions.Options.Options.Create(new TabularFileReadingOptions());
         var scope = new AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.RunArtifactScope(Store, new FakeAttribution { ProjectId = ProjectId }, null);
         var executor = new ReadTableNodeExecutor(scope, Store, new TabularFileReader(), new TableReadGate(options), Audit, options, NullLogger<ReadTableNodeExecutor>.Instance);
@@ -55,7 +58,11 @@ public sealed class ReadTableHostFixture : IAsyncLifetime
     }
 
     /// <inheritdoc/>
-    public async Task DisposeAsync() => await Host.DisposeAsync();
+    public async Task DisposeAsync()
+    {
+        await Host.DisposeAsync();
+        await Rows.DisposeAsync();
+    }
 }
 
 /// <summary>file.read_table then For Each over its rows under the real Durable Task Framework.</summary>
@@ -72,7 +79,7 @@ public sealed class ReadTableDtfTests : IClassFixture<ReadTableHostFixture>
     private async Task<(Guid RunId, Guid VersionId)> SeedAsync(string start, IReadOnlyList<SqlTestSupport.GraphNodeSeed> nodes, IReadOnlyList<SqlTestSupport.GraphEdgeSeed> edges)
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var (_, versionId) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), start, nodes, edges);
+        var (_, versionId) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), start, nodes, edges, rows: _fx.Rows);
         return (Guid.NewGuid(), versionId);
     }
 

@@ -53,27 +53,29 @@ public sealed class QueueManagementIntegrationTests
         return (service, db);
     }
 
-    private static async Task<(Guid TenantId, Guid UserId)> SeedTenantAsync(SqlConnection connection, string label)
+    /// <summary>Returns the fixed tenant and user for a test: Test Main with a Maker, or Acme Corp with its Admin when <paramref name="other"/> is true (nothing is inserted).</summary>
+    /// <param name="connection">The test's connection.</param>
+    /// <param name="label">Unused label kept for readability at the call site.</param>
+    /// <param name="other">True for the other tenant of a cross-tenant check.</param>
+    /// <returns>The tenant id and a user of it.</returns>
+    private static async Task<(Guid TenantId, Guid UserId)> SeedTenantAsync(SqlConnection connection, string label, bool other = false)
     {
-        var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT mgmt {label} {Guid.NewGuid():N}");
+        var tenantId = other ? await TestSupport.SeedOtherTenantAsync(connection) : await TestSupport.SeedTenantAsync(connection, label);
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, $"{label} User");
         return (tenantId, userId);
     }
 
-    private static async Task<Guid> SeedProjectAsync(SqlConnection connection, Guid tenantId, Guid userId)
-    {
-        var projectId = Guid.NewGuid();
-        await using var command = connection.CreateCommand();
-        command.CommandText = @"
-            INSERT INTO projects.Projects (ProjectId, TenantId, Name, Description, StatusId, CreatedBy, CreatedAt)
-            VALUES (@P, @T, @N, 'Seeded by AgentPlatform.QueuesService.Tests', 1, @U, SYSUTCDATETIME());";
-        command.Parameters.AddWithValue("@P", projectId);
-        command.Parameters.AddWithValue("@T", tenantId);
-        command.Parameters.AddWithValue("@N", $"Project {projectId:N}");
-        command.Parameters.AddWithValue("@U", userId);
-        await command.ExecuteNonQueryAsync();
-        return projectId;
-    }
+    /// <summary>Seeds a uniquely named project and tracks it for removal (delegates to the shared helper).</summary>
+    /// <param name="connection">The test's connection.</param>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="userId">A fixed user of the tenant.</param>
+    /// <returns>The project id.</returns>
+    private static Task<Guid> SeedProjectAsync(SqlConnection connection, Guid tenantId, Guid userId) => TestSupport.SeedProjectAsync(connection, tenantId, userId);
+
+    /// <summary>Makes a queue name no other run uses (a left-behind queue of an earlier run can never collide).</summary>
+    /// <param name="label">The readable part.</param>
+    /// <returns>The label plus 12 hex characters.</returns>
+    private static string Unique(string label) => $"{label}-{Guid.NewGuid():N}"[..(label.Length + 13)];
 
     private static async Task<(string Name, int MaxRetries, Guid? ProjectId, Guid TenantId)?> ReadQueueAsync(SqlConnection connection, Guid queueId)
     {
@@ -113,8 +115,8 @@ public sealed class QueueManagementIntegrationTests
     [Fact]
     public async Task CreateQueueAsync_PersistsProjectAndTenantLevelQueues_UnderTheCallersTenant()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantId, userId) = await SeedTenantAsync(connection, "Create");
         var projectId = await SeedProjectAsync(connection, tenantId, userId);
         var validator = new KnownProjects(projectId);
@@ -122,11 +124,15 @@ public sealed class QueueManagementIntegrationTests
         var (service, db) = Build(tenantId, userId, grant: true, validator);
         await using (db)
         {
-            var scopedId = await service.CreateQueueAsync("Scoped", 5, projectId);
-            var tenantLevelId = await service.CreateQueueAsync("TenantLevel", 0, null);
+            var scopedName = Unique("Scoped");
+            var tenantLevelName = Unique("TenantLevel");
+            var scopedId = await service.CreateQueueAsync(scopedName, 5, projectId);
+            TestSupport.TrackQueue(connection, scopedId);
+            var tenantLevelId = await service.CreateQueueAsync(tenantLevelName, 0, null);
+            TestSupport.TrackQueue(connection, tenantLevelId);
 
-            Assert.Equal(("Scoped", 5, (Guid?)projectId, tenantId), await ReadQueueAsync(connection, scopedId));
-            Assert.Equal(("TenantLevel", 0, (Guid?)null, tenantId), await ReadQueueAsync(connection, tenantLevelId));
+            Assert.Equal((scopedName, 5, (Guid?)projectId, tenantId), await ReadQueueAsync(connection, scopedId));
+            Assert.Equal((tenantLevelName, 0, (Guid?)null, tenantId), await ReadQueueAsync(connection, tenantLevelId));
             Assert.Equal(1, validator.Calls); // the tenant-level queue never asks the validator
         }
     }
@@ -135,64 +141,69 @@ public sealed class QueueManagementIntegrationTests
     [Fact]
     public async Task CreateQueueAsync_WithoutPermission_Throws_BeforeValidatingAnything_AndWritesNothing()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantId, userId) = await SeedTenantAsync(connection, "CreateDenied");
         var validator = new KnownProjects();
+        var deniedName = Unique("Denied");
 
         var (service, db) = Build(tenantId, userId, grant: false, validator);
         await using (db)
         {
-            await Assert.ThrowsAsync<QueueAuthorizationException>(() => service.CreateQueueAsync("Denied", 3, Guid.NewGuid()));
+            await Assert.ThrowsAsync<QueueAuthorizationException>(() => service.CreateQueueAsync(deniedName, 3, Guid.NewGuid()));
         }
 
         Assert.Equal(0, validator.Calls);
-        Assert.Equal(0, await CountQueuesByNameAsync(connection, tenantId, "Denied"));
+        Assert.Equal(0, await CountQueuesByNameAsync(connection, tenantId, deniedName));
     }
 
     /// <summary>A project id the validator refuses (missing or another tenant's) throws QueueProjectNotFoundException and writes nothing.</summary>
     [Fact]
     public async Task CreateQueueAsync_RefusedProject_Throws_AndWritesNothing()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantId, userId) = await SeedTenantAsync(connection, "CreateBadProject");
-        var (otherTenantId, otherUserId) = await SeedTenantAsync(connection, "CreateBadProjectOther");
+        var (otherTenantId, otherUserId) = await SeedTenantAsync(connection, "CreateBadProjectOther", other: true);
         var foreignProject = await SeedProjectAsync(connection, otherTenantId, otherUserId);
+        var foreignName = Unique("Foreign");
+        var missingName = Unique("Missing");
 
         var (service, db) = Build(tenantId, userId, grant: true, new KnownProjects());
         await using (db)
         {
-            await Assert.ThrowsAsync<QueueProjectNotFoundException>(() => service.CreateQueueAsync("Foreign", 3, foreignProject));
-            await Assert.ThrowsAsync<QueueProjectNotFoundException>(() => service.CreateQueueAsync("Missing", 3, Guid.NewGuid()));
+            await Assert.ThrowsAsync<QueueProjectNotFoundException>(() => service.CreateQueueAsync(foreignName, 3, foreignProject));
+            await Assert.ThrowsAsync<QueueProjectNotFoundException>(() => service.CreateQueueAsync(missingName, 3, Guid.NewGuid()));
         }
 
-        Assert.Equal(0, await CountQueuesByNameAsync(connection, tenantId, "Foreign"));
-        Assert.Equal(0, await CountQueuesByNameAsync(connection, tenantId, "Missing"));
+        Assert.Equal(0, await CountQueuesByNameAsync(connection, tenantId, foreignName));
+        Assert.Equal(0, await CountQueuesByNameAsync(connection, tenantId, missingName));
     }
 
     /// <summary>A duplicate name in the same tenant throws QueueNameAlreadyExistsException (one row remains); the same name in another tenant is fine.</summary>
     [Fact]
     public async Task CreateQueueAsync_DuplicateName_ThrowsWithinATenant_ButNotAcrossTenants()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantId, userId) = await SeedTenantAsync(connection, "Dup");
-        var (otherTenantId, otherUserId) = await SeedTenantAsync(connection, "DupOther");
+        var (otherTenantId, otherUserId) = await SeedTenantAsync(connection, "DupOther", other: true);
+        var sameName = Unique("Same");
 
         var (service, db) = Build(tenantId, userId, grant: true, new KnownProjects());
         await using (db)
         {
-            await service.CreateQueueAsync("Same", 3, null);
-            await Assert.ThrowsAsync<QueueNameAlreadyExistsException>(() => service.CreateQueueAsync("Same", 7, null));
+            TestSupport.TrackQueue(connection, await service.CreateQueueAsync(sameName, 3, null));
+            await Assert.ThrowsAsync<QueueNameAlreadyExistsException>(() => service.CreateQueueAsync(sameName, 7, null));
         }
 
-        Assert.Equal(1, await CountQueuesByNameAsync(connection, tenantId, "Same"));
+        Assert.Equal(1, await CountQueuesByNameAsync(connection, tenantId, sameName));
 
         var (otherService, otherDb) = Build(otherTenantId, otherUserId, grant: true, new KnownProjects());
         await using (otherDb)
         {
-            var otherId = await otherService.CreateQueueAsync("Same", 3, null);
+            var otherId = await otherService.CreateQueueAsync(sameName, 3, null);
+            TestSupport.TrackQueue(connection, otherId);
             Assert.NotNull(await ReadQueueAsync(connection, otherId));
         }
     }
@@ -201,10 +212,15 @@ public sealed class QueueManagementIntegrationTests
     [Fact]
     public async Task ListQueuesAsync_ReturnsCounts_FiltersByProject_AndIsTenantIsolated()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
-        var (tenantId, userId) = await SeedTenantAsync(connection, "List");
-        var (otherTenantId, otherUserId) = await SeedTenantAsync(connection, "ListOther");
+        // The whole-tenant queue list is counted, so the tenant is Test Isolation and "the other tenant" is Test Settings, both locked (Settings first, then Isolation, always in this order).
+        await using var settingsLock = await FixedTestData.LockAsync(FixedTestData.TestSettings);
+        await using var isolationLock = await FixedTestData.LockAsync(FixedTestData.TestIsolation);
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
+        var tenantId = FixedTestData.TestIsolation;
+        var userId = FixedTestData.Users.IsolationAdmin;
+        var otherTenantId = FixedTestData.TestSettings;
+        var otherUserId = FixedTestData.Users.SettingsAdmin;
         var projectId = await SeedProjectAsync(connection, tenantId, userId);
 
         var (service, db) = Build(tenantId, userId, grant: true, new KnownProjects(projectId));
@@ -212,7 +228,9 @@ public sealed class QueueManagementIntegrationTests
         await using (db)
         {
             scopedId = await service.CreateQueueAsync("Scoped", 4, projectId);
+            TestSupport.TrackQueue(connection, scopedId);
             tenantLevelId = await service.CreateQueueAsync("TenantLevel", 3, null);
+            TestSupport.TrackQueue(connection, tenantLevelId);
         }
 
         // Statuses: 1 New, 2 InProgress, 3 Successful, 4 Failed, 5 Abandoned.
@@ -260,10 +278,10 @@ public sealed class QueueManagementIntegrationTests
     [Fact]
     public async Task ListItems_MissingOrForeignQueue_Throws_NegativePageIsZero_AndEmptyQueueIsEmpty()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var (tenantId, userId) = await SeedTenantAsync(connection, "Items");
-        var (otherTenantId, _) = await SeedTenantAsync(connection, "ItemsOther");
+        var (otherTenantId, _) = await SeedTenantAsync(connection, "ItemsOther", other: true);
         var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Items {Guid.NewGuid():N}");
         var emptyQueueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Empty {Guid.NewGuid():N}");
         var foreignQueueId = await TestSupport.SeedQueueAsync(connection, otherTenantId, $"Foreign {Guid.NewGuid():N}");

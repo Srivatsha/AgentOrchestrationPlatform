@@ -8,6 +8,9 @@
 //   * a caller without tools.manage still gets the agent draft, with the missing tool reported;
 //   * publishing a copy still follows the existing maker-checker and permission rules.
 // Availability with a stand-in engine source is covered where the real database cannot be made to lack an engine.
+// The tests share the fixed Test Main tenant (Acme Corp is the foreign one). The template service decides from the tools it can SEE, so each test works through its own view of the tool
+// catalog (ScopedToolCatalog: its tools are stored under a unique "tst-" prefix and only they are visible), and counts what its own world created (agents by the ids the recorder saw,
+// tools by the prefix) instead of counting the tenant.
 
 using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentCatalog.Application.Interfaces;
@@ -26,6 +29,10 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 /// <summary>Template copy behaviour over the real catalog; see the file header.</summary>
 public sealed class AgentTemplateServiceTests
 {
+    private readonly ToolScope _scope = new();
+
+    private readonly CatalogRecorder _recorder = CatalogRecorder.ForWorld();
+
     /// <summary>An engine source that reports no engine registered (to prove a template is Planned until its engines exist).</summary>
     private sealed class NoEngines : IRegisteredEngineSource
     {
@@ -44,18 +51,55 @@ public sealed class AgentTemplateServiceTests
             Task.FromResult(new RegisteredEngines(new Dictionary<string, IReadOnlySet<string>> { ["Documents"] = new HashSet<string> { "generic" } }));
     }
 
-    private static readonly UseAgentTemplateRequest Defaults = new(null, null, "standard");
+    /// <summary>The request every test uses unless it needs the template's own default name: a unique "tst-" agent name, so a copy that gets published carries the cleanup prefix.</summary>
+    private UseAgentTemplateRequest Defaults => new(FixedTestData.UniqueName("tpl"), null, "standard");
 
-    private static async Task<(Guid Tenant, Guid Author, Actor AuthorActor, AgentTemplateService Templates)> WorldAsync()
+    /// <summary>Takes a fixed tenant (Test Main, or Acme Corp when foreign), a fixed author and the world's scoped actor and template service.</summary>
+    /// <param name="inTenant">A fixed tenant: null for Test Main, Acme Corp for the foreign world (drafts only, removed by id when the test process ends), or Test Settings when the caller holds its lock (the tenant maximum test).</param>
+    /// <returns>The tenant, the author, the author's actor and the template service.</returns>
+    /// <remarks>Steps: 1. Take the tenant and arrange the Documents operation. 2. Build the actor and the service over the world's recorder and tool scope.</remarks>
+    private async Task<(Guid Tenant, Guid Author, Actor AuthorActor, AgentTemplateService Templates)> WorldAsync(Guid? inTenant = null)
     {
-        var tenant = await CreateTenantAsync();
+        var tenant = await TenantAsync(inTenant);
         await EnsureDocumentsReadOperationAsync();
-        var author = await CreateUserAsync();
-        return (tenant, author, ActAs(tenant, author, AuthorCodes), TemplatesFor(tenant, author, AuthorCodes));
+        var author = UserFor(tenant, 0);
+        return (tenant, author, ActAs(tenant, author, AuthorCodes, recorder: _recorder, scope: _scope), TemplatesFor(tenant, author, AuthorCodes, recorder: _recorder, scope: _scope));
     }
 
-    private static Task<long> AgentCountAsync(Guid tenant) =>
-        ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenant));
+    /// <summary>How many agents of this world exist in the tenant (counted in the database by the ids the world's writer returned).</summary>
+    /// <param name="tenant">The tenant.</param>
+    /// <returns>The count.</returns>
+    private Task<long> AgentCountAsync(Guid tenant) => WorldCountAsync("agents.Agents", "AgentId", tenant);
+
+    /// <summary>How many tools of this world exist in the tenant (counted in the database by the world's unique name prefix).</summary>
+    /// <param name="tenant">The tenant.</param>
+    /// <returns>The count.</returns>
+    private Task<long> ToolCountAsync(Guid tenant) =>
+        ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T AND Name LIKE @P;", ("@T", tenant), ("@P", _scope.Prefix + "%"));
+
+    /// <summary>How many Published agent versions the agents of this world have (counted in the database by the ids the world's writer returned).</summary>
+    /// <param name="tenant">The tenant.</param>
+    /// <returns>The count (zero when the world created no agent).</returns>
+    private async Task<long> PublishedWorldVersionsAsync(Guid tenant)
+    {
+        var ids = _recorder.AgentIds;
+        return ids.Count == 0
+            ? 0
+            : await ScalarAsync($"SELECT COUNT(*) FROM agents.AgentVersions v JOIN agents.Agents a ON a.AgentId = v.AgentId WHERE a.TenantId = @T AND v.Status = 'Published' AND a.AgentId IN ({string.Join(",", ids.Select(i => $"'{i:D}'"))});", ("@T", tenant));
+    }
+
+    /// <summary>Counts the rows of a table whose id column is one of the agent ids this world created.</summary>
+    /// <param name="table">"agents.Agents".</param>
+    /// <param name="column">The id column.</param>
+    /// <param name="tenant">The tenant.</param>
+    /// <returns>The count (zero when the world created no agent).</returns>
+    private async Task<long> WorldCountAsync(string table, string column, Guid tenant)
+    {
+        var ids = _recorder.AgentIds;
+        return ids.Count == 0
+            ? 0
+            : await ScalarAsync($"SELECT COUNT(*) FROM {table} WHERE TenantId = @T AND {column} IN ({string.Join(",", ids.Select(i => $"'{i:D}'"))});", ("@T", tenant));
+    }
 
     /// <summary>The list uses the real engine source: the extractor is Available (Documents registered), the engine-needing templates are Planned and name what is missing.</summary>
     [Fact]
@@ -90,9 +134,9 @@ public sealed class AgentTemplateServiceTests
     [Fact]
     public async Task List_WithNoEngines_OnlyTheModelOnlyTemplatesAreAvailable()
     {
-        var tenant = await CreateTenantAsync();
-        var user = await CreateUserAsync();
-        var templates = TemplatesFor(tenant, user, AuthorCodes, new NoEngines());
+        var tenant = await MainTenantAsync();
+        var user = FixedUser(6);
+        var templates = TemplatesFor(tenant, user, AuthorCodes, new NoEngines(), recorder: _recorder, scope: _scope);
         var list = await templates.ListAsync(default);
         Assert.Equal(
             new[] { "classifier-router", "summarizer-reporter", "validator" },
@@ -107,7 +151,7 @@ public sealed class AgentTemplateServiceTests
     {
         var (tenant, author, actor, templates) = await WorldAsync();
         var template = AgentTemplateLoader.Find("document-extractor")!;
-        var result = await templates.UseAsync("document-extractor", Defaults, default);
+        var result = await templates.UseAsync("document-extractor", new UseAgentTemplateRequest(null, null, "standard"), default);
 
         Assert.Equal("document-extractor", result.TemplateId);
         Assert.Equal(1, result.TemplateVersion);
@@ -140,7 +184,7 @@ public sealed class AgentTemplateServiceTests
         Assert.Null(toolVersion.CredentialScopeName);
         Assert.Null(toolVersion.ProjectId);
         Assert.StartsWith("Publish these tools first: read_document", result.NextSteps[0], StringComparison.Ordinal);
-        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions v JOIN agents.Agents a ON a.AgentId = v.AgentId WHERE a.TenantId = @T AND v.Status = 'Published';", ("@T", tenant)));
+        Assert.Equal(0, await PublishedWorldVersionsAsync(tenant));
     }
 
     /// <summary>Once the tenant's read_document tool is published, a second copy reuses it (no duplicate tool) and pins its published version.</summary>
@@ -149,17 +193,17 @@ public sealed class AgentTemplateServiceTests
     {
         var (tenant, _, actor, templates) = await WorldAsync();
         var first = await templates.UseAsync("document-extractor", Defaults, default);
-        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
+        var approver = ActAs(tenant, UserFor(tenant, 6), ApproverCodes);
         await PublishToolAsync(approver, first.Tools[0].ToolVersionId!.Value);
 
-        var second = await templates.UseAsync("document-extractor", Defaults with { Name = "Second extractor" }, default);
+        var second = await templates.UseAsync("document-extractor", Defaults with { Name = FixedTestData.UniqueName("second-extractor") }, default);
         var tool = Assert.Single(second.Tools);
         Assert.Equal(("Reused", true), (tool.Outcome, tool.Pinned));
         Assert.Equal(first.Tools[0].ToolId, tool.ToolId);
         var version = (await actor.AgentReader.GetVersionAsync(tenant, second.DraftVersionId, default))!;
         Assert.Equal(new[] { first.Tools[0].ToolVersionId!.Value }, version.ToolVersionIds);
         Assert.DoesNotContain(second.NextSteps, s => s.Contains("Publish these tools first", StringComparison.Ordinal));
-        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenant)));
+        Assert.Equal(1, await ToolCountAsync(tenant));
     }
 
     /// <summary>A second copy while the tool is still a draft reuses the draft tool (no duplicate) and reports that it is not pinned yet.</summary>
@@ -168,10 +212,10 @@ public sealed class AgentTemplateServiceTests
     {
         var (tenant, _, _, templates) = await WorldAsync();
         var first = await templates.UseAsync("document-extractor", Defaults, default);
-        var second = await templates.UseAsync("document-extractor", Defaults with { Name = "Another" }, default);
+        var second = await templates.UseAsync("document-extractor", Defaults with { Name = FixedTestData.UniqueName("another") }, default);
         Assert.Equal(("Reused", false), (second.Tools[0].Outcome, second.Tools[0].Pinned));
         Assert.Equal(first.Tools[0].ToolId, second.Tools[0].ToolId);
-        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenant)));
+        Assert.Equal(1, await ToolCountAsync(tenant));
     }
 
     /// <summary>Model-only templates copy with no tool at all.</summary>
@@ -190,7 +234,7 @@ public sealed class AgentTemplateServiceTests
         Assert.Empty(version.ToolVersionIds);
         Assert.Equal(template.Instructions, version.SystemInstructions);
         Assert.True(Json.Same(template.OutputSchemaJson!, version.OutputSchemaJson!));
-        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenant)));
+        Assert.Equal(0, await ToolCountAsync(tenant));
     }
 
     /// <summary>A Planned template is refused naming the missing engines, and nothing is created.</summary>
@@ -199,9 +243,9 @@ public sealed class AgentTemplateServiceTests
     public async Task Use_PlannedTemplate_IsRefusedAndCreatesNothing(string id, string missingEngine)
     {
         // arranged with a stand-in source (only Documents registered) so that the missing engines do not depend on which Runners registered Relational, Files or Browser in the shared database
-        var tenant = await CreateTenantAsync();
-        var user = await CreateUserAsync();
-        var templates = TemplatesFor(tenant, user, AuthorCodes, new DocumentsOnly());
+        var tenant = await MainTenantAsync();
+        var user = FixedUser(6);
+        var templates = TemplatesFor(tenant, user, AuthorCodes, new DocumentsOnly(), recorder: _recorder, scope: _scope);
         var ex = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => templates.UseAsync(id, Defaults, default));
         Assert.Contains(missingEngine, ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("Files", ex.Message, StringComparison.Ordinal); // phase 2: the Files engine is not required
@@ -213,9 +257,9 @@ public sealed class AgentTemplateServiceTests
     [Fact]
     public async Task Use_WebNavigatorWithoutTheBrowserEngine_IsRefusedAndCreatesNothing()
     {
-        var tenant = await CreateTenantAsync();
-        var user = await CreateUserAsync();
-        var templates = TemplatesFor(tenant, user, AuthorCodes, new NoEngines());
+        var tenant = await MainTenantAsync();
+        var user = FixedUser(6);
+        var templates = TemplatesFor(tenant, user, AuthorCodes, new NoEngines(), recorder: _recorder, scope: _scope);
         var ex = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => templates.UseAsync("web-navigator", Defaults, default));
         Assert.Contains("Browser", ex.Message, StringComparison.Ordinal);
         Assert.Contains("Planned", ex.Message, StringComparison.Ordinal);
@@ -256,17 +300,17 @@ public sealed class AgentTemplateServiceTests
         var (tenant, author, actor, templates) = await WorldAsync();
         var result = await templates.UseAsync("validator", Defaults, default);
 
-        var other = await CreateTenantAsync();
-        var outsider = ActAs(other, await CreateUserAsync(), AdminCodes);
+        var other = await OtherTenantAsync();
+        var outsider = ActAs(other, ForeignUser, AdminCodes);
         Assert.Null(await outsider.AgentReader.GetAgentAsync(other, result.AgentId, default));
         Assert.Null(await outsider.AgentReader.GetVersionAsync(other, result.DraftVersionId, default));
         Assert.DoesNotContain(await outsider.AgentReader.ListAsync(other, null, default), a => a.AgentId == result.AgentId);
 
         var project = await CreateProjectAsync(tenant, author);
-        var scoped = await templates.UseAsync("validator", Defaults with { Name = "Scoped validator", ProjectId = project }, default);
+        var scoped = await templates.UseAsync("validator", Defaults with { Name = FixedTestData.UniqueName("scoped-validator"), ProjectId = project }, default);
         Assert.Equal(project, (await actor.AgentReader.GetAgentAsync(tenant, scoped.AgentId, default))!.Agent.ProjectId);
 
-        var foreignProject = await CreateProjectAsync(other, await CreateUserAsync());
+        var foreignProject = await CreateProjectAsync(other, ForeignUser);
         var before = await AgentCountAsync(tenant);
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => templates.UseAsync("validator", Defaults with { ProjectId = foreignProject }, default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => templates.UseAsync("validator", Defaults with { ProjectId = Guid.NewGuid() }, default));
@@ -279,13 +323,13 @@ public sealed class AgentTemplateServiceTests
     public async Task Isolation_ToolsAreNotSharedBetweenTenants()
     {
         var (tenantA, _, _, templatesA) = await WorldAsync();
-        var (tenantB, _, _, templatesB) = await WorldAsync();
+        var (tenantB, _, _, templatesB) = await WorldAsync(FixedTestData.AcmeCorp);
         var a = await templatesA.UseAsync("document-extractor", Defaults, default);
         var b = await templatesB.UseAsync("document-extractor", Defaults, default);
         Assert.Equal("Created", b.Tools[0].Outcome);
         Assert.NotEqual(a.Tools[0].ToolId, b.Tools[0].ToolId);
-        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenantA)));
-        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenantB)));
+        Assert.Equal(1, await ToolCountAsync(tenantA));
+        Assert.Equal(1, await ToolCountAsync(tenantB));
     }
 
     /// <summary>Valid overrides are applied; invalid ones (unknown alias, limit above the catalog bound) are refused before anything is written.</summary>
@@ -293,10 +337,11 @@ public sealed class AgentTemplateServiceTests
     public async Task Overrides_AreValidatedBeforeAnythingIsWritten()
     {
         var (tenant, _, actor, templates) = await WorldAsync();
-        var ok = await templates.UseAsync("classifier-router", Defaults with { Name = "Ticket router", MaxIterations = 2, MaxContextTokens = 9000, MaxToolCallsPerResponse = 1, MaxToolCallsPerNode = 3 }, default);
+        var routerName = FixedTestData.UniqueName("ticket-router");
+        var ok = await templates.UseAsync("classifier-router", Defaults with { Name = routerName, MaxIterations = 2, MaxContextTokens = 9000, MaxToolCallsPerResponse = 1, MaxToolCallsPerNode = 3 }, default);
         var version = (await actor.AgentReader.GetVersionAsync(tenant, ok.DraftVersionId, default))!;
         Assert.Equal((2, 9000, 1, 3), (version.MaxIterations, version.MaxContextTokens, version.MaxToolCallsPerResponse, version.MaxToolCallsPerNode));
-        Assert.Equal("Ticket router", (await actor.AgentReader.GetAgentAsync(tenant, ok.AgentId, default))!.Agent.Name);
+        Assert.Equal(routerName, (await actor.AgentReader.GetAgentAsync(tenant, ok.AgentId, default))!.Agent.Name);
 
         var before = await AgentCountAsync(tenant);
         await Assert.ThrowsAsync<AgentCatalogValidationException>(() => templates.UseAsync("classifier-router", Defaults with { ModelAlias = "not-an-alias" }, default));
@@ -309,7 +354,9 @@ public sealed class AgentTemplateServiceTests
     [Fact]
     public async Task TemplateDefaults_AreLoweredToTheTenantMaximum()
     {
-        var (tenant, author, actor, templates) = await WorldAsync();
+        // The tenant maximum is whole-tenant state: hold Test Settings (its reset removes the settings row again).
+        await using var settings = await HoldSecondTenantAsync();
+        var (tenant, author, actor, templates) = await WorldAsync(FixedTestData.TestSettings);
         await SettingsService().SetAsync(tenant, 1, 2, author, default);
         var result = await templates.UseAsync("document-extractor", Defaults, default);
         var version = (await actor.AgentReader.GetVersionAsync(tenant, result.DraftVersionId, default))!;
@@ -321,9 +368,9 @@ public sealed class AgentTemplateServiceTests
     public async Task CallerWithoutToolsManage_GetsTheDraftAndANotCreatedTool()
     {
         var (tenant, _, _, _) = await WorldAsync();
-        var user = await CreateUserAsync();
+        var user = FixedUser(6);
         var codes = new[] { "agents.view", "agents.manage" };
-        var templates = TemplatesFor(tenant, user, codes);
+        var templates = TemplatesFor(tenant, user, codes, recorder: _recorder, scope: _scope);
         var result = await templates.UseAsync("document-extractor", Defaults, default);
         var tool = Assert.Single(result.Tools);
         Assert.Equal(("NotCreated", false), (tool.Outcome, tool.Pinned));
@@ -336,11 +383,11 @@ public sealed class AgentTemplateServiceTests
     [Fact]
     public async Task Permissions_UseNeedsManage_ListNeedsView()
     {
-        var tenant = await CreateTenantAsync();
-        var viewer = TemplatesFor(tenant, await CreateUserAsync(), new[] { "agents.view" });
+        var tenant = await MainTenantAsync();
+        var viewer = TemplatesFor(tenant, UserFor(tenant, 6), new[] { "agents.view" }, recorder: _recorder, scope: _scope);
         Assert.Equal(6, (await viewer.ListAsync(default)).Count);
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.UseAsync("validator", Defaults, default));
-        var nobody = TemplatesFor(tenant, await CreateUserAsync(), Array.Empty<string>());
+        var nobody = TemplatesFor(tenant, UserFor(tenant, 7), Array.Empty<string>(), recorder: _recorder, scope: _scope);
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => nobody.ListAsync(default));
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => nobody.GetAsync("validator", default));
         Assert.Equal(0, await AgentCountAsync(tenant));
@@ -352,16 +399,16 @@ public sealed class AgentTemplateServiceTests
     public async Task PublishingACopy_StillFollowsMakerChecker()
     {
         var (tenant, _, _, _) = await WorldAsync();
-        var admin = ActAs(tenant, await CreateUserAsync(), AdminCodes);
-        var templates = TemplatesFor(tenant, admin.UserId, AdminCodes);
+        var admin = ActAs(tenant, UserFor(tenant, 6), AdminCodes);
+        var templates = TemplatesFor(tenant, admin.UserId, AdminCodes, recorder: _recorder, scope: _scope);
         var first = await templates.UseAsync("document-extractor", Defaults, default);
-        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
+        var approver = ActAs(tenant, UserFor(tenant, 7), ApproverCodes);
         await PublishToolAsync(approver, first.Tools[0].ToolVersionId!.Value);
-        var copy = await templates.UseAsync("document-extractor", Defaults with { Name = "Extractor with writer" }, default);
+        var copy = await templates.UseAsync("document-extractor", Defaults with { Name = FixedTestData.UniqueName("extractor-with-writer") }, default);
         var documentsTool = copy.Tools[0].ToolVersionId!.Value;
 
         // An author who only holds agents.manage cannot publish at all.
-        var author = ActAs(tenant, await CreateUserAsync(), AuthorCodes);
+        var author = ActAs(tenant, UserFor(tenant, 8), AuthorCodes);
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => PublishAgentAsync(author, copy.DraftVersionId));
 
         // The author adds a Write tool to the copy: now its own author may not publish it.
@@ -378,7 +425,7 @@ public sealed class AgentTemplateServiceTests
         Assert.Equal(approver.UserId, published.PublishedBy);
 
         // The plain copy (read-only tool, no credential scope) needs no checker under the existing rule: nothing is added or removed by the template path.
-        var plain = await templates.UseAsync("validator", Defaults with { Name = "Plain validator" }, default);
+        var plain = await templates.UseAsync("validator", Defaults with { Name = FixedTestData.UniqueName("plain-validator") }, default);
         await PublishAgentAsync(admin, plain.DraftVersionId);
         Assert.Equal(DefinitionStatus.Published, (await admin.AgentReader.GetVersionAsync(tenant, plain.DraftVersionId, default))!.Status);
     }
@@ -445,7 +492,7 @@ public sealed class AgentTemplateServiceTests
         var toolId = await author.Tools.CreateToolAsync(new CreateToolRequest(projectId, "read_document", "A project read_document tool."), default);
         var versionId = await author.Tools.SaveDraftVersionAsync(
             toolId, new ToolDraft("Documents", "{}", tool.InputSchemaJson, ToolSideEffect.ReadOnly, null, null, "read_document"), default);
-        await PublishToolAsync(ActAs(tenant, await CreateUserAsync(), ApproverCodes), versionId);
+        await PublishToolAsync(ActAs(tenant, UserFor(tenant, 0), ApproverCodes), versionId);
         return toolId;
     }
 
@@ -462,7 +509,7 @@ public sealed class AgentTemplateServiceTests
         Assert.NotEqual(projectTool, created.ToolId);
         Assert.Equal(("read_document_2", "Created", false), (created.ToolName, created.Outcome, created.Pinned));
 
-        var scoped = await templates.UseAsync("document-extractor", Defaults with { Name = "Project extractor", ProjectId = project }, default);
+        var scoped = await templates.UseAsync("document-extractor", Defaults with { Name = FixedTestData.UniqueName("project-extractor"), ProjectId = project }, default);
         var reused = Assert.Single(scoped.Tools);
         Assert.Equal(("Reused", true, projectTool), (reused.Outcome, reused.Pinned, reused.ToolId!.Value));
     }
@@ -472,11 +519,11 @@ public sealed class AgentTemplateServiceTests
     public async Task Use_NameHeldByAnArchivedTool_GetsTheNextSuffix()
     {
         var (tenant, _, _, templates) = await WorldAsync();
-        var admin = ActAs(tenant, await CreateUserAsync(), AdminCodes);
+        var admin = ActAs(tenant, UserFor(tenant, 6), AdminCodes);
         var first = await templates.UseAsync("document-extractor", Defaults, default);
         await admin.Tools.ArchiveToolAsync(first.Tools[0].ToolId!.Value, default);
 
-        var second = await templates.UseAsync("document-extractor", Defaults with { Name = "After archive" }, default);
+        var second = await templates.UseAsync("document-extractor", Defaults with { Name = FixedTestData.UniqueName("after-archive") }, default);
         Assert.Equal(("read_document_2", "Created"), (second.Tools[0].ToolName, second.Tools[0].Outcome));
         Assert.NotEqual(first.Tools[0].ToolId, second.Tools[0].ToolId);
     }
@@ -487,7 +534,7 @@ public sealed class AgentTemplateServiceTests
     {
         var (tenant, author, _, _) = await WorldAsync();
         var limits = new AgentCatalogLimits();
-        var actor = ActAs(tenant, author, AuthorCodes, limits);
+        var actor = ActAs(tenant, author, AuthorCodes, limits, recorder: _recorder, scope: _scope);
         var templates = new AgentTemplateService(
             GuardFor(tenant, author, AuthorCodes), new SqlRegisteredEngineSource(ConnectionString), actor.Agents, new RacingToolWriter(actor.Tools), actor.ToolReader,
             SettingsService(limits), new CatalogValidation(limits), limits,
@@ -496,7 +543,7 @@ public sealed class AgentTemplateServiceTests
         var result = await templates.UseAsync("document-extractor", Defaults, default);
         var tool = Assert.Single(result.Tools);
         Assert.Equal(("read_document_2", "Created"), (tool.ToolName, tool.Outcome));
-        Assert.Equal(2, await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenant)));
+        Assert.Equal(2, await ToolCountAsync(tenant));
     }
 
     /// <summary>Phase 2 rev 2: Use records the intended tool (pinned or not); publishing is refused with TOOLS_NOT_PUBLISHED while it is Draft, TOOLS_NOT_IN_DRAFT once published but unpinned, and succeeds with the tool once added.</summary>
@@ -509,13 +556,13 @@ public sealed class AgentTemplateServiceTests
         Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM agents.AgentTemplateTools WHERE AgentId = @A AND ToolId = @T;", ("@A", result.AgentId), ("@T", toolId)));
         var detail = (await actor.AgentReader.GetAgentAsync(tenant, result.AgentId, default))!;
         var intended = Assert.Single(detail.IntendedTools);
-        Assert.Equal((toolId, "read_document", "Draft", (Guid?)null), (intended.ToolId, intended.Name, intended.LatestStatus, intended.LatestPublishedVersionId));
+        Assert.Equal((toolId, _scope.Prefix + "read_document", "Draft", (Guid?)null), (intended.ToolId, intended.Name, intended.LatestStatus, intended.LatestPublishedVersionId));
 
-        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
+        var approver = ActAs(tenant, UserFor(tenant, 6), ApproverCodes);
         var draftRefusal = await Assert.ThrowsAsync<AgentCatalogToolsNotReadyException>(() => PublishAgentAsync(approver, result.DraftVersionId));
         Assert.Equal("TOOLS_NOT_PUBLISHED", draftRefusal.Code);
         Assert.Equal("1 tool is still Draft and would not be included: publish it first (Agent Hub › Tools), then publish the agent.", draftRefusal.Message);
-        Assert.Equal(new[] { new NotReadyTool(toolId, "read_document") }, draftRefusal.Tools);
+        Assert.Equal(new[] { new NotReadyTool(toolId, _scope.Prefix + "read_document") }, draftRefusal.Tools);
 
         await PublishToolAsync(approver, result.Tools[0].ToolVersionId!.Value);
         var notInDraft = await Assert.ThrowsAsync<AgentCatalogToolsNotReadyException>(() => PublishAgentAsync(approver, result.DraftVersionId));
@@ -542,11 +589,11 @@ public sealed class AgentTemplateServiceTests
     public async Task Publish_AgentNotFromATemplate_IsNotAffected()
     {
         var (tenant, _, actor, _) = await WorldAsync();
-        var agentId = await actor.Agents.CreateAgentAsync(new CreateAgentRequest(null, "Plain agent", null), default);
+        var agentId = await actor.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("plain-agent"), null), default);
         var draftId = await actor.Agents.SaveDraftVersionAsync(
             agentId, new AgentDraft("Do the task.", "standard", 5, 8000, Array.Empty<Guid>(), null, null, null, null), default);
         Assert.Empty((await actor.AgentReader.GetAgentAsync(tenant, agentId, default))!.IntendedTools);
-        await PublishAgentAsync(ActAs(tenant, await CreateUserAsync(), ApproverCodes), draftId);
+        await PublishAgentAsync(ActAs(tenant, UserFor(tenant, 6), ApproverCodes), draftId);
         Assert.Equal(DefinitionStatus.Published, (await actor.AgentReader.GetVersionAsync(tenant, draftId, default))!.Status);
     }
 
@@ -556,15 +603,15 @@ public sealed class AgentTemplateServiceTests
     [InlineData("web-navigator")]
     public async Task ConnectionTemplate_IsAvailableWithItsEngine_AndNeedsAConnection(string id)
     {
-        var tenant = await CreateTenantAsync();
-        var user = await CreateUserAsync();
-        var templates = TemplatesFor(tenant, user, AuthorCodes, new AllEngines());
+        var tenant = await MainTenantAsync();
+        var user = FixedUser(6);
+        var templates = TemplatesFor(tenant, user, AuthorCodes, new AllEngines(), recorder: _recorder, scope: _scope);
         var summary = (await templates.ListAsync(default)).Single(t => t.TemplateId == id);
         Assert.Equal(AgentTemplateStatus.Available, summary.Status);
         var ex = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => templates.UseAsync(id, Defaults, default));
         Assert.Equal("CONNECTIONS_REQUIRED", ex.Code);
         Assert.Equal(0, await AgentCountAsync(tenant));
-        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenant)));
+        Assert.Equal(0, await ToolCountAsync(tenant));
     }
 
     /// <summary>JSON helper for schema comparisons that ignore whitespace and key order.</summary>

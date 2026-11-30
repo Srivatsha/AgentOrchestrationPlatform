@@ -87,3 +87,14 @@ If evaluation happens in an activity (node executor), no orchestration change is
   - never push, never merge.
 - Isolation recipe: a worktree `C:\wt\calc`, branch `feat/calculate-step`, ports 63xx.
 - No migration expected. If one is needed, take the next free number at finish.
+
+## Owner scope addition (2026-11-29, after the mockup)
+- **C#- and Excel-style aliases** on the same safe engine. Models write these forms reliably, so this mainly serves AI-written expressions:
+  - `&&`, `||`, `!` and `cond ? a : b`;
+  - `Math.Abs/Round/Min/Max`;
+  - `IF/ROUND/ABS/MIN/MAX/SUM`;
+  - LINQ-style row aggregates `rows.Sum(r => r.Field)`, `Count()`, `Average`, `Any`, `All`. The lambda body is one simple expression over row fields and constants.
+  - Allow-listed string helpers and format strings.
+  - Nothing executes code. Real C# (Roslyn scripting) was rejected: no safe sandbox in .NET, tenant code beside credentials, a heavy dependency and replay risk.
+- **Errors an assistant can act on:** line, column, code, message and suggestion, returned as structured objects too.
+- **Follow-up (not this chunk):** a "describe it" assistant in the Calculate panel and from the Assistant tab. The person describes the value in plain words, the assistant proposes lines using real bindings by name, and the panel shows them with sample results; Apply stays the person's. A light editor (colouring and error underlines) only, no heavy autocomplete. Mockup first. Agents get the same engine as the Calculate capability in step 17.

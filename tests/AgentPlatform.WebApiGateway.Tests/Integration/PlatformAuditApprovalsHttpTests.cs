@@ -8,6 +8,8 @@
 //      the decision and the taskId, and the comment appears nowhere;
 //   4. a second resolve of the same task is refused (409) with a Denied row;
 //   5. the Gateway's /api/v1/approvals route writes the type exactly once.
+// Queue step 16: every test holds the fixed Test Settings tenant through HeldTenants (InitializeAsync and DisposeAsync): the approval, session-first-seen and export proofs read one user's activity in one
+// tenant, so the tenant is exclusive, and every audit read stays scoped by the request's unique User-Agent marker.
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
@@ -28,17 +30,23 @@ public sealed class PlatformAuditApprovalsHttpTests : IClassFixture<PrincipalKin
     private const string HostileComment = "approved, key sk-proj-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA, ask alice.smith@example.com";
 
     private readonly PrincipalKindHttpTests.PlatformFactory _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _t = null!;
 
     /// <summary>Creates the class over the host trusting the generated Runner key.</summary>
     /// <param name="factory">The real Platform API host.</param>
     public PlatformAuditApprovalsHttpTests(PrincipalKindHttpTests.PlatformFactory factory) => _factory = factory;
 
-    /// <summary>Seeds a persona tenant.</summary>
-    public async Task InitializeAsync() => _t = await PersonaTenant.CreateAsync();
+    /// <summary>Holds the fixed Test Settings tenant with one user per persona.</summary>
+    public async Task InitializeAsync()
+    {
+        _held = await HeldTenants.AcquireAsync();
+        _t = _held.Tenant;
+    }
 
-    /// <summary>Nothing to clean up.</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenant (runs, workflows and approval tasks are purged; the audit rows stay and every read is scoped by a unique User-Agent marker).</summary>
+    /// <returns>A task that completes when the lock is released.</returns>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     private static string Marker() => "audit-approvals/" + Guid.NewGuid().ToString("N");
 

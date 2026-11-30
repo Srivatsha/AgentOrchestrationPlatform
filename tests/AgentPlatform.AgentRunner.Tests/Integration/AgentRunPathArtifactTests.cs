@@ -69,7 +69,8 @@ public sealed class AgentRunPathArtifactTests
                 ["LlmGateway:Anthropic:BaseAddress"] = stub.BaseAddress.ToString(),
                 ["LlmRouting:ModelAliases:standard:0:ProviderId"] = "anthropic",
                 ["LlmRouting:ModelAliases:standard:0:ModelId"] = "claude-sonnet-5-5",
-            });
+            },
+            lockSettings: true);
         toolName = rig.ToolName;
         await using (var scope = rig.Provider.CreateAsyncScope())
         {
@@ -122,7 +123,7 @@ public sealed class AgentRunPathArtifactTests
         Assert.Equal("800", await ScalarAsync("SELECT RecordCount FROM artifacts.Artifacts WHERE ArtifactId = @A", ("@A", artifactId)));
         Assert.Equal(1, rig.Server.Requests.Count);
         Assert.Single(rig.Sessions.Opens);
-        Assert.Equal("invoke", rig.Sessions.Opens[0].ScopeName);
+        Assert.Equal(rig.World.Scope("invoke"), rig.Sessions.Opens[0].ScopeName);
     }
 
     /// <summary>Q13: the read_artifact budget is per NODE VISIT (one ExecuteAsync of the agent node): at most 200 records and 256 KiB in all, however many calls the model makes. A model that never stops asking for the next page gets exactly 200 records across its calls, then the fixed ARTIFACT_READ_BUDGET_EXHAUSTED answer; a second ExecuteAsync (a new visit) gets a fresh budget.</summary>
@@ -161,7 +162,8 @@ public sealed class AgentRunPathArtifactTests
                 ["LlmGateway:Anthropic:BaseAddress"] = stub.BaseAddress.ToString(),
                 ["LlmRouting:ModelAliases:standard:0:ProviderId"] = "anthropic",
                 ["LlmRouting:ModelAliases:standard:0:ModelId"] = "claude-sonnet-5-5",
-            });
+            },
+            lockSettings: true);
         toolName = rig.ToolName;
         await using (var scope = rig.Provider.CreateAsyncScope())
         {

@@ -6,7 +6,9 @@
 //     holders are never notified.
 //   * Item 6 - the single Admin check is personas.manage: an Admin may resolve a task that is not assigned to them, an
 //     ordinary non-assignee may not, and SLA escalation recipients are the tenant's personas.manage holders.
-// Seeded rows are removed in DisposeAsync.
+// Seeded rows are removed in DisposeAsync. Tenants and users are the fixed Test Settings (main) and Test Isolation (other) tenants and their fixed users,
+// held under the locks; the two CUSTOM PERSONAS of item 6 (Q4) are the one thing still inserted: LEFT (queue step 16) - tenancy.Roles has no fixed custom
+// role, the test proves that a custom persona with personas.manage is an Admin and a look-alike name is not, so it must create (and delete) those two roles.
 
 namespace AgentPlatform.ApprovalsHitl.Tests.Integration;
 
@@ -33,14 +35,65 @@ public sealed class ApprovalMembershipHardeningIntegrationTests : IAsyncLifetime
     private Guid _customAdminUser, _lookalikeUser;
     private string _customRoleName = "", _lookalikeRoleName = "";
 
+    private IAsyncDisposable? _hold;
+
+    /// <summary>Deletes orphan temporary roles (named Admin-&lt;8 hex&gt; or mh-ops-&lt;8 hex&gt;, held by no user and no project member) with their permissions, in one transaction.</summary>
+    /// <param name="connection">An open connection.</param>
+    /// <returns>A task that completes when the cleanup transaction committed.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Begin a transaction. 2. Delete the RolePermissions of orphan temporary roles; the pattern is eight hex characters after the exact prefix, so none of the six real personas
+    /// (Admin, Project Owner, Author, Approver, Viewer, Operator) can match. 3. Delete the orphan roles themselves. 4. Commit.
+    /// Callers hold Test Settings, so no concurrent hardening test owns a role that is "orphan" only because it is still being built.
+    /// </remarks>
+    private static async Task DeleteOrphanTemporaryRolesAsync(SqlConnection connection)
+    {
+        const string orphans = @"SELECT r.RoleId FROM tenancy.Roles r
+            WHERE (r.Name LIKE 'Admin-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]' OR r.Name LIKE 'mh-ops-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]')
+              AND NOT EXISTS (SELECT 1 FROM tenancy.TenantUserRoles x WHERE x.RoleId = r.RoleId)
+              AND NOT EXISTS (SELECT 1 FROM projects.ProjectMembers m WHERE m.RoleId = r.RoleId)";
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $"DELETE FROM tenancy.RolePermissions WHERE RoleId IN ({orphans}); DELETE FROM tenancy.Roles WHERE RoleId IN ({orphans});";
+        await command.ExecuteNonQueryAsync();
+        await transaction.CommitAsync();
+    }
+
     /// <inheritdoc />
+    /// <remarks>Steps: 1. Take the tenant holds. 2. Heal stale orphan temporary roles of killed runs. 3. Seed; on any failure run the same cleanup (this fixture's own roles then have grants removed by the hold) and rethrow.</remarks>
     public async Task InitializeAsync()
     {
+        _hold = await TestSupport.HoldTenantsAsync(withOther: true);
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
+        await DeleteOrphanTemporaryRolesAsync(connection);
+        try
+        {
+            await SeedAsync(connection);
+        }
+        catch
+        {
+            try
+            {
+                await DisposeAsync();
+            }
+            catch (Exception)
+            {
+                // The original seeding failure is the one to report.
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Seeds the tenants' users, grants, the two custom roles, the project and the runs.</summary>
+    /// <param name="connection">An open connection.</param>
+    private async Task SeedAsync(SqlConnection connection)
+    {
         var tag = Guid.NewGuid().ToString("N")[..8];
         _tenant = await TestSupport.SeedTenantAsync(connection, "mh-" + tag);
-        _otherTenant = await TestSupport.SeedTenantAsync(connection, "mh-other-" + tag);
+        _otherTenant = await TestSupport.SeedOtherTenantAsync(connection);
         _memberUser = await TestSupport.SeedUserAsync(connection, _tenant, "Member Approver");
         _nonMemberUser = await TestSupport.SeedUserAsync(connection, _tenant, "Non-member Approver");
         _adminUser = await TestSupport.SeedUserAsync(connection, _tenant, "Tenant Admin");
@@ -93,38 +146,31 @@ public sealed class ApprovalMembershipHardeningIntegrationTests : IAsyncLifetime
         _otherTenantProjectRun = await SeedRunAsync(connection, _otherTenant, "mh-wf-o-" + tag, null);
     }
 
-    /// <summary>Removes everything the test seeded.</summary>
+    /// <summary>Removes the two custom roles (after their grants), then releases the tenant hold, which purges the runs, tasks and workflows and whose reset removes the project and the grants.</summary>
+    /// <remarks>Steps: 1. Delete the custom roles' grants, permissions and the roles themselves. 2. Dispose the hold (purge, then the lock reset).</remarks>
     public async Task DisposeAsync()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = @"
-            DELETE FROM hitl.SlaEscalations WHERE ApprovalTaskId IN (SELECT ApprovalTaskId FROM hitl.ApprovalTasks WHERE RunId IN (SELECT RunId FROM execution.RunHistory WHERE TenantId IN (@T, @O)));
-            DELETE FROM hitl.NotificationLog WHERE ApprovalTaskId IN (SELECT ApprovalTaskId FROM hitl.ApprovalTasks WHERE RunId IN (SELECT RunId FROM execution.RunHistory WHERE TenantId IN (@T, @O)));
-            DELETE FROM hitl.ApprovalTasks WHERE RunId IN (SELECT RunId FROM execution.RunHistory WHERE TenantId IN (@T, @O));
-            DELETE FROM execution.RunHistory WHERE TenantId IN (@T, @O);
-            DELETE FROM registry.WorkflowVersions WHERE WorkflowId IN (SELECT WorkflowId FROM registry.WorkflowDefinitions WHERE TenantId IN (@T, @O));
-            DELETE FROM registry.WorkflowDefinitions WHERE TenantId IN (@T, @O);
-            DELETE FROM projects.ProjectMembers WHERE TenantId IN (@T, @O);
-            DELETE FROM projects.Projects WHERE TenantId IN (@T, @O);
-            DELETE FROM tenancy.TenantUserRoles WHERE TenantId IN (@T, @O);
-            DELETE FROM tenancy.TenantUsers WHERE TenantId IN (@T, @O);
-            DELETE FROM tenancy.Users WHERE UserId IN (@A, @B, @C, @D, @E, @F);
-            DELETE FROM tenancy.Tenants WHERE TenantId IN (@T, @O);
-            DELETE FROM tenancy.RolePermissions WHERE RoleId IN (SELECT RoleId FROM tenancy.Roles WHERE Name IN (@CR, @LR));
-            DELETE FROM tenancy.Roles WHERE Name IN (@CR, @LR);";
-        command.Parameters.AddWithValue("@E", _customAdminUser);
-        command.Parameters.AddWithValue("@F", _lookalikeUser);
-        command.Parameters.AddWithValue("@CR", _customRoleName);
-        command.Parameters.AddWithValue("@LR", _lookalikeRoleName);
-        command.Parameters.AddWithValue("@T", _tenant);
-        command.Parameters.AddWithValue("@O", _otherTenant);
-        command.Parameters.AddWithValue("@A", _memberUser);
-        command.Parameters.AddWithValue("@B", _nonMemberUser);
-        command.Parameters.AddWithValue("@C", _adminUser);
-        command.Parameters.AddWithValue("@D", _otherTenantUser);
-        await command.ExecuteNonQueryAsync();
+        try
+        {
+            await using var connection = new SqlConnection(TestSupport.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = @"
+                DELETE FROM tenancy.TenantUserRoles WHERE RoleId IN (SELECT RoleId FROM tenancy.Roles WHERE Name IN (@CR, @LR));
+                DELETE FROM tenancy.RolePermissions WHERE RoleId IN (SELECT RoleId FROM tenancy.Roles WHERE Name IN (@CR, @LR));
+                DELETE FROM tenancy.Roles WHERE Name IN (@CR, @LR);";
+            command.Parameters.AddWithValue("@CR", _customRoleName);
+            command.Parameters.AddWithValue("@LR", _lookalikeRoleName);
+            await command.ExecuteNonQueryAsync();
+        }
+        finally
+        {
+            if (_hold is not null)
+            {
+                await _hold.DisposeAsync();
+                _hold = null;
+            }
+        }
     }
 
     /// <summary>Inserts a workflow (optionally in a project), its version and a Running run.</summary>

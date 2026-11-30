@@ -12,6 +12,7 @@
 // The replay test (a run in flight resumes after a newer agent version is published and still uses the
 // pinned one) uses the recording connector/session doubles, because what it proves is WHICH version ran,
 // not the network path.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -100,14 +101,17 @@ public sealed class AgentInvokeGoldenPathTests
     [Fact]
     public async Task GoldenPath_PublishPinPromoteRun_RealToolCallThroughRealToolkit()
     {
-        var world = await CreateWorldAsync();
+        // The Broker authorizes the "invoke" scope only when no other connection of the tenant approves it for another destination, which Test Main's rigs do: this runs in Test Isolation, under its lock.
+        await using var isolation = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestIsolation);
+        var world = await CreateLockedWorldAsync(isolation);
+        var zen = world.ToolName("github_zen");
         var (_, toolVersion) = await CreateToolAsync(
             world, "github_zen", "{\"method\":\"GET\",\"url\":\"https://api.github.com/zen\"}", "{\"type\":\"object\",\"properties\":{}}");
-        var (agentId, versionId) = await CreateAgentAsync(world, "You answer using the github_zen tool.", null, 5, 8000, new[] { toolVersion });
+        var (agentId, versionId) = await CreateAgentAsync(world, "You answer using the " + zen + " tool.", null, 5, 8000, new[] { toolVersion });
 
-        await using var registry = new RegistryPromotionKit(world.TenantId);
+        await using var registry = new RegistryPromotionKit(world.TenantId, world.Held);
         var (workflowId, workflowVersionId) = await registry.SaveAgentWorkflowAsync(
-            world.Author.UserId, agentId, versionId, "Give me one line of zen.\nFAKE_TOOL_CALL: {\"name\":\"github_zen\",\"arguments\":{}}");
+            world.Author.UserId, agentId, versionId, "Give me one line of zen.\nFAKE_TOOL_CALL: {\"name\":\"" + zen + "\",\"arguments\":{}}");
         var check = await registry.GetCheckAsync(workflowId, workflowVersionId);
         Assert.Empty(check.Issues);
         Assert.Contains(check.CredentialScopes, s => s.TargetType == "HttpApi" && s.ScopeName == "invoke");
@@ -129,14 +133,14 @@ public sealed class AgentInvokeGoldenPathTests
 
         Assert.True(outcome.Output!.Succeeded, outcome.RawOutput);
         var history = await host.GetHistoryJsonAsync(runId);
-        Assert.Contains("github_zen", history);
+        Assert.Contains(zen, history);
         Assert.Contains("succeeded", history);
         Assert.Contains("statusCode", history);
         Assert.DoesNotContain("api.github.com/zen", history);
 
         var llm = provider.GetServices<AgentPlatform.LlmGateway.Application.Interfaces.ILlmProviderClient>().OfType<FakeLlmProviderClient>().Single();
         Assert.Equal(2, llm.ReceivedRequests.Count);
-        Assert.All(llm.ReceivedRequests, r => Assert.Contains("github_zen", r.ToolSchemas!.Single()));
+        Assert.All(llm.ReceivedRequests, r => Assert.Contains(zen, r.ToolSchemas!.Single()));
         Assert.Equal(2, (await LedgerForNodeAsync(runId, "agent1")).Rows);
     }
 
@@ -168,7 +172,7 @@ public sealed class AgentInvokeGoldenPathTests
                 {
                     N("hold", "test.hold"),
                     N("agent1", "agent.invoke", ("AgentId", agentId.ToString()), ("AgentVersionId", version1.ToString()),
-                        ("TaskInput", "Go.\nFAKE_TOOL_CALL: {\"name\":\"lookup_items\",\"arguments\":{\"q\":\"x\"}}")),
+                        ("TaskInput", "Go.\nFAKE_TOOL_CALL: {\"name\":\"" + world.ToolName("lookup_items") + "\",\"arguments\":{\"q\":\"x\"}}")),
                     N("end", "terminal")
                 },
                 new[] { E("hold", "agent1"), E("agent1", "end") });
@@ -222,8 +226,8 @@ public sealed class AgentInvokeGoldenPathTests
             var prompt = string.Join("\n", r.Messages.Select(m => m.Content));
             Assert.Contains("INSTRUCTIONS-V1", prompt);
             Assert.DoesNotContain("INSTRUCTIONS-V2", prompt);
-            Assert.Contains("lookup_items", r.ToolSchemas!.Single());
-            Assert.DoesNotContain("lookup_other", string.Join(" ", r.ToolSchemas!));
+            Assert.Contains(world.ToolName("lookup_items"), r.ToolSchemas!.Single());
+            Assert.DoesNotContain(world.ToolName("lookup_other"), string.Join(" ", r.ToolSchemas!));
         });
         Assert.Equal(1, secondRegistry.Connector.Invocations.Count);
         Assert.Contains("/a", JsonDocument.Parse(secondRegistry.Connector.Invocations[0].ArgumentsJson).RootElement.GetProperty("url").GetString());

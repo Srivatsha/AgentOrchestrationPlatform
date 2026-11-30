@@ -30,9 +30,10 @@ using Xunit;
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
 
 /// <summary>End-to-end HTTP tests proving project ids are validated per tenant on queue create, asset writes, and project metrics.</summary>
-public sealed class TenantGuardsIntegrationTests : IClassFixture<TenantGuardsIntegrationTests.GatewayFactory>
+public sealed class TenantGuardsIntegrationTests : IClassFixture<TenantGuardsIntegrationTests.GatewayFactory>, IAsyncLifetime
 {
     private readonly GatewayFactory _factory;
+    private readonly FixedTestData.Scope _scope = FixedTestData.CreateScope();
 
     /// <summary>Creates the test class over the shared <see cref="GatewayFactory"/>.</summary>
     /// <param name="factory">The real, running host to send HTTP requests against.</param>
@@ -71,38 +72,37 @@ public sealed class TenantGuardsIntegrationTests : IClassFixture<TenantGuardsInt
     /// <summary>One seeded tenant with a user who holds a given persona.</summary>
     private sealed record Seeded(Guid TenantId, Guid UserId);
 
-    /// <summary>Creates a real tenant and user, adds the user to the tenant, and grants the named persona (or none when null).</summary>
+    /// <summary>Does nothing before a test (the fixed tenants and users already exist).</summary>
+    /// <returns>A completed task.</returns>
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    /// <summary>Removes the projects this test inserted (by id); a project still referenced by a queue or asset stays for the start-of-run sweep.</summary>
+    /// <returns>A task that completes when removal was attempted.</returns>
+    public async Task DisposeAsync() => await _scope.DisposeAsync();
+
+    /// <summary>Returns the fixed Test Main caller: its Admin when <paramref name="roleName"/> is "Admin", or its member with no persona when null.</summary>
+    /// <param name="roleName">"Admin" or null.</param>
+    /// <returns>The fixed Test Main tenant and user (nothing is inserted).</returns>
+    /// <remarks>Steps: 1. Make sure the fixed data exists. 2. Pick the Admin or the No Access user.</remarks>
     private static async Task<Seeded> SeedTenantAsync(string? roleName)
     {
-        var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await FixedTestData.EnsureAsync();
+        return new Seeded(FixedTestData.TestMain, roleName is null ? FixedTestData.Users.MainNoAccess : TestSupport.MainUserFor(roleName));
+    }
 
-        await using (var command = connection.CreateCommand())
-        {
-            command.CommandText = "INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@TenantId, @UserId);";
-            command.Parameters.AddWithValue("@TenantId", tenantId);
-            command.Parameters.AddWithValue("@UserId", userId);
-            await command.ExecuteNonQueryAsync();
-        }
-
-        if (roleName is not null)
-        {
-            await using var command = connection.CreateCommand();
-            command.CommandText = "INSERT INTO tenancy.TenantUserRoles (TenantId, UserId, RoleId) SELECT @TenantId, @UserId, RoleId FROM tenancy.Roles WHERE Name = @Role;";
-            command.Parameters.AddWithValue("@TenantId", tenantId);
-            command.Parameters.AddWithValue("@UserId", userId);
-            command.Parameters.AddWithValue("@Role", roleName);
-            await command.ExecuteNonQueryAsync();
-        }
-
+    /// <summary>Returns the fixed second tenant (Acme Corp) with its Admin, for the "another tenant" side of cross-tenant checks.</summary>
+    /// <returns>The fixed Acme Corp tenant and user (nothing is inserted).</returns>
+    private static async Task<Seeded> SeedOtherTenantAsync()
+    {
+        var (tenantId, userId) = await TestSupport.CreateOtherTenantAsync();
         return new Seeded(tenantId, userId);
     }
 
     /// <summary>Inserts a real project row for a tenant directly via SQL (Active, or Archived when asked).</summary>
-    private static async Task<Guid> SeedProjectAsync(Seeded owner, bool archived = false)
+    private async Task<Guid> SeedProjectAsync(Seeded owner, bool archived = false)
     {
         var projectId = Guid.NewGuid();
+        _scope.Track("projects.Projects", "ProjectId", projectId);
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
@@ -111,7 +111,7 @@ public sealed class TenantGuardsIntegrationTests : IClassFixture<TenantGuardsInt
             "SELECT @ProjectId, @TenantId, @Name, StatusId, @CreatedBy FROM ref.ProjectStatusCodes WHERE Code = @Status;";
         command.Parameters.AddWithValue("@ProjectId", projectId);
         command.Parameters.AddWithValue("@TenantId", owner.TenantId);
-        command.Parameters.AddWithValue("@Name", $"guards-{projectId:N}");
+        command.Parameters.AddWithValue("@Name", FixedTestData.UniqueName("guards"));
         command.Parameters.AddWithValue("@CreatedBy", owner.UserId);
         command.Parameters.AddWithValue("@Status", archived ? "Archived" : "Active");
         Assert.Equal(1, await command.ExecuteNonQueryAsync());
@@ -188,7 +188,7 @@ public sealed class TenantGuardsIntegrationTests : IClassFixture<TenantGuardsInt
     public async Task QueueCreate_ForeignAndMissingProject_GetIdentical404_AndPersistNothing()
     {
         var caller = await SeedTenantAsync("Admin");
-        var other = await SeedTenantAsync("Admin");
+        var other = await SeedOtherTenantAsync();
         var foreignProject = await SeedProjectAsync(other);
         var client = await ClientForAsync(caller);
         var name = $"q-{Guid.NewGuid():N}";
@@ -207,7 +207,7 @@ public sealed class TenantGuardsIntegrationTests : IClassFixture<TenantGuardsInt
     public async Task QueueCreate_CallerLacksPermission_Gets403_BeforeAnyProjectCheck()
     {
         var caller = await SeedTenantAsync(null);
-        var other = await SeedTenantAsync("Admin");
+        var other = await SeedOtherTenantAsync();
         var foreignProject = await SeedProjectAsync(other);
         var client = await ClientForAsync(caller);
 
@@ -270,7 +270,7 @@ public sealed class TenantGuardsIntegrationTests : IClassFixture<TenantGuardsInt
     public async Task QueueCreate_SameNameInDifferentTenants_BothCreated()
     {
         var a = await SeedTenantAsync("Admin");
-        var b = await SeedTenantAsync("Admin");
+        var b = await SeedOtherTenantAsync();
         var name = $"q-{Guid.NewGuid():N}";
 
         var ra = await (await ClientForAsync(a)).PostAsJsonAsync("/api/v1/queues", new { name, maxRetries = 3, projectId = (Guid?)null });
@@ -286,7 +286,7 @@ public sealed class TenantGuardsIntegrationTests : IClassFixture<TenantGuardsInt
     public async Task AssetWrite_ForeignAndMissingProject_GetIdentical404_AndPersistNothing(string kind)
     {
         var caller = await SeedTenantAsync("Admin");
-        var other = await SeedTenantAsync("Admin");
+        var other = await SeedOtherTenantAsync();
         var foreignProject = await SeedProjectAsync(other);
         var client = await ClientForAsync(caller);
         var name = $"a-{Guid.NewGuid():N}";
@@ -306,7 +306,7 @@ public sealed class TenantGuardsIntegrationTests : IClassFixture<TenantGuardsInt
     public async Task AssetWrite_CallerLacksPermission_Gets403_BeforeAnyProjectCheck(string kind)
     {
         var caller = await SeedTenantAsync(null);
-        var other = await SeedTenantAsync("Admin");
+        var other = await SeedOtherTenantAsync();
         var foreignProject = await SeedProjectAsync(other);
         var client = await ClientForAsync(caller);
 
@@ -337,7 +337,7 @@ public sealed class TenantGuardsIntegrationTests : IClassFixture<TenantGuardsInt
     public async Task ProjectMetrics_ForeignAndMissingProject_GetIdentical404()
     {
         var caller = await SeedTenantAsync("Admin");
-        var other = await SeedTenantAsync("Admin");
+        var other = await SeedOtherTenantAsync();
         var foreignProject = await SeedProjectAsync(other);
         var client = await ClientForAsync(caller);
 

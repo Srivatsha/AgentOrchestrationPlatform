@@ -40,12 +40,15 @@ public sealed class ApprovalsProjectMembershipApiTests : IClassFixture<Approvals
     /// <param name="factory">The real Approvals API host.</param>
     public ApprovalsProjectMembershipApiTests(ApprovalsApiIntegrationTests.ApprovalsFactory factory) => _factory = factory;
 
-    /// <summary>Seeds a tenant, a project, a member Approver, a non-member Approver, an Admin, and a project-bound and an unassigned workflow.</summary>
+    private IAsyncDisposable _hold = null!;
+
+    /// <summary>Holds Test Settings and seeds a project, a member Approver, a non-member Approver, an Admin, and a project-bound and an unassigned workflow.</summary>
     public async Task InitializeAsync()
     {
+        _hold = await TestSupport.HoldTenantsAsync();
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
-        _tenantId = await TestSupport.SeedTenantAsync(connection, $"ApprovalsProj IT {Guid.NewGuid():N}");
+        _tenantId = await TestSupport.SeedTenantAsync(connection, "ApprovalsProj");
         _memberId = await TestSupport.SeedUserAsync(connection, _tenantId, "Proj Member Approver");
         _nonMemberId = await TestSupport.SeedUserAsync(connection, _tenantId, "Proj NonMember Approver");
         _adminId = await TestSupport.SeedUserAsync(connection, _tenantId, "Proj Admin");
@@ -65,8 +68,8 @@ public sealed class ApprovalsProjectMembershipApiTests : IClassFixture<Approvals
         _openWorkflowVersionId = await TestSupport.SeedWorkflowVersionAsync(connection, _tenantId, $"ApprovalsProj open {Guid.NewGuid():N}");
     }
 
-    /// <inheritdoc />
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the tenant hold, which purges the rows made here (its reset removes the project and members).</summary>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
 
     /// <summary>Executes one parameterized statement.</summary>
     /// <param name="connection">An open connection.</param>

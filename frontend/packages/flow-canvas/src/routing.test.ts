@@ -193,12 +193,19 @@ describe('routeEdge: bypass lane (a For Each exit line round its frame)', () => 
     expect(route.labelHorizontal).toBe(true);
   });
 
-  it('vertical layout: out the source right, down the lane to the right, back into the target right', () => {
+  it('vertical layout, target well below: out the source right, down the lane, along above the target, into its top', () => {
     const route = routeEdge({ from: rect(140, 0), to: rect(140, 500), direction: 'vertical', bypass: { lane: 460 } });
     expect(route.fromSide).toBe('right');
-    expect(route.toSide).toBe('right');
+    expect(route.toSide).toBe('top');
     expect(route.points[1].x).toBe(460);
     expect(route.points[2].x).toBe(460);
+    expect(route.arrow.angle).toBe(90);
+    expect(route.points[route.points.length - 1]).toEqual({ x: 140 + NODE_WIDTH / 2, y: 500 });
+  });
+
+  it('vertical layout, target not clearly below: out the source right, down the lane, back into the target right', () => {
+    const route = routeEdge({ from: rect(140, 0), to: rect(140, 100), direction: 'vertical', bypass: { lane: 460 } });
+    expect(route.toSide).toBe('right');
     expect(route.arrow.angle).toBe(180);
   });
 

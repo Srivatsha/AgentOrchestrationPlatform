@@ -26,19 +26,26 @@ public sealed class ControlFlowHostFixture : IAsyncLifetime
     /// <summary>The running host.</summary>
     public InProcessDtfHost Host { get; private set; } = null!;
 
-    /// <summary>A tenant that owns every workflow these tests seed.</summary>
+    /// <summary>The workflows and runs the class seeds in the fixed Test Main tenant; removed when the fixture is disposed (queue step 16).</summary>
+    public SqlTestSupport.RowSet Rows { get; } = new();
+
+    /// <summary>The fixed Test Main tenant, which owns every workflow these tests seed.</summary>
     public Guid TenantId { get; private set; }
 
     /// <inheritdoc />
     public async Task InitializeAsync()
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        TenantId = await SqlTestSupport.SeedTenantAsync(connection, $"cf-it-{Guid.NewGuid():N}");
+        TenantId = await SqlTestSupport.SeedTenantAsync(connection, "Test Main");
         Host = await InProcessDtfHost.StartAsync(AllExecutors(Log));
     }
 
     /// <inheritdoc />
-    public async Task DisposeAsync() => await Host.DisposeAsync();
+    public async Task DisposeAsync()
+    {
+        await Host.DisposeAsync();
+        await Rows.DisposeAsync();
+    }
 }
 
 /// <summary>DTF-backed behavioural tests for wait, fork/join, for-each, sub-workflow and retry/timeout.</summary>
@@ -56,7 +63,7 @@ public sealed class ControlFlowDtfTests : IClassFixture<ControlFlowHostFixture>
         string start, IReadOnlyList<SqlTestSupport.GraphNodeSeed> nodes, IReadOnlyList<SqlTestSupport.GraphEdgeSeed> edges, Guid? workflowId = null)
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var (wf, ver) = await SeedWorkflowAsync(connection, _fx.TenantId, workflowId ?? Guid.NewGuid(), start, nodes, edges);
+        var (wf, ver) = await SeedWorkflowAsync(connection, _fx.TenantId, workflowId ?? Guid.NewGuid(), start, nodes, edges, rows: _fx.Rows);
         return (Guid.NewGuid(), wf, ver);
     }
 
@@ -421,7 +428,7 @@ public sealed class ControlFlowDtfTests : IClassFixture<ControlFlowHostFixture>
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
         var unpromoted = Guid.NewGuid();
-        await SeedWorkflowAsync(connection, _fx.TenantId, unpromoted, "c1", new[] { N("c1", "test.echo") }, Array.Empty<SqlTestSupport.GraphEdgeSeed>(), promote: false);
+        await SeedWorkflowAsync(connection, _fx.TenantId, unpromoted, "c1", new[] { N("c1", "test.echo") }, Array.Empty<SqlTestSupport.GraphEdgeSeed>(), promote: false, rows: _fx.Rows);
         var (runId, _, ver) = await SeedAsync("call",
             new[] { N("call", "workflow.call", ("TargetWorkflowId", unpromoted.ToString())), N("end", "terminal") },
             new[] { E("call", "end", "OnSuccess") });
@@ -437,9 +444,9 @@ public sealed class ControlFlowDtfTests : IClassFixture<ControlFlowHostFixture>
     public async Task SubWorkflow_OtherTenantsWorkflow_IsNotCallable()
     {
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var otherTenant = await SqlTestSupport.SeedTenantAsync(connection, $"cf-other-{Guid.NewGuid():N}");
+        var otherTenant = FixedTestData.AcmeCorp; // the fixed "other tenant" (queue step 16); the foreign workflow is removed with the fixture rows
         var foreign = Guid.NewGuid();
-        await SeedWorkflowAsync(connection, otherTenant, foreign, "c1", new[] { N("c1", "test.echo") }, Array.Empty<SqlTestSupport.GraphEdgeSeed>());
+        await SeedWorkflowAsync(connection, otherTenant, foreign, "c1", new[] { N("c1", "test.echo") }, Array.Empty<SqlTestSupport.GraphEdgeSeed>(), rows: _fx.Rows);
         var (runId, _, ver) = await SeedAsync("call",
             new[] { N("call", "workflow.call", ("TargetWorkflowId", foreign.ToString())), N("end", "terminal") },
             new[] { E("call", "end", "OnSuccess") });
@@ -457,8 +464,8 @@ public sealed class ControlFlowDtfTests : IClassFixture<ControlFlowHostFixture>
         var a = Guid.NewGuid();
         var b = Guid.NewGuid();
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
-        var (_, aVer) = await SeedWorkflowAsync(connection, _fx.TenantId, a, "call", new[] { N("call", "workflow.call", ("TargetWorkflowId", b.ToString())), N("end", "terminal") }, new[] { E("call", "end", "OnSuccess") });
-        await SeedWorkflowAsync(connection, _fx.TenantId, b, "call", new[] { N("call", "workflow.call", ("TargetWorkflowId", a.ToString())), N("end", "terminal") }, new[] { E("call", "end", "OnSuccess") });
+        var (_, aVer) = await SeedWorkflowAsync(connection, _fx.TenantId, a, "call", new[] { N("call", "workflow.call", ("TargetWorkflowId", b.ToString())), N("end", "terminal") }, new[] { E("call", "end", "OnSuccess") }, rows: _fx.Rows);
+        await SeedWorkflowAsync(connection, _fx.TenantId, b, "call", new[] { N("call", "workflow.call", ("TargetWorkflowId", a.ToString())), N("end", "terminal") }, new[] { E("call", "end", "OnSuccess") }, rows: _fx.Rows);
 
         var outcome = await _fx.Host.RunAsync(Guid.NewGuid(), aVer, "{}", RunTimeout);
 

@@ -5,6 +5,8 @@
 // (with the pin), and the REAL composed Runner container: real SQL stores, real manifest validator, real HTTP engine, real Local artifact store and
 // real encryption with a random per-test key. The session provider is the recording double of the other agent tests (so the Credential Broker is never
 // called and a refusal can prove "no session"), and the address classifier is the test-only loopback hook; nothing else is faked.
+// Queue step 16: the world is the fixed Test Main tenant (its Maker and Checker); every name the rig makes carries the tst- prefix and its projects, workflows, runs and assets are
+// removed by id through world.Held.
 
 using System.Net;
 using System.Security.Cryptography;
@@ -129,6 +131,9 @@ internal sealed class DefinitionRig : IAsyncDisposable
     /// <summary>The tool version as the catalog reader returns it (what the Runner loads).</summary>
     public ToolVersionDefinition Tool { get; init; } = null!;
 
+    /// <summary>The Test Settings lock the rig holds (a rig made with lockSettings), or null.</summary>
+    public SqlTestSupport.RowSet? Hold { get; init; }
+
     /// <summary>The artifact root folder.</summary>
     public string ArtifactRoot { get; init; } = string.Empty;
 
@@ -191,15 +196,76 @@ internal sealed class DefinitionRig : IAsyncDisposable
     /// <param name="listPath">The path of the list operation (default /items).</param>
     /// <param name="upstreamOrigin">An origin to call instead of the rig's loopback server (a real running lab); null uses the loopback server.</param>
     /// <param name="existingWorld">A tenant world created earlier (so a Broker can be started with that tenant's secret first); null creates one.</param>
+    /// <param name="lockSettings">True takes the Test Settings lock and builds the rig in that tenant (for a test that stores provider keys or changes tenant settings); disposing the rig removes the keys and releases the lock.</param>
+    /// <param name="lockIsolation">True takes the Test Isolation lock and builds the rig in that tenant (for a test that claims the tenant's next pending connection test or counts tenant rows); disposing the rig releases the lock.</param>
     /// <param name="link">True (the default) seeds the approved project link a carried-over connection has: the rig's project to its connection, with the connection's own pair and everything allowed
     /// (build-project-connections D4: without a link the Runner's gate refuses PROJECT_NOT_LINKED); false seeds none.</param>
     /// <returns>The rig.</returns>
     public static async Task<DefinitionRig> CreateAsync(
         Func<HttpListenerContext, SeenRequest, Task> handler, int connectionCap = 1000, int? toolCap = null, string? scope = "invoke", string operationKey = "list",
         string engine = "HttpApi", Dictionary<string, string?>? configure = null, Action<IServiceCollection>? replace = null, string? fixedParametersJson = null,
-        object? auth = null, bool useRealSessions = false, string basePath = "/v1", string listPath = "/items", string? upstreamOrigin = null, World? existingWorld = null, bool link = true)
+        object? auth = null, bool useRealSessions = false, string basePath = "/v1", string listPath = "/items", string? upstreamOrigin = null, World? existingWorld = null, bool link = true,
+        bool lockSettings = false, bool lockIsolation = false)
+    {
+        SqlTestSupport.RowSet? held = null;
+        if (lockSettings || lockIsolation)
+        {
+            // A test that stores tenant provider keys (or any tenant-wide setting) owns Test Settings, and a test that claims "the next pending connection test of the tenant" or counts tenant rows
+            // owns Test Isolation, for its whole length; the rig releases the lock, and removes the keys, when disposed.
+            held = await SqlTestSupport.RowSet.LockAsync(lockSettings ? FixedTestData.TestSettings : FixedTestData.TestIsolation);
+            existingWorld = await CreateLockedWorldAsync(held);
+        }
+
+        try
+        {
+            return await CreateCoreAsync(handler, connectionCap, toolCap, scope, operationKey, engine, configure, replace, fixedParametersJson, auth, useRealSessions, basePath, listPath, upstreamOrigin, existingWorld, link, held);
+        }
+        catch
+        {
+            if (held is not null)
+            {
+                await held.DisposeAsync();
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Builds the whole world (the body of <see cref="CreateAsync"/>, after the optional Test Settings lock).</summary>
+    /// <param name="handler">The upstream's response script.</param>
+    /// <param name="connectionCap">The active revision's MaxRecordsPerCall.</param>
+    /// <param name="toolCap">The tool version's cap, or null.</param>
+    /// <param name="scope">The credential scope.</param>
+    /// <param name="operationKey">The operation the tool pins.</param>
+    /// <param name="engine">The definition's engine.</param>
+    /// <param name="configure">Extra configuration.</param>
+    /// <param name="replace">Registration overrides.</param>
+    /// <param name="fixedParametersJson">The tool's fixed parameters.</param>
+    /// <param name="auth">The manifest's auth block.</param>
+    /// <param name="useRealSessions">Keep the real session provider.</param>
+    /// <param name="basePath">The base URL path prefix.</param>
+    /// <param name="listPath">The list operation path.</param>
+    /// <param name="upstreamOrigin">An origin to call instead of the loopback server.</param>
+    /// <param name="existingWorld">A world created earlier, or null for the Test Main world.</param>
+    /// <param name="link">Whether to seed the approved project link.</param>
+    /// <param name="held">The Test Settings lock-holding row set the rig must release when disposed, or null.</param>
+    /// <returns>The rig.</returns>
+    private static async Task<DefinitionRig> CreateCoreAsync(
+        Func<HttpListenerContext, SeenRequest, Task> handler, int connectionCap, int? toolCap, string? scope, string operationKey, string engine, Dictionary<string, string?>? configure,
+        Action<IServiceCollection>? replace, string? fixedParametersJson, object? auth, bool useRealSessions, string basePath, string listPath, string? upstreamOrigin, World? existingWorld, bool link,
+        SqlTestSupport.RowSet? held)
     {
         var world = existingWorld ?? await CreateWorldAsync();
+        if (scope == "invoke")
+        {
+            // The default scope is made unique to the world (Test Main is shared, and the Broker and the login lookups bind a scope to its destinations); a test that starts a Broker for it uses
+            // world.Scope("invoke") too. The scope is put on the platform's allowed list (an HttpApi scope cannot be tenant-registered), so promotion and the connection checks accept it;
+            // the row set removes it again.
+            scope = world.Scope("invoke");
+            await ExecAsync("IF NOT EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = N'HttpApi' AND ScopeName = @S) INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'HttpApi', @S);",
+                ("@S", scope));
+            world.Held.AddAllowedScope("HttpApi", scope);
+        }
         await EnsureDefinitionOperationAsync();
         var server = LoopbackServer.Start(handler);
         var (projectId, runId) = await SeedRunAsync(world, projectId: null);
@@ -212,13 +278,13 @@ internal sealed class DefinitionRig : IAsyncDisposable
         var upstreamPort = new Uri(origin).Port;
         var sha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(manifest))).ToLowerInvariant();
         await ExecAsync("INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, @E, N'generic', N'Items', N'http', @U);",
-            ("@D", definitionId), ("@T", world.TenantId), ("@K", "d" + definitionId.ToString("N")[..12]), ("@E", engine), ("@U", world.Author.UserId));
+            ("@D", definitionId), ("@T", world.TenantId), ("@K", FixedTestData.UniqueName("d")), ("@E", engine), ("@U", world.Author.UserId));
         await ExecAsync("INSERT INTO connectors.ConnectorDefinitionVersions (DefinitionVersionId, DefinitionId, TenantId, VersionNumber, Status, ManifestJson, AuthoredBy) VALUES (@V, @D, @T, 1, N'Draft', @M, @A);",
             ("@V", versionId), ("@D", definitionId), ("@T", world.TenantId), ("@M", manifest), ("@A", world.Author.UserId));
         await ExecAsync("UPDATE connectors.ConnectorDefinitionVersions SET Status = N'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME(), ManifestSha256 = @H, StatusChangedBy = @P, StatusChangedAt = SYSUTCDATETIME() WHERE DefinitionVersionId = @V;",
             ("@P", world.Approver.UserId), ("@H", sha), ("@V", versionId));
         await ExecAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
-            ("@C", connectionId), ("@T", world.TenantId), ("@D", definitionId), ("@N", "conn-" + connectionId.ToString("N")), ("@U", world.Author.UserId));
+            ("@C", connectionId), ("@T", world.TenantId), ("@D", definitionId), ("@N", FixedTestData.UniqueName("conn")), ("@U", world.Author.UserId));
         await InsertActiveRevisionAsync(world, connectionId, revisionId, 1, origin + basePath, scope is null ? null : "HttpApi", scope, connectionCap, previousRevisionId: null);
         if (link)
         {
@@ -261,7 +327,7 @@ internal sealed class DefinitionRig : IAsyncDisposable
         {
             World = world, Provider = services.BuildServiceProvider(), Server = server, Sessions = sessions, Logs = logs, ProjectId = projectId, RunId = runId,
             DefinitionId = definitionId, DefinitionVersionId = versionId, ConnectionId = connectionId, RevisionId = revisionId, ToolId = tool.ToolId,
-            ToolVersionId = tool.Version.ToolVersionId, ToolName = tool.Version.ToolName, Tool = tool.Version, ArtifactRoot = artifactRoot,
+            ToolVersionId = tool.Version.ToolVersionId, ToolName = tool.Version.ToolName, Tool = tool.Version, ArtifactRoot = artifactRoot, Hold = held,
         };
     }
 
@@ -283,8 +349,10 @@ internal sealed class DefinitionRig : IAsyncDisposable
         if (targetType is not null && scope is not null)
         {
             asset = Guid.NewGuid();
+            var loginName = FixedTestData.UniqueName("login");
+            world.Held.AddAssets(world.TenantId, loginName);
             await ExecAsync("INSERT INTO assets.Assets (AssetId, TenantId, ProjectId, Name, AssetTypeId, CredentialTargetType, CredentialScopeName) VALUES (@A, @T, NULL, @N, 5, @Ty, @S);",
-                ("@A", asset.Value), ("@T", world.TenantId), ("@N", "login-" + asset.Value.ToString("N")), ("@Ty", targetType), ("@S", scope));
+                ("@A", asset.Value), ("@T", world.TenantId), ("@N", loginName), ("@Ty", targetType), ("@S", scope));
         }
 
         await ExecAsync("INSERT INTO connectors.ProjectConnectionLinks (LinkId, TenantId, ConnectionId, ProjectId, Origin, CreatedBy) VALUES (@L, @T, @C, @P, N'Requested', @U);",
@@ -343,7 +411,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
 
     private static async Task<(Guid ToolId, ToolVersionDefinition Version)> CreateToolAsync(World world, Guid versionId, Guid connectionId, string operationKey, string? scope, int? toolCap, string? fixedParametersJson = null)
     {
-        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "items_" + Guid.NewGuid().ToString("N")[..8], "Reads items."), default);
+        var toolId = await world.Author.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("items"), "Reads items."), default);
         var toolVersionId = await world.Author.Tools.SaveDraftVersionAsync(
             toolId,
             new ToolDraft("HttpApi", "{}", "{}", AgentPlatform.AgentCatalog.Domain.Enums.ToolSideEffect.ReadOnly, scope is null ? null : "HttpApi", scope, "definition", new DefinitionPin(versionId, connectionId, operationKey, toolCap, fixedParametersJson)),
@@ -351,6 +419,36 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         var rowVersion = (await world.Approver.ToolReader.GetVersionsAsync(world.TenantId, new[] { toolVersionId }, default)).Single().RowVersion;
         await world.Approver.Tools.PublishToolVersionAsync(toolVersionId, rowVersion);
         return (toolId, (await world.Approver.ToolReader.GetVersionsAsync(world.TenantId, new[] { toolVersionId }, default)).Single());
+    }
+
+    /// <summary>The runs <see cref="SeedRunAsync"/> inserted, per world (by its unique suffix), so the rig that owns the world can end them when disposed.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentBag<Guid>> SeededRuns = new();
+
+    /// <summary>Marks the still-open runs a world's rig seeded as Cancelled, so they stop counting against the tenant's active-run quota (Test Main allows 50) while the test process lives.</summary>
+    /// <param name="world">The world whose seeded runs are ended.</param>
+    /// <returns>A task that completes when the update ran (a SqlException is ignored: the stale-run sweep ends them later).</returns>
+    /// <remarks>
+    /// Why they survived: the rows are registered in the process-wide ambient row set, which removes them only at process exit, and a seeded run starts (and stays) Running; a long or killed
+    /// process therefore left hundreds of non-terminal tst-rig-wf-* runs. Steps: 1. Take (and forget) this world's run ids. 2. Update exactly those runs that are not terminal.
+    /// </remarks>
+    public static async Task CancelSeededRunsAsync(World world)
+    {
+        if (!SeededRuns.TryRemove(world.Suffix, out var bag) || bag.IsEmpty)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var connection = await SqlTestSupport.OpenConnectionAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"UPDATE execution.RunHistory SET Status = 'Cancelled', CompletedAt = SYSUTCDATETIME() WHERE RunId IN ({string.Join(", ", bag.Select(g => "'" + g.ToString("D") + "'"))}) AND Status NOT IN ('Completed', 'Failed', 'Cancelled');";
+            await command.ExecuteNonQueryAsync();
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            // Left to the stale-run sweep (FixedTestData.SweepAsync) of the next process.
+        }
     }
 
     /// <summary>Seeds a project (or uses the given one) and a run of a workflow in it, started by the world's author.</summary>
@@ -363,14 +461,18 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         var workflowId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         var runId = Guid.NewGuid();
+        world.Held.AddWorkflow(workflowId);
+        world.Held.AddRun(runId);
+        SeededRuns.GetOrAdd(world.Suffix, _ => new System.Collections.Concurrent.ConcurrentBag<Guid>()).Add(runId);
         if (projectId is null)
         {
+            world.Held.AddProject(project);
             await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, Description, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 'definition rig', 1, @U, SYSUTCDATETIME());",
-                ("@P", project), ("@T", world.TenantId), ("@N", "rig-" + project.ToString("N")), ("@U", SqlTestSupport.DevUserId));
+                ("@P", project), ("@T", world.TenantId), ("@N", FixedTestData.UniqueName("rig")), ("@U", SqlTestSupport.DevUserId));
         }
 
         await ExecAsync("INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, Description, CreatedBy, CreatedAt, ProjectId) VALUES (@W, @T, @N, 'definition rig', @U, SYSUTCDATETIME(), @P);",
-            ("@W", workflowId), ("@T", world.TenantId), ("@N", "rig-wf-" + workflowId.ToString("N")), ("@U", SqlTestSupport.DevUserId), ("@P", project));
+            ("@W", workflowId), ("@T", world.TenantId), ("@N", FixedTestData.UniqueName("rig-wf")), ("@U", SqlTestSupport.DevUserId), ("@P", project));
         await ExecAsync("INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId, CreatedAt) VALUES (@V, @W, 1, '{}', HASHBYTES('SHA2_256', '{}'), 'Draft', @U, SYSUTCDATETIME());",
             ("@V", versionId), ("@W", workflowId), ("@U", SqlTestSupport.DevUserId));
         await ExecAsync("INSERT INTO execution.RunHistory (RunId, TenantId, WorkflowVersionId, TriggerId, Status, DtfInstanceId, StartedAt, StartedByUserId) VALUES (@R, @T, @V, NULL, 'Running', @D, SYSUTCDATETIME(), @S);",
@@ -411,14 +513,34 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         return Convert.ToString(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
     }
 
-    /// <summary>Stops the upstream, the container and removes the artifact folder.</summary>
+    /// <summary>Stops the upstream, the container and removes the artifact folder; for a rig that holds the Test Settings lock, also removes the tenant's provider keys and releases the lock.</summary>
+    /// <returns>A task that completes when everything is released.</returns>
+    /// <remarks>Steps: 1. Dispose the upstream and the container. 2. Delete the artifact folder. 3. Cancel the runs the rig's world seeded. 4. When a lock is held (in a finally): delete the provider keys, then dispose the row set (purges rows, resets the tenant, releases the lock).</remarks>
     public async ValueTask DisposeAsync()
     {
-        await Server.DisposeAsync();
-        await Provider.DisposeAsync();
-        if (Directory.Exists(ArtifactRoot))
+        try
         {
-            Directory.Delete(ArtifactRoot, recursive: true);
+            await Server.DisposeAsync();
+            await Provider.DisposeAsync();
+            if (Directory.Exists(ArtifactRoot))
+            {
+                Directory.Delete(ArtifactRoot, recursive: true);
+            }
+        }
+        finally
+        {
+            await CancelSeededRunsAsync(World);
+            if (Hold is not null)
+            {
+                try
+                {
+                    await ClearProviderKeysAsync(World.TenantId);
+                }
+                finally
+                {
+                    await Hold.DisposeAsync();
+                }
+            }
         }
     }
 }

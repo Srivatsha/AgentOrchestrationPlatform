@@ -11,6 +11,7 @@
 //                                          saw nothing).
 //   * PagingNextLink_NeverCarriesCredentialElsewhere   a next link to another origin never gets a request (the second server saw nothing), and the host decision is asked AGAIN for
 //                                          every page: a decision that stops allowing the host between pages stops the call before the second request is sent.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 using System.Net;
 using System.Security.Cryptography;
@@ -66,7 +67,7 @@ public sealed class ConnectorHostBindingRuntimeTests
             upstream, scope: "invoke", auth: HeaderAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/items", existingWorld: world, replace: RunnerAudit(),
             configure: new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress });
         // The Broker's run lease also needs the run's workflow version to DECLARE the scope (promotion does this for a real workflow).
-        await RowsAsync("INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'HttpApi', N'invoke' FROM execution.RunHistory WHERE RunId = @R;", ("@R", rig.RunId));
+        await RowsAsync("INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'HttpApi', @S FROM execution.RunHistory WHERE RunId = @R;", ("@R", rig.RunId), ("@S", world.Scope("invoke")));
         return rig;
     }
 
@@ -77,8 +78,8 @@ public sealed class ConnectorHostBindingRuntimeTests
     {
         var connectionId = Guid.NewGuid();
         await RowsAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
-            ("@C", connectionId), ("@T", rig.World.TenantId), ("@D", rig.DefinitionId), ("@N", "other-" + connectionId.ToString("N")), ("@U", rig.World.Author.UserId));
-        await DefinitionRig.InsertActiveRevisionAsync(rig.World, connectionId, Guid.NewGuid(), 1, baseUrl, "HttpApi", "invoke", 100, previousRevisionId: null);
+            ("@C", connectionId), ("@T", rig.World.TenantId), ("@D", rig.DefinitionId), ("@N", FixedTestData.UniqueName("other")), ("@U", rig.World.Author.UserId));
+        await DefinitionRig.InsertActiveRevisionAsync(rig.World, connectionId, Guid.NewGuid(), 1, baseUrl, "HttpApi", rig.World.Scope("invoke"), 100, previousRevisionId: null);
     }
 
     /// <summary>W10: the Active revision's own destination receives the credential; the Broker's grant (with the connection) and the Runner's delivery both say Bound.</summary>
@@ -86,7 +87,7 @@ public sealed class ConnectorHostBindingRuntimeTests
     public async Task ActiveRevision_OwnDestination_Delivers_AndBothAuditsSayBound()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
 
         var outcome = await rig.CallAsync();
@@ -105,7 +106,7 @@ public sealed class ConnectorHostBindingRuntimeTests
     public async Task SharedScope_EachConnectionGetsItsOwnDestinationOnly()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", world.Scope("invoke"), JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
         await AddOtherConnectionAsync(rig, "https://other.example.test/api/v1");
 
@@ -115,7 +116,7 @@ public sealed class ConnectorHostBindingRuntimeTests
         Assert.Equal(Key, Assert.Single(rig.Server.Requests).Headers["X-Api-Key"]);
         var policy = rig.Provider.GetRequiredService<ICredentialHostPolicy>();
         var elsewhere = await policy.EvaluateAsync(
-            new CredentialHostQuery(world.TenantId, "HttpApi", "invoke", CredentialHostNormalizer.FromUrl(new Uri("https://other.example.test/api/v1")).Value!, CredentialRevisionState.Active, CredentialHostPurpose.RunCall, rig.RevisionId),
+            new CredentialHostQuery(world.TenantId, "HttpApi", world.Scope("invoke"), CredentialHostNormalizer.FromUrl(new Uri("https://other.example.test/api/v1")).Value!, CredentialRevisionState.Active, CredentialHostPurpose.RunCall, rig.RevisionId),
             default);
         Assert.False(elsewhere.MayDeliver);
         Assert.Equal(CredentialHostRefusal.DestinationMismatch, elsewhere.Refusal);
@@ -129,7 +130,7 @@ public sealed class ConnectorHostBindingRuntimeTests
         await using var other = LoopbackServer.Json("{\"items\":[]}");
         await using var rig = await DefinitionRig.CreateAsync((context, seen) => LoopbackServer.WriteAsync(context, 200, "application/json", DefinitionRig.Items(1)), scope: "invoke", auth: HeaderAuth, existingWorld: world);
         var engine = rig.Provider.GetRequiredService<IHttpDefinitionEngine>();
-        var guard = new CredentialHostGuard(rig.Provider.GetRequiredService<ICredentialHostPolicy>(), world.TenantId, "HttpApi", "invoke", CredentialRevisionState.Active, CredentialHostPurpose.RunCall, rig.RevisionId);
+        var guard = new CredentialHostGuard(rig.Provider.GetRequiredService<ICredentialHostPolicy>(), world.TenantId, "HttpApi", world.Scope("invoke"), CredentialRevisionState.Active, CredentialHostPurpose.RunCall, rig.RevisionId);
 
         var refused = await engine.ExecuteAsync(PagedRequest(other.Origin, HeaderCredential(), guard), default);
 
@@ -179,7 +180,7 @@ public sealed class ConnectorHostBindingRuntimeTests
             context.Response.Headers["Link"] = $"<{second.Origin}/v1/items?page=2>; rel=\"next\"";
             return LoopbackServer.WriteAsync(context, 200, "application/json", DefinitionRig.Items(1));
         });
-        var crossOrigin = await engine.ExecuteAsync(PagedRequest(pointing.Origin, HeaderCredential(), new CredentialHostGuard(new CountingPolicy(int.MaxValue), world.TenantId, "HttpApi", "invoke", CredentialRevisionState.Active, CredentialHostPurpose.RunCall)), default);
+        var crossOrigin = await engine.ExecuteAsync(PagedRequest(pointing.Origin, HeaderCredential(), new CredentialHostGuard(new CountingPolicy(int.MaxValue), world.TenantId, "HttpApi", world.Scope("invoke"), CredentialRevisionState.Active, CredentialHostPurpose.RunCall)), default);
         Assert.Equal(DefinitionRunCodes.PagingOriginMismatch, crossOrigin.ErrorCode);
         Assert.Empty(second.Requests);
         Assert.Equal(Key, Assert.Single(pointing.Requests).Headers["X-Api-Key"]);
@@ -191,7 +192,7 @@ public sealed class ConnectorHostBindingRuntimeTests
             return LoopbackServer.WriteAsync(context, 200, "application/json", DefinitionRig.Items(1));
         });
         var policy = new CountingPolicy(allowFirst: 1);
-        var stopped = await engine.ExecuteAsync(PagedRequest(paged.Origin, HeaderCredential(), new CredentialHostGuard(policy, world.TenantId, "HttpApi", "invoke", CredentialRevisionState.Active, CredentialHostPurpose.RunCall)), default);
+        var stopped = await engine.ExecuteAsync(PagedRequest(paged.Origin, HeaderCredential(), new CredentialHostGuard(policy, world.TenantId, "HttpApi", world.Scope("invoke"), CredentialRevisionState.Active, CredentialHostPurpose.RunCall)), default);
         Assert.Equal(DefinitionRunCodes.CredentialHostNotAllowed, stopped.ErrorCode);
         Assert.Equal(2, policy.Asked);
         Assert.Equal(new[] { "localhost:" + paged.Port, "localhost:" + paged.Port }, policy.Hosts);

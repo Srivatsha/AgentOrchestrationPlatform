@@ -62,8 +62,8 @@ public sealed class QueueConsumerOperationsIntegrationTests
     [Fact]
     public async Task ClaimWithinLimit_RacingWorkers_NeverExceedTheLimit()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT LimitRace {Guid.NewGuid():N}");
         var accountId = Guid.NewGuid();
         const int workers = 8;
@@ -100,8 +100,8 @@ public sealed class QueueConsumerOperationsIntegrationTests
     [Fact]
     public async Task ClaimWithinLimit_AtTheBoundary_FreesASlotWhenAnItemIsCompleted()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT LimitBoundary {Guid.NewGuid():N}");
         var accountId = Guid.NewGuid();
         var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Limit Boundary Queue {Guid.NewGuid():N}");
@@ -128,8 +128,8 @@ public sealed class QueueConsumerOperationsIntegrationTests
     [Fact]
     public async Task ClaimWithinLimit_IsPerConsumer()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT LimitPerConsumer {Guid.NewGuid():N}");
         var accountId = Guid.NewGuid();
         var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Limit Per Consumer Queue {Guid.NewGuid():N}");
@@ -150,8 +150,8 @@ public sealed class QueueConsumerOperationsIntegrationTests
     [Fact]
     public async Task ReleaseClaim_ReturnsToNew_WithoutConsumingARetry_AndRefusesAnotherConsumer()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT Release {Guid.NewGuid():N}");
         var accountId = Guid.NewGuid();
         var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Release Queue {Guid.NewGuid():N}");
@@ -179,8 +179,8 @@ public sealed class QueueConsumerOperationsIntegrationTests
     [Fact]
     public async Task ClaimTiedWrites_WithAStaleClaimTime_ChangeNothing()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT StaleClaim {Guid.NewGuid():N}");
         var accountId = Guid.NewGuid();
         var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Stale Claim Queue {Guid.NewGuid():N}");
@@ -218,8 +218,8 @@ public sealed class QueueConsumerOperationsIntegrationTests
     [Fact]
     public async Task ServicePrincipal_NeedsTheConsumePermission_AndUsersStillNeedQueuesManage()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT ServiceAuth {Guid.NewGuid():N}");
         var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Service Auth Queue {Guid.NewGuid():N}");
         await TestSupport.SeedQueueItemAsync(connection, queueId);
@@ -254,10 +254,10 @@ public sealed class QueueConsumerOperationsIntegrationTests
     [Fact]
     public async Task ClaimWithinLimit_ForeignTenantQueue_ClaimsNothing()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
         var ownerTenant = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT LimitOwner {Guid.NewGuid():N}");
-        var otherTenant = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT LimitOther {Guid.NewGuid():N}");
+        var otherTenant = await TestSupport.SeedOtherTenantAsync(connection);
         var queueId = await TestSupport.SeedQueueAsync(connection, ownerTenant, $"Limit Foreign Queue {Guid.NewGuid():N}");
         var itemId = await TestSupport.SeedQueueItemAsync(connection, queueId);
 

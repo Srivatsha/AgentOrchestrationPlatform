@@ -43,13 +43,16 @@ public sealed class RunOperationsStoreFixture : IAsyncLifetime
     /// <summary>The workflow version runs are created under (tenant A).</summary>
     public Guid WorkflowVersionA { get; private set; }
 
+    private IAsyncDisposable _hold = null!;
+
     /// <inheritdoc />
     public async Task InitializeAsync()
     {
+        _hold = await TestSupport.HoldTenantsAsync(withOther: true);
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
-        TenantA = await TestSupport.SeedTenantAsync(connection, $"RunOps Store A {Guid.NewGuid():N}");
-        TenantB = await TestSupport.SeedTenantAsync(connection, $"RunOps Store B {Guid.NewGuid():N}");
+        TenantA = await TestSupport.SeedTenantAsync(connection, "RunOps Store A");
+        TenantB = await TestSupport.SeedOtherTenantAsync(connection);
         ApproverA = await TestSupport.SeedUserAsync(connection, TenantA, "Approver A");
         ViewerA = await TestSupport.SeedUserAsync(connection, TenantA, "Viewer A");
         AdminA = await TestSupport.SeedUserAsync(connection, TenantA, "Admin A");
@@ -69,8 +72,8 @@ public sealed class RunOperationsStoreFixture : IAsyncLifetime
         return await TestSupport.SeedRunHistoryAsync(connection, TenantA, WorkflowVersionA);
     }
 
-    /// <inheritdoc />
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the tenant hold, which purges the runs and tasks these tests made.</summary>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
 }
 
 /// <summary>Real-database tests for the run-operations behaviour of the Approvals store and query.</summary>

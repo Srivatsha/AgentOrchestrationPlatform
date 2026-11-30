@@ -36,16 +36,7 @@ public sealed class ApprovalPagingIntegrationTests : IAsyncLifetime
         var (seed, users) = await MassMembershipSeed.CreateAsync(TestSupport.ConnectionString, "Approver");
         _seed = seed;
         _user = users["Approver"];
-        await using (var grant = new SqlConnection(TestSupport.ConnectionString))
-        {
-            await grant.OpenAsync();
-            await using var grantCommand = grant.CreateCommand();
-            grantCommand.CommandText = "INSERT INTO tenancy.TenantUserRoles (TenantId, UserId, RoleId) SELECT @T, @U, RoleId FROM tenancy.Roles WHERE Name = 'Approver';";
-            grantCommand.Parameters.AddWithValue("@T", _seed.TenantId);
-            grantCommand.Parameters.AddWithValue("@U", _user);
-            await grantCommand.ExecuteNonQueryAsync();
-        }
-
+        // The fixed Test Settings Approver (the seed's member user) already holds the Approver persona; no grant is made.
         var member = _seed.MemberProjectIds[0];
         await AddTasksAsync(member, 100, "Pending", $"user:{_user}", null);
         await AddTasksAsync(member, 50, "Pending", "role:Approver", null);
@@ -60,18 +51,15 @@ public sealed class ApprovalPagingIntegrationTests : IAsyncLifetime
     /// <summary>Removes the tasks, runs, workflows and the seeded tenant data.</summary>
     public async Task DisposeAsync()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = @"
-            DELETE FROM tenancy.TenantUserRoles WHERE TenantId = @T;
-            DELETE FROM hitl.ApprovalTasks WHERE RunId IN (SELECT RunId FROM execution.RunHistory WHERE TenantId = @T);
-            DELETE FROM execution.RunHistory WHERE TenantId = @T;
-            DELETE FROM registry.WorkflowVersions WHERE WorkflowId IN (SELECT WorkflowId FROM registry.WorkflowDefinitions WHERE TenantId = @T);
-            DELETE FROM registry.WorkflowDefinitions WHERE TenantId = @T;";
-        command.Parameters.AddWithValue("@T", _seed.TenantId);
-        await command.ExecuteNonQueryAsync();
-        await _seed.CleanupAsync(new[] { _user });
+        // The seed holds the Test Settings lock until CleanupAsync: it must run even when the purge fails, or every later holder waits for a lock that is never released.
+        try
+        {
+            await LockedTenantPurge.PurgeAsync(_seed.TenantId);
+        }
+        finally
+        {
+            await _seed.CleanupAsync(new[] { _user });
+        }
     }
 
     /// <summary>Pending: page 2 of size 25 is 25 rows of a 150 total, with the scope and the assignee rule applied before the count.</summary>

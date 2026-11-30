@@ -22,8 +22,8 @@ public sealed class QueueAuthorizationIntegrationTests
     [Fact]
     public async Task AddItemAsync_UnauthorizedCaller_RejectedServerSide_AndNoRowIsPersisted()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT AddAuthz {Guid.NewGuid():N}");
         var unauthorizedUserId = await TestSupport.SeedUserAsync(connection, tenantId, "Unauthorized Add Caller");
@@ -48,8 +48,8 @@ public sealed class QueueAuthorizationIntegrationTests
     [Fact]
     public async Task ClaimNextAsync_UnauthorizedCaller_RejectedServerSide_ItemRemainsNew()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT ClaimAuthz {Guid.NewGuid():N}");
         var unauthorizedUserId = await TestSupport.SeedUserAsync(connection, tenantId, "Unauthorized Claim Caller");
@@ -70,12 +70,12 @@ public sealed class QueueAuthorizationIntegrationTests
     [Fact]
     public async Task CompleteAsync_UnauthorizedCaller_RejectedServerSide_ItemRemainsInProgress()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT CompleteAuthz {Guid.NewGuid():N}");
         var authorizedUserId = await TestSupport.SeedUserAsync(connection, tenantId, "Authorized Claimer");
-        var unauthorizedUserId = await TestSupport.SeedUserAsync(connection, tenantId, "Unauthorized Completer");
+        var unauthorizedUserId = await TestSupport.SeedUserAsync(connection, tenantId, "Unauthorized Completer", slot: 1);
         var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Complete Authz Queue {Guid.NewGuid():N}");
         await TestSupport.SeedQueueItemAsync(connection, queueId);
 
@@ -98,12 +98,12 @@ public sealed class QueueAuthorizationIntegrationTests
     [Fact]
     public async Task FailAsync_UnauthorizedCaller_RejectedServerSide_ItemRemainsInProgress()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT FailAuthz {Guid.NewGuid():N}");
         var authorizedUserId = await TestSupport.SeedUserAsync(connection, tenantId, "Authorized Claimer 2");
-        var unauthorizedUserId = await TestSupport.SeedUserAsync(connection, tenantId, "Unauthorized Failer");
+        var unauthorizedUserId = await TestSupport.SeedUserAsync(connection, tenantId, "Unauthorized Failer", slot: 1);
         var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Fail Authz Queue {Guid.NewGuid():N}");
         await TestSupport.SeedQueueItemAsync(connection, queueId);
 

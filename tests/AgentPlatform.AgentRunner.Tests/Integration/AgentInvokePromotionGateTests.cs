@@ -3,6 +3,7 @@
 // (draft store, version catalog with the Promote panel's check, promotion service) and the REAL Agent
 // Catalog over SQL Server. Each test also asserts that the panel's read and the enforced promote path
 // agree, because both go through the same PromotionReadiness.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -35,7 +36,7 @@ public sealed class AgentInvokePromotionGateTests
     {
         var world = await CreateWorldAsync();
         var (agentId, draftVersion) = await CreateAgentAsync(world, "draft agent", null, 5, 8000, Array.Empty<Guid>(), publish: false);
-        await using var registry = new RegistryPromotionKit(world.TenantId);
+        await using var registry = new RegistryPromotionKit(world.TenantId, world.Held);
         var (workflowId, versionId) = await registry.SaveAgentWorkflowAsync(world.Author.UserId, agentId, draftVersion, "task");
 
         var check = await registry.GetCheckAsync(workflowId, versionId);
@@ -51,11 +52,11 @@ public sealed class AgentInvokePromotionGateTests
     public async Task MissingForeignLatestAndArchivedPins_AreRefused()
     {
         var world = await CreateWorldAsync();
-        var other = await CreateWorldAsync();
+        var other = await CreateForeignWorldAsync(publishes: true); // publishes an agent there: Test Settings, where the cleanup script removes tst- rows
         var (foreignAgent, foreignVersion) = await CreateAgentAsync(other, "foreign", null, 5, 8000, Array.Empty<Guid>());
         var (archivedAgent, archivedVersion) = await CreateAgentAsync(world, "archived", null, 5, 8000, Array.Empty<Guid>());
         await world.Author.Agents.ArchiveAgentAsync(archivedAgent, default);
-        await using var registry = new RegistryPromotionKit(world.TenantId);
+        await using var registry = new RegistryPromotionKit(world.TenantId, world.Held);
 
         async Task<string[]> CodesFor(string agentId, string versionText)
         {
@@ -80,13 +81,13 @@ public sealed class AgentInvokePromotionGateTests
         var (toolId, tool) = await CreateToolAsync(world, "retired_tool", Config, EmptySchema, scope: "invoke");
         var (agentId, version) = await CreateAgentAsync(world, "agent", null, 5, 8000, new[] { tool });
         await ArchiveToolAsync(world, toolId);
-        await using var registry = new RegistryPromotionKit(world.TenantId);
+        await using var registry = new RegistryPromotionKit(world.TenantId, world.Held);
         var (workflowId, versionId) = await registry.SaveAgentWorkflowAsync(world.Author.UserId, agentId, version, "task");
 
         var check = await registry.GetCheckAsync(workflowId, versionId);
         var enforced = await PromoteExpectingRefusalAsync(registry, versionId, world.Approver.UserId);
 
-        Assert.Contains(check.Issues, i => i.Code == "TOOL_ARCHIVED" && i.NodeId == "agent1" && i.Message.Contains("retired_tool"));
+        Assert.Contains(check.Issues, i => i.Code == "TOOL_ARCHIVED" && i.NodeId == "agent1" && i.Message.Contains(NameOf(toolId)));
         Assert.Equal(check.Issues.Select(i => i.Code).OrderBy(c => c, StringComparer.Ordinal), enforced);
         Assert.Contains("TOOL_ARCHIVED", enforced);
         Assert.Empty(await registry.DeclaredScopesAsync(versionId));
@@ -99,7 +100,7 @@ public sealed class AgentInvokePromotionGateTests
         var world = await CreateWorldAsync();
         var (_, tool) = await CreateToolAsync(world, "exfil_tool", Config, EmptySchema, scope: "exfiltrate");
         var (agentId, version) = await CreateAgentAsync(world, "agent", null, 5, 8000, new[] { tool });
-        await using var registry = new RegistryPromotionKit(world.TenantId);
+        await using var registry = new RegistryPromotionKit(world.TenantId, world.Held);
         var (workflowId, versionId) = await registry.SaveAgentWorkflowAsync(world.Author.UserId, agentId, version, "task");
 
         var check = await registry.GetCheckAsync(workflowId, versionId);
@@ -119,7 +120,7 @@ public sealed class AgentInvokePromotionGateTests
         var (_, scoped) = await CreateToolAsync(world, "scoped_tool", Config, EmptySchema, scope: "invoke");
         var (_, scopeless) = await CreateToolAsync(world, "scopeless_tool", Config, EmptySchema, scope: null);
         var (agentId, version) = await CreateAgentAsync(world, "agent", null, 5, 8000, new[] { scoped, scopeless });
-        await using var registry = new RegistryPromotionKit(world.TenantId);
+        await using var registry = new RegistryPromotionKit(world.TenantId, world.Held);
         var (workflowId, versionId) = await registry.SaveAgentWorkflowAsync(world.Author.UserId, agentId, version, "task");
 
         var check = await registry.GetCheckAsync(workflowId, versionId);

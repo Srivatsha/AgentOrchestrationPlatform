@@ -144,7 +144,8 @@ public sealed class DashboardDailyTests : IClassFixture<DashboardDailyTests.Gate
     [Fact]
     public async Task Daily_SevenDays_BucketsRunsAndCostAndZeroFills()
     {
-        var tenant = await PersonaTenant.CreateAsync();
+        await using var pair = await TenantPair.AcquireAsync(withOther: false);
+        var tenant = pair.Tenant;
         var (_, version) = await SeedProjectWorkflowAsync(tenant.TenantId, tenant.Users["Admin"]);
         for (var i = 0; i < 2; i++) { await AddRunAsync(tenant.TenantId, version, "Completed", NoonDaysAgo(0)); }
         await AddRunAsync(tenant.TenantId, version, "Failed", NoonDaysAgo(0));
@@ -176,8 +177,9 @@ public sealed class DashboardDailyTests : IClassFixture<DashboardDailyTests.Gate
     [Fact]
     public async Task Daily_ThirtyDays_IncludesOlderDaysAndEmptyTenantIsZeros()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var empty = await PersonaTenant.CreateAsync();
+        await using var pair = await TenantPair.AcquireAsync(withOther: true);
+        var tenant = pair.Tenant;
+        var empty = pair.Other!;
         var (_, version) = await SeedProjectWorkflowAsync(tenant.TenantId, tenant.Users["Admin"]);
         await AddRunAsync(tenant.TenantId, version, "Completed", NoonDaysAgo(20));
         await AddRunAsync(tenant.TenantId, version, "Completed", NoonDaysAgo(30));
@@ -205,8 +207,9 @@ public sealed class DashboardDailyTests : IClassFixture<DashboardDailyTests.Gate
     [Fact]
     public async Task Daily_ProjectFilter_ScopesRunsAndCost_AndOtherTenantIsIsolated()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var other = await PersonaTenant.CreateAsync();
+        await using var pair = await TenantPair.AcquireAsync(withOther: true);
+        var tenant = pair.Tenant;
+        var other = pair.Other!;
         var admin = tenant.Users["Admin"];
         var (projectA, versionA) = await SeedProjectWorkflowAsync(tenant.TenantId, admin);
         var (projectB, versionB) = await SeedProjectWorkflowAsync(tenant.TenantId, admin);
@@ -237,8 +240,9 @@ public sealed class DashboardDailyTests : IClassFixture<DashboardDailyTests.Gate
     [Fact]
     public async Task Daily_UnreachableProject_Is404SameAsUnknown_AndUnfilteredFollowsAccess()
     {
-        var tenant = await PersonaTenant.CreateAsync();
-        var foreign = await PersonaTenant.CreateAsync();
+        await using var pair = await TenantPair.AcquireAsync(withOther: true);
+        var tenant = pair.Tenant;
+        var foreign = pair.Other!;
         var admin = tenant.Users["Admin"];
         var (projectA, versionA) = await SeedProjectWorkflowAsync(tenant.TenantId, admin);
         var (projectB, versionB) = await SeedProjectWorkflowAsync(tenant.TenantId, admin);

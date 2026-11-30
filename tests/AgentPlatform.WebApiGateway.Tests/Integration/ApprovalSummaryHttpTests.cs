@@ -4,7 +4,7 @@
 // (Inbox, Overdue = sla=overdue, Due in 24 h = sla=due24h, Completed = state=resolved&since); the project filter scopes every number; an unreachable, foreign-tenant or missing
 // project id is one identical 404; the week boundary (decided exactly at the window start counts, one second earlier does not, cancelled tasks never do); the average is
 // null with zero items; a different "since" (the user's time zone) changes the window; bad parameters are 400; 401/403 as for the sibling routes.
-// NOTE: like its sibling approvals tests this seeds throwaway tenants through PersonaTenant; it moves to the fixed test tenants with queue step 16.
+// Queue step 16: every test holds the fixed Test Settings tenant (tenant T) and Test Isolation (the other tenant) through HeldTenants, so the whole-tenant counts see only the rows this test seeds; no tenant or user is created. A foreign project id is also tried as Acme Corp's Admin (read-only; nothing is written to Acme).
 // Seed (tenant T, Approver is a member of A and C, not B; all tasks assigned to role:Approver): A has pending overdue, due in 3 h and due in 48 h; C has pending due in 5 h;
 // B has a pending overdue task (hidden); A also holds a task decided at the window start (created 3 h earlier), one decided 1 h after it (created 1 h earlier), one decided
 // one second before it, and one cancelled. A second tenant has its own project.
@@ -24,6 +24,7 @@ namespace AgentPlatform.WebApiGateway.Tests.Integration;
 public sealed class ApprovalSummaryHttpTests : IClassFixture<PrincipalKindHttpTests.PlatformFactory>, IAsyncLifetime
 {
     private readonly WebApplicationFactory<Program> _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _t = null!;
     private PersonaTenant _other = null!;
     private Guid _a;
@@ -39,8 +40,9 @@ public sealed class ApprovalSummaryHttpTests : IClassFixture<PrincipalKindHttpTe
     /// <summary>Seeds the tenants, projects, memberships and tasks described in the header.</summary>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateAsync();
-        _other = await PersonaTenant.CreateAsync();
+        _held = await HeldTenants.AcquireAsync(withOther: true);
+        _t = _held.Tenant;
+        _other = _held.Other!;
         _a = await NewProjectAsync(_t, "A");
         _b = await NewProjectAsync(_t, "B");
         _c = await NewProjectAsync(_t, "C");
@@ -62,8 +64,8 @@ public sealed class ApprovalSummaryHttpTests : IClassFixture<PrincipalKindHttpTe
         await NewTaskAsync(_other, _foreign, slaHours: -1);
     }
 
-    /// <summary>Nothing to clean up (throwaway tenants).</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenants (workflow, run and approval rows are purged and both tenants are reset).</summary>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     /// <summary>All projects: the member's numbers (B and the other tenant add nothing), the average over the two decisions in the window, and each card equals its list.</summary>
     [Fact]
@@ -136,6 +138,15 @@ public sealed class ApprovalSummaryHttpTests : IClassFixture<PrincipalKindHttpTe
         Assert.Equal(JsonDocument.Parse(foreign.Body).RootElement.GetProperty("title").GetString(), JsonDocument.Parse(missing.Body).RootElement.GetProperty("title").GetString());
         Assert.Equal(HttpStatusCode.NotFound, (await GetAsync("Admin", $"/api/v1/approvals?projectId={_foreign}")).Status);
         Assert.Equal(HttpStatusCode.OK, (await GetAsync("Admin", $"/api/v1/approvals/summary?projectId={_b}&since={since}")).Status); // an existing project of the Admin's own tenant is fine
+
+        // Cross-tenant, as Acme Corp's Admin (read-only: nothing is written to Acme): tenant T's project is the same 404 as a missing one.
+        var acme = PersonaTenant.ForUsers(FixedTestData.AcmeCorp, new Dictionary<string, Guid> { ["Admin"] = FixedTestData.Users.AcmeAdmin });
+        using var acmeAdmin = await acme.ClientAsync(_factory, "Admin");
+        using var acmeForeign = await acmeAdmin.GetAsync($"/api/v1/approvals/summary?projectId={_a}&since={since}");
+        using var acmeMissing = await acmeAdmin.GetAsync($"/api/v1/approvals/summary?projectId={Guid.NewGuid()}&since={since}");
+        Assert.Equal(HttpStatusCode.NotFound, acmeForeign.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, acmeMissing.StatusCode);
+        Assert.Equal(JsonDocument.Parse(await acmeForeign.Content.ReadAsStringAsync()).RootElement.GetProperty("title").GetString(), JsonDocument.Parse(await acmeMissing.Content.ReadAsStringAsync()).RootElement.GetProperty("title").GetString());
     }
 
     /// <summary>Bad parameters are 400: a missing, invalid or far-future since; an unknown sla; sla on the completed list; since on the pending list.</summary>

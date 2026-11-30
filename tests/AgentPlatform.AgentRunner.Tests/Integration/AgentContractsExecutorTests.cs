@@ -5,6 +5,7 @@
 // prove what reached it (the submit_result tool, the typed input, nothing at all when the input was invalid). Covers: the envelope exposed as node output, repair then
 // success, repair then Validation failure with no retry, needs_review as a successful step, status failed, caps counting, input validation before any model call,
 // schema-less backward compatibility, artifact reference checks, reserved tool name, and that a result is never logged.
+// Queue step 16: runs in the fixed Test Main tenant (AgentInvokeTestSupport.CreateWorldAsync) as its fixed Maker and Checker; every name it creates carries the tst- prefix.
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -54,9 +55,9 @@ public sealed class AgentContractsExecutorTests
     }
 
     /// <summary>Builds the real composition with the scripted model and recording tool doubles.</summary>
-    private static async Task<Rig> BuildAsync(ScriptedContractProvider llm, Dictionary<string, string?>? settings = null)
+    private static async Task<Rig> BuildAsync(ScriptedContractProvider llm, Dictionary<string, string?>? settings = null, World? existingWorld = null)
     {
-        var world = await CreateWorldAsync();
+        var world = existingWorld ?? await CreateWorldAsync();
         var registry = new RecordingConnectorRegistry();
         var logs = new CollectingLoggerProvider();
         var configuration = new ConfigurationBuilder()
@@ -337,10 +338,12 @@ public sealed class AgentContractsExecutorTests
     [Fact]
     public async Task SubmitResult_CountsTowardTheToolCallCaps()
     {
+        var toolName = string.Empty; // the unique name of the lookup tool, known once the tool exists
         await using var rig = await BuildAsync(new ScriptedContractProvider((request, _) => request.Messages.Any(m => m.Role == "tool")
             ? Submit(ApContractFixtures.Envelope(ApContractFixtures.ExtractorResultValid))
-            : Call("lookup_items", "{\"q\":\"x\"}")));
-        var (_, tool) = await CreateToolAsync(rig.World, "lookup_items", GetConfig, QuerySchema);
+            : Call(toolName, "{\"q\":\"x\"}")));
+        var (toolId, tool) = await CreateToolAsync(rig.World, "lookup_items", GetConfig, QuerySchema);
+        toolName = NameOf(toolId);
         var tight = await CreateAgentAsync(rig.World, "Look up then answer.", null, 4, 8000, new[] { tool }, caps: new AgentToolCallLimits(1, 1), inputSchemaJson: ApContractFixtures.ExtractorInput, outputSchemaJson: ApContractFixtures.ExtractorOutput);
         var runId = await SeedRunAsync(rig.World.TenantId);
 
@@ -359,7 +362,7 @@ public sealed class AgentContractsExecutorTests
         Assert.Equal(NodeExecutionStatus.Succeeded, ok.Status);
         var okOutput = OutputOf(ok);
         Assert.Equal(1, okOutput.GetProperty("toolCallCount").GetInt32());
-        Assert.Equal("lookup_items", okOutput.GetProperty("toolCalls")[0].GetProperty("toolName").GetString());
+        Assert.Equal(toolName, okOutput.GetProperty("toolCalls")[0].GetProperty("toolName").GetString());
     }
 
     /// <summary>
@@ -369,8 +372,26 @@ public sealed class AgentContractsExecutorTests
     [Fact]
     public async Task ReservedToolName_IsRefusedForAnAgentWithAnOutputSchema()
     {
-        await using var rig = await BuildAsync(new ScriptedContractProvider(Say("x")));
-        var (_, savedTool) = await CreateToolAsync(rig.World, "submit_result", GetConfig, QuerySchema);
+        // Tool names are unique per tenant and a published tool cannot be deleted, so the literal reserved name is taken only while the version is saved and published, by
+        // renaming a tst- tool row (the tool row is not immutable; the version keeps the name it was saved under, and the cleanup script finds the tool by its tst- name), in Test
+        // Isolation under its lock so that no other process can hold the same name at the same time.
+        await using var isolation = await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestIsolation);
+        await using var rig = await BuildAsync(new ScriptedContractProvider(Say("x")), existingWorld: await CreateLockedWorldAsync(isolation));
+        var toolId = await rig.World.Author.Tools.CreateToolAsync(new AgentPlatform.AgentCatalog.Application.Models.CreateToolRequest(null, rig.World.ToolName("submit_result"), "A tool with the reserved name."), default);
+        Guid savedTool;
+        await DefinitionRig.ExecAsync("UPDATE agents.Tools SET Name = N'submit_result' WHERE ToolId = @T", ("@T", toolId));
+        try
+        {
+            savedTool = await rig.World.Author.Tools.SaveDraftVersionAsync(
+                toolId, new AgentPlatform.AgentCatalog.Application.Models.ToolDraft("HttpApi", GetConfig, QuerySchema, AgentPlatform.AgentCatalog.Domain.Enums.ToolSideEffect.ReadOnly, "HttpApi", "invoke"), default);
+            var rowVersion = (await rig.World.Approver.ToolReader.GetVersionsAsync(rig.World.TenantId, new[] { savedTool }, default)).Single().RowVersion;
+            await rig.World.Approver.Tools.PublishToolVersionAsync(savedTool, rowVersion);
+        }
+        finally
+        {
+            await DefinitionRig.ExecAsync("UPDATE agents.Tools SET Name = @N WHERE ToolId = @T", ("@N", rig.World.ToolName("submit_result")), ("@T", toolId));
+        }
+
         var refusedAtSave = await Assert.ThrowsAsync<AgentPlatform.AgentCatalog.Domain.Exceptions.AgentCatalogValidationException>(
             () => CreateAgentAsync(rig.World, "x", null, 4, 8000, new[] { savedTool }, outputSchemaJson: ApContractFixtures.ExtractorOutput));
         Assert.Equal("TOOL_NAME_RESERVED", refusedAtSave.Code);

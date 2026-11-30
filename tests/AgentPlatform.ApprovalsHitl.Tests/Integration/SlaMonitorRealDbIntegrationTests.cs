@@ -42,13 +42,16 @@ public sealed class SlaMonitorRealDbIntegrationFixture : IAsyncLifetime
     /// <summary>A real user holding the Admin persona (personas.manage, the escalation recipient) in <see cref="TenantId"/>.</summary>
     public Guid ManagerUserId { get; private set; }
 
+    private IAsyncDisposable _hold = null!;
+
     /// <inheritdoc />
     public async Task InitializeAsync()
     {
+        _hold = await TestSupport.HoldTenantsAsync();
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
 
-        TenantId = await TestSupport.SeedTenantAsync(connection, $"ApprovalsHitl IT SlaMonitor {Guid.NewGuid():N}");
+        TenantId = await TestSupport.SeedTenantAsync(connection, "SlaMonitor");
         var workflowVersionId = await TestSupport.SeedWorkflowVersionAsync(connection, TenantId, $"ApprovalsHitl IT SlaWorkflow {Guid.NewGuid():N}");
         RunId = await TestSupport.SeedRunHistoryAsync(connection, TenantId, workflowVersionId);
 
@@ -56,8 +59,8 @@ public sealed class SlaMonitorRealDbIntegrationFixture : IAsyncLifetime
         await TestSupport.GrantRoleAsync(connection, TenantId, ManagerUserId, "Admin");
     }
 
-    /// <inheritdoc />
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the tenant hold, which purges the runs, tasks and escalations these tests made.</summary>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
 }
 
 /// <summary>Real-database tests for the SLA monitor sweep and its tenant-free RunHistory read.</summary>

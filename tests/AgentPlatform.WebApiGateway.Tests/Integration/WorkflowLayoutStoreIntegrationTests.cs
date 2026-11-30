@@ -96,7 +96,7 @@ public sealed class WorkflowLayoutStoreIntegrationTests : IAsyncLifetime
     public async Task OtherTenant_CannotReadOrWrite()
     {
         var (tenantA, userA) = await TestSupport.CreateTestTenantAsync();
-        var (tenantB, userB) = await TestSupport.CreateTestTenantAsync();
+        var (tenantB, userB) = await TestSupport.CreateOtherTenantAsync();
         var workflowA = await CreateWorkflowAsync(tenantA, userA);
 
         await TestSupport.RunAsTenantAsync(_root, tenantA, async scoped =>

@@ -15,8 +15,18 @@ using AgentPlatform.AssetsService.Infrastructure.Persistence;
 using Xunit;
 
 /// <summary>EfAssetManagementReader list behaviour against the real database.</summary>
-public sealed class AssetManagementReaderIntegrationTests
+public sealed class AssetManagementReaderIntegrationTests : IAsyncLifetime
 {
+    private TestTenantHold _hold = null!;
+
+    /// <summary>Takes the exclusive hold on the Test Settings tenant and the Test Isolation tenant (the other tenant) for this test (strips persona grants, purges leftovers).</summary>
+    /// <returns>A task that completes when the locks are held.</returns>
+    public async Task InitializeAsync() => _hold = await TestTenantHold.AcquireAsync(withOther: true);
+
+    /// <summary>Releases the hold: purges the workflow, run, approval and asset rows this test made and lets the lock reset restore the fixed state.</summary>
+    /// <returns>A task that completes when the locks are released.</returns>
+    public async Task DisposeAsync() => await _hold.DisposeAsync();
+
     private static EfAssetManagementReader BuildReader(Guid tenantId) => new(TestSupport.BuildTenantScopedContext(tenantId));
 
     /// <summary>Seeds a tenant, a user and a project; returns the open connection and ids.</summary>
@@ -124,7 +134,7 @@ public sealed class AssetManagementReaderIntegrationTests
     {
         var (connection, tenantId, _, projectId) = await SeedAsync("Isolation");
         await using var conn = connection;
-        var otherTenantId = await TestSupport.SeedTenantAsync(connection, $"AssetsService IT reader other {Guid.NewGuid():N}");
+        var otherTenantId = await TestSupport.SeedOtherTenantAsync(connection);
         await TestSupport.SeedTextAssetAsync(connection, tenantId, projectId, "Mine", "x");
         await TestSupport.SeedCredentialAssetAsync(connection, tenantId, null, "MyCred", "Database", "s");
 

@@ -33,7 +33,7 @@ public sealed class RelationalQueryTestSchemaTests
     /// <remarks>Steps: (1) create the user; (2) add to roles; (3) run the body; (4) always drop memberships and the user.</remarks>
     private static async Task WithUserAsync(string[] roles, Func<string, Task> body)
     {
-        var user = "t_qt_" + Guid.NewGuid().ToString("N")[..12];
+        var user = FixedTestData.UniqueName("t_qt");
         await ExecAsync($"CREATE USER [{user}] WITHOUT LOGIN;");
         try
         {
@@ -199,7 +199,7 @@ public sealed class RelationalQueryTestSchemaTests
     public async Task CompositeForeignKey_RefusesAPayloadOfAnotherTenant()
     {
         var w = await NewWorldAsync();
-        var other = await CreateTenantAsync();
+        var other = await OtherTenantAsync();
         var c = await NewConnectionWithPairAsync(w, null, null);
         var job = await InsertJobAsync(w, c, "QueryTest");
         var testJob = await InsertJobAsync(w, await NewConnectionWithPairAsync(w, null, null), "Test");

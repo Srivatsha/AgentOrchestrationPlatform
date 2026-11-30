@@ -23,7 +23,7 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectionWizardSuppor
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Draft and published tools over a SQL Server wizard connection.</summary>
-public sealed class RelationalDraftToolTests
+public sealed class RelationalDraftToolTests : SettingsTenantTests
 {
     private static ConnectionDraftToolService ServiceFor(Actor toolActor, Guid tenantId, Guid userId) =>
         new(new SqlConnectionStore(ConnectionString), new SqlConnectorDefinitionStore(ConnectionString), toolActor.Tools,
@@ -32,12 +32,12 @@ public sealed class RelationalDraftToolTests
     private static async Task<(Guid TenantId, RelActor Maker, RelActor Checker, WizardSaveResult Saved)> ApprovedSqlServerAsync()
     {
         await ConnectorFrameworkSupport.EnsureDefinitionOperationAsync();
-        var (tenant, maker, checker) = await RelationalWizardSupport.NewTenantAsync();
+        var (tenant, maker, checker) = await RelationalWizardSupport.NewTenantAsync(HeldTenant);
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var job = await maker.Relational.RequestJobAsync(saved.ConnectionId, "discover", default);
         await RelationalWizardSupport.CompleteIntrospectionAsync(job.JobId);
         await maker.Wizard.SaveDraftAsync(
-            RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "tools-" + Guid.NewGuid().ToString("N")[..6], selection: new RelationalDiscoverySelection(job.JobId, new[] { "read_orders", "read_vendors" })), default);
+            RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("tools"), selection: new RelationalDiscoverySelection(job.JobId, new[] { "read_orders", "read_vendors" })), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
         await checker.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default);
@@ -67,7 +67,7 @@ public sealed class RelationalDraftToolTests
         Assert.Equal(new[] { "columns", "filters", "limit", "offset", "orderBy" }, properties.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal(new[] { "OrderId", "Supplier" }, properties.GetProperty("columns").GetProperty("items").GetProperty("enum").EnumerateArray().Select(e => e.GetString()!).ToArray());
 
-        var checkerTools = ActAs(tenant, await CreateUserAsync(), ConnectionWizardSupport.CheckerCodes, engines: engines);
+        var checkerTools = ActAs(tenant, UserFor(tenant, 6), ConnectionWizardSupport.CheckerCodes, engines: engines);
         await checkerTools.Tools.PublishVersionAsync(version.ToolVersionId, version.RowVersion, default);
         Assert.Equal("Published", (await checkerTools.ToolReader.GetVersionsAsync(tenant, new[] { version.ToolVersionId }, default)).Single().Status.ToString());
     }
@@ -83,7 +83,7 @@ public sealed class RelationalDraftToolTests
             () => ServiceFor(makerTools, tenant, maker.UserId).GenerateAsync(saved.ConnectionId, new DraftToolsRequest(null, new[] { "read_orders" }), default));
 
         Assert.Equal("DEFINITION_INVALID", refused.Code);
-        Assert.Equal(0, long.Parse(await TextAsync("SELECT COUNT(*) FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE t.TenantId = @T;", ("@T", tenant)) ?? "-1"));
+        Assert.Equal(0, long.Parse(await TextAsync("SELECT COUNT(*) FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE t.TenantId = @T AND tv.ConnectionId = @C;", ("@T", tenant), ("@C", saved.ConnectionId)) ?? "-1"));
     }
 
     /// <summary>A tool over a Relational operation takes no fixed parameters (the engine binds only the model's arguments against the declaration): FIXED_PARAMETERS_INVALID.</summary>
@@ -92,7 +92,7 @@ public sealed class RelationalDraftToolTests
     {
         var (tenant, maker, _, saved) = await ApprovedSqlServerAsync();
         var makerTools = ActAs(tenant, maker.UserId, ConnectionWizardSupport.MakerCodes, engines: new FixedEngines(true));
-        var toolId = await makerTools.Tools.CreateToolAsync(new CreateToolRequest(null, "fixed_" + Guid.NewGuid().ToString("N")[..8], "d"), default);
+        var toolId = await makerTools.Tools.CreateToolAsync(new CreateToolRequest(null, FixedTestData.UniqueName("fixed"), "d"), default);
         var published = (await new SqlConnectionStore(ConnectionString).FindAsync(tenant, saved.ConnectionId, default))!;
         var definition = await new SqlConnectorDefinitionStore(ConnectionString).FindAsync(tenant, published.Connection.DefinitionId, default);
         var pin = new DefinitionPin(definition!.Definition.LatestPublishedVersionId!.Value, saved.ConnectionId, "read_orders", null, "{\"x\":1}");

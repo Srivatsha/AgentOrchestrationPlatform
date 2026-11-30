@@ -52,7 +52,7 @@ public sealed class RunFailureReplayTests : IClassFixture<CancellationHostFixtur
         Guid ver;
         await using (var connection = await SqlTestSupport.OpenConnectionAsync())
         {
-            (_, ver) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), start, nodes, edges);
+            (_, ver) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), start, nodes, edges, rows: _fx.Rows);
         }
 
         var runId = Guid.NewGuid();

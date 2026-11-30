@@ -3,8 +3,7 @@
 // real SQL database (no doubles). Proves, for the Inbox and Team counts: each equals the total of the matching list (same filters), a task
 // of a project the caller cannot reach and another tenant's task are never counted, an Admin counts the tenant's tasks only, a
 // persona without approvals.resolve gets 403, a service principal gets 403 and no token gets 401. The project link count is proven in
-// ProjectConnectionLinksHttpTests (it needs that class's link seed). NOTE: like its sibling approvals tests this seeds throwaway
-// tenants through PersonaTenant; it moves to the fixed test tenants with queue step 16.
+// ProjectConnectionLinksHttpTests (it needs that class's link seed). Queue step 16: every test holds the fixed Test Settings tenant (tenant T) and Test Isolation (the other tenant) through HeldTenants, so the whole-tenant counts see only the rows this test seeds; no tenant or user is created. A foreign project id is also tried as Acme Corp's Admin (read-only; nothing is written to Acme).
 // Seed: tenant T has project A (Approver and Author are members) and project B (nobody is). Pending tasks: role:Approver in A (mine),
 // user:<Author> in A (team only), role:Approver in B (hidden). A second tenant has its own project with a role:Approver task.
 
@@ -23,6 +22,7 @@ namespace AgentPlatform.WebApiGateway.Tests.Integration;
 public sealed class ApprovalCountsHttpTests : IClassFixture<PrincipalKindHttpTests.PlatformFactory>, IAsyncLifetime
 {
     private readonly WebApplicationFactory<Program> _factory;
+    private HeldTenants _held = null!;
     private PersonaTenant _t = null!;
     private PersonaTenant _other = null!;
 
@@ -33,8 +33,9 @@ public sealed class ApprovalCountsHttpTests : IClassFixture<PrincipalKindHttpTes
     /// <summary>Seeds both tenants, the projects, the memberships and the pending tasks.</summary>
     public async Task InitializeAsync()
     {
-        _t = await PersonaTenant.CreateAsync();
-        _other = await PersonaTenant.CreateAsync();
+        _held = await HeldTenants.AcquireAsync(withOther: true);
+        _t = _held.Tenant;
+        _other = _held.Other!;
         var projectA = await NewProjectAsync(_t, "A");
         var projectB = await NewProjectAsync(_t, "B");
         var otherProject = await NewProjectAsync(_other, "O");
@@ -47,8 +48,8 @@ public sealed class ApprovalCountsHttpTests : IClassFixture<PrincipalKindHttpTes
         await NewTaskAsync(_other, otherProject, "role:Approver");
     }
 
-    /// <summary>Nothing to clean up (throwaway tenants).</summary>
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>Releases the held tenants (workflow, run and approval rows are purged and both tenants are reset).</summary>
+    public async Task DisposeAsync() => await _held.DisposeAsync();
 
     /// <summary>A project member counts only what she can decide (1) and sees in Team (2); the hidden project and the other tenant add nothing; each count equals its list total.</summary>
     [Fact]

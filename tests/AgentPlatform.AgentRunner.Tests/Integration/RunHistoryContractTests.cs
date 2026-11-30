@@ -32,7 +32,7 @@ public sealed class RunHistoryContractTests : IClassFixture<ControlFlowHostFixtu
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
         var (_, version) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), "ok",
             new[] { N("ok", "test.echo"), N("bad", "test.fail"), N("end", "terminal") },
-            new[] { E("ok", "bad"), E("bad", "end", "OnFailure") });
+            new[] { E("ok", "bad"), E("bad", "end", "OnFailure") }, rows: _fx.Rows);
         var runId = Guid.NewGuid();
 
         await _fx.Host.RunAsync(runId, version, "{}", TimeSpan.FromSeconds(60));
@@ -66,7 +66,7 @@ public sealed class RunHistoryContractTests : IClassFixture<ControlFlowHostFixtu
         await using var connection = await SqlTestSupport.OpenConnectionAsync();
         var (_, version) = await SeedWorkflowAsync(connection, _fx.TenantId, Guid.NewGuid(), "first",
             new[] { N("first", "test.echo"), N("second", "test.echo"), N("end", "terminal") },
-            new[] { E("first", "second"), E("second", "end") });
+            new[] { E("first", "second"), E("second", "end") }, rows: _fx.Rows);
         var runId = Guid.NewGuid();
 
         await _fx.Host.RunAsync(runId, version, "{}", TimeSpan.FromSeconds(60));

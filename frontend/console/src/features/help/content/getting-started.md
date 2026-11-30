@@ -25,6 +25,7 @@ These are the personas a new tenant starts with. Your tenant may have changed th
 - **Project Owner:** everything except assigning and revoking personas, and archiving or unarchiving tools (only an Admin can do that).
 - **Author:** view and start runs, cancel runs, build workflows in Workflow Studio, and manage queues and assets. An Author cannot promote a workflow or decide an approval.
 - **Approver:** view runs and workflows, decide approvals, promote workflows, and approve connections (view only otherwise).
+- **Operator:** run and watch workflows without building them: view workflows and runs (including each step's details), start and re-run runs, cancel runs, and manage queues. An Operator cannot build or promote workflows, decide approvals, manage connections, assets, users or personas.
 - **Viewer:** view runs and workflows, and nothing more.
 
 If a whole page has nothing you are allowed to do, it says so with a short read-only note. If a link you expect is missing from the left navigation, you do not hold the permission it needs. The [glossary](/help/glossary) lists every permission.

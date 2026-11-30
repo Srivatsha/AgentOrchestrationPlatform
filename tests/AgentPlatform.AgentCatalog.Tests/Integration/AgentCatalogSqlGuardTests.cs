@@ -23,17 +23,19 @@ public sealed class AgentCatalogSqlGuardTests
     /// <summary>The rows a guard test needs: a tenant, two users and an agent in that tenant.</summary>
     private sealed record Seed(Guid TenantId, Guid UserId, Guid OtherUserId, Guid AgentId);
 
-    /// <summary>Creates a tenant, two users and one agent owned by the first user.</summary>
+    /// <summary>Takes the fixed Test Main tenant (or Acme Corp), two fixed users and creates one agent owned by the first user (removed by id when the test process ends).</summary>
+    /// <param name="foreign">True to seed in Acme Corp, so a published row the test needs can live in Test Main (whose "tst-" rows the cleanup script removes) while Acme keeps only drafts.</param>
     /// <returns>The ids of what was created.</returns>
-    private static async Task<Seed> SeedAsync()
+    private static async Task<Seed> SeedAsync(bool foreign = false)
     {
-        var tenantId = await CreateTenantAsync();
-        var user = await CreateUserAsync();
-        var other = await CreateUserAsync();
+        var tenantId = foreign ? await OtherTenantAsync() : await MainTenantAsync();
+        var user = FixedUser(0);
+        var other = FixedUser(1);
         var agentId = Guid.NewGuid();
         await ExecAsync(
-            "INSERT INTO agents.Agents (AgentId, TenantId, Name, OwnerUserId) VALUES (@A, @T, 'sql-guard', @U);",
-            ("@A", agentId), ("@T", tenantId), ("@U", user));
+            "INSERT INTO agents.Agents (AgentId, TenantId, Name, OwnerUserId) VALUES (@A, @T, @N, @U);",
+            ("@A", agentId), ("@T", tenantId), ("@N", FixedTestData.UniqueName("sql-guard")), ("@U", user));
+        TrackAgent(agentId);
         return new Seed(tenantId, user, other, agentId);
     }
 
@@ -56,6 +58,7 @@ public sealed class AgentCatalogSqlGuardTests
         var toolId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         await ExecAsync("INSERT INTO agents.Tools (ToolId, TenantId, Name, Description) VALUES (@Id, @T, @N, 'd');", ("@Id", toolId), ("@T", tenantId), ("@N", UniqueToolName()));
+        TrackTool(toolId);
         await ExecAsync(
             @"INSERT INTO agents.ToolVersions (ToolVersionId, ToolId, VersionNumber, Status, ConnectorType, OperationConfigJson, InputSchemaJson, SideEffect,
                                                CredentialTargetType, CredentialScopeName, AuthoredBy)
@@ -231,8 +234,8 @@ public sealed class AgentCatalogSqlGuardTests
     [Fact]
     public async Task CrossTenantToolLink_IsRefused()
     {
-        var seed = await SeedAsync();
-        var otherTenant = await CreateTenantAsync();
+        var seed = await SeedAsync(foreign: true);
+        var otherTenant = await MainTenantAsync();
         var foreignTool = await InsertToolVersionAsync(otherTenant, seed.UserId);
         var draft = await InsertAgentVersionAsync(seed);
 
@@ -248,6 +251,7 @@ public sealed class AgentCatalogSqlGuardTests
         var seed = await SeedAsync();
         var toolId = Guid.NewGuid();
         await ExecAsync("INSERT INTO agents.Tools (ToolId, TenantId, Name, Description) VALUES (@Id, @T, @N, 'd');", ("@Id", toolId), ("@T", seed.TenantId), ("@N", UniqueToolName()));
+        TrackTool(toolId);
         const string insert = @"INSERT INTO agents.ToolVersions (ToolVersionId, ToolId, VersionNumber, Status, ConnectorType, OperationConfigJson, InputSchemaJson, SideEffect, CredentialTargetType, CredentialScopeName, AuthoredBy)
                                 VALUES (NEWID(), @Id, @N, 'Draft', @C, @O, '{}', 'ReadOnly', @CT, @CS, @U);";
 
@@ -272,6 +276,7 @@ public sealed class AgentCatalogSqlGuardTests
         var seed = await SeedAsync();
         var toolId = Guid.NewGuid();
         await ExecAsync("INSERT INTO agents.Tools (ToolId, TenantId, Name, Description) VALUES (@Id, @T, @N, 'd');", ("@Id", toolId), ("@T", seed.TenantId), ("@N", UniqueToolName()));
+        TrackTool(toolId);
 
         var agent = await FailsAsync(
             @"INSERT INTO agents.AgentVersions (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, MaxIterations, MaxContextTokens, AuthoredBy, PublishedBy, PublishedAt)

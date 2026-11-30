@@ -22,8 +22,8 @@ public sealed class ProjectArchiveIntegrationTests
     [Fact]
     public async Task TryArchiveAsync_ActiveProjectInTenant_TransitionsToArchived_AndWorkflowReferenceSurvivesUntouched()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT Archive {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Archive Test User");
@@ -58,8 +58,8 @@ public sealed class ProjectArchiveIntegrationTests
     [Fact]
     public async Task TryArchiveAsync_CalledTwice_IsIdempotent_SecondCallReportsAlreadyArchived()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT ArchiveTwice {Guid.NewGuid():N}");
         var userId = await TestSupport.SeedUserAsync(connection, tenantId, "Archive Twice User");
@@ -79,14 +79,14 @@ public sealed class ProjectArchiveIntegrationTests
     [Fact]
     public async Task TryArchiveAsync_AnotherTenantsRealProjectId_ReportsNotFound()
     {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
+        await using var rows = await TestSupport.OpenRowsAsync();
+        var connection = rows.Connection;
 
         var tenantAId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT ArchiveCrossA {Guid.NewGuid():N}");
         var userAId = await TestSupport.SeedUserAsync(connection, tenantAId, "Archive Cross A User");
         var projectOwnedByA = await TestSupport.SeedProjectAsync(connection, tenantAId, userAId, $"Cross Tenant Target {Guid.NewGuid():N}");
 
-        var tenantBId = await TestSupport.SeedTenantAsync(connection, $"ProjectsService IT ArchiveCrossB {Guid.NewGuid():N}");
+        var tenantBId = await TestSupport.SeedOtherTenantAsync(connection);
 
         await using var dbAsTenantB = TestSupport.BuildTenantScopedContext(tenantBId);
         var storeAsTenantB = new EfProjectStore(dbAsTenantB);

@@ -16,7 +16,7 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ProjectLinkTestSupport
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>The project link notes on the connection submission view.</summary>
-public sealed class ProjectLinkApprovalNotesTests
+public sealed class ProjectLinkApprovalNotesTests : SettingsTenantTests
 {
     private static async Task<Guid> ActivateConnectionAsync(WizardActor maker, WizardActor checker, string scope)
     {
@@ -47,9 +47,9 @@ public sealed class ProjectLinkApprovalNotesTests
         Links = new SqlProjectConnectionLinkStore(ConnectionString);
         try
         {
-            var (tenant, maker, checker) = await NewTenantAsync();
-            var current = "cur" + Guid.NewGuid().ToString("N")[..8];
-            var next = "nxt" + Guid.NewGuid().ToString("N")[..8];
+            var (tenant, maker, checker) = await NewTenantAsync(HeldTenant);
+            var current = FixedTestData.UniqueName("cur");
+            var next = FixedTestData.UniqueName("nxt");
             await ExecAsync("INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'HttpApi', @A), (N'HttpApi', @B);", ("@A", current), ("@B", next));
             var connection = await ActivateConnectionAsync(maker, checker, current);
             var asset = await NewCredentialAssetAsync(tenant, null, "HttpApi", current);
@@ -86,11 +86,11 @@ public sealed class ProjectLinkApprovalNotesTests
     [Fact]
     public async Task ASubmittedProjectLogin_IsNamedOnTheCredentialLine()
     {
-        var (maker, checker) = await BrowserWizardSupport.NewTenantAsync();
+        var (maker, checker) = await BrowserWizardSupport.NewTenantAsync(HeldTenant);
         var project = await CreateProjectAsync(maker.TenantId, maker.UserId);
         var projectName = await TextAsync("SELECT Name FROM projects.Projects WHERE ProjectId = @P;", ("@P", project));
-        var scope = "pl" + Guid.NewGuid().ToString("N")[..8];
-        var plain = "pf" + Guid.NewGuid().ToString("N")[..8];
+        var scope = FixedTestData.UniqueName("pl");
+        var plain = FixedTestData.UniqueName("pf");
         await ExecAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@T, N'Browser', @S, @U, @P);", ("@T", maker.TenantId), ("@S", scope), ("@U", maker.UserId), ("@P", project));
         await ExecAsync("INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'Browser', @A);", ("@A", plain));
         var withLinks = new ConnectionApprovalService(

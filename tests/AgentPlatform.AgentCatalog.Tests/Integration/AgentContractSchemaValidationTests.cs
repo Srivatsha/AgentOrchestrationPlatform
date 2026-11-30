@@ -21,10 +21,10 @@ public sealed class AgentContractSchemaValidationTests
     /// <summary>Creates the rig.</summary>
     private static async Task<Rig> BuildAsync()
     {
-        var tenantId = await CreateTenantAsync();
-        var author = ActAs(tenantId, await CreateUserAsync(), AuthorCodes);
-        var approver = ActAs(tenantId, await CreateUserAsync(), ApproverCodes);
-        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "contract " + Guid.NewGuid().ToString("N")[..8], null), default);
+        var tenantId = await MainTenantAsync();
+        var author = ActAs(tenantId, UserFor(tenantId, 0), AuthorCodes);
+        var approver = ActAs(tenantId, UserFor(tenantId, 1), ApproverCodes);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("contract"), null), default);
         return new Rig(tenantId, author, approver, agentId);
     }
 
