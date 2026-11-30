@@ -110,4 +110,6 @@ Environment items (not gaps): vault logins for `mailbox/greenmail-intake` and `b
 | G14 | queue.read_items filters only by status, batch and time, not by field values | A duplicate check needs a For Each with nested decisions | A field filter (for example vendor and amount) on queue.read_items |
 | G15 | The DemoLab connection exposes only PO and goods receipt headers, not PO lines, receipt lines, vendors or invoices | Three-way match not possible | A new approved connection revision exposing those tables (Discover, tools, second-person approval) |
 
+| G16 | No calculation step, and a decision compares a field only to a fixed value (ExpectedValue is not bindable), so price variance and short quantity cannot be computed in the graph | Bounds precomputed in the CSV and queue item content; tool queries with low/high filters | A Calculate step (arithmetic and comparisons over bindings), or a Decision that compares two bindings |
+| G17 | Partial receipts cannot be summed across several goods receipt lines | The quantity check approximates with one line | An aggregate (sum, count) option on a read tool step or the Calculate step |
 Environment: the demo portal grid is empty for supplier1 (no invoices dropped); `scripts\demo-lab-portal-drop.ps1` loads them.
