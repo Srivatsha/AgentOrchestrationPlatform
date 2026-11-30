@@ -9,6 +9,11 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-30: Calculate step merged (21d20a9b; no migration)
+- Calculate step and two-value Decisions with the shared Expressions engine (C# and TypeScript, 731 shared vectors). Security Approved after two cycles; QA read-only verification pass Approved (Q8 timing bounds noted for widening later).
+- Merge runs on OwnerTest: AgentRunner 1418/1422 (ConnectionTestAndPurgeTests collide with the side-port Runner, as before), Expressions 965, WorkflowRegistry 342/348 then the failing classes 21/21 alone, IdentityAccess 76 (guard test included), WebApiGateway 1533/1537 (node-type count updated to 20; PagingHttpTests are SQL timeouts on the oversized database, an exempt 16c class); Console build clean, vitest 3922/3922.
+- Follow-ups: describe-it assistant, agent Calculate capability (17a/17b), Studio chat prompt wording, BindingResolver per-reference parsing (scale quick fixes), TS wall-clock test bounds.
+
 ## 2026-11-30: Fixed test data and Operator persona merged (c2a710ef; queue step 16; migration 0080)
 - Operator persona; fixed tenants, users and service accounts with `FixedTestData`, `TestTenantHold`, the app lock and the sweep; guard test with a shrinking exemption list; the cleanup script `tst-` pass. Ten suites moved to the fixed data, more than the re-scope asked because AgentCatalog and the world files were already done.
 - Review: Security Approved; QA Needs Revision, one revision cycle, then a read-only QA verification pass Approved (it also confirmed the cleanup cannot touch AgentPlatformDev, Dev Tenant, Acme or the fixed data). At merge the coordinator added one line so seed and fixed users are never deleted, and the merge run found Test Main's 50-run quota exhausted by Gateway-started runs; fixed with a 100000 Test Main quota and per-class run cancellation (5b71e18e).
