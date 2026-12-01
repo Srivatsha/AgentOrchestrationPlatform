@@ -35,7 +35,7 @@ public sealed class AsyncNLogConfigTests
     /// <summary>Finds a host's nlog.config in the source tree.</summary>
     /// <param name="hostFolder">Folder under src.</param>
     /// <returns>The absolute path.</returns>
-    private static string ConfigPath(string hostFolder)
+    internal static string ConfigPath(string hostFolder)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
@@ -137,7 +137,7 @@ public sealed class AsyncNLogConfigTests
     }
 
     /// <summary>Counts delivered events and takes a fixed time per event, like a slow disk.</summary>
-    private sealed class SlowCountingTarget : TargetWithLayout
+    internal sealed class SlowCountingTarget : TargetWithLayout
     {
         private long _count;
 
@@ -146,6 +146,11 @@ public sealed class AsyncNLogConfigTests
 
         /// <summary>Records one event after a short busy wait.</summary>
         /// <param name="logEvent">The event.</param>
+        /// <remarks>
+        /// Steps:
+        /// 1. Busy-wait 0.1 ms, so the target is far slower than a tight logging loop (a slow disk).
+        /// 2. Increment the delivered counter atomically.
+        /// </remarks>
         protected override void Write(LogEventInfo logEvent)
         {
             var sw = Stopwatch.StartNew();
@@ -160,7 +165,13 @@ public sealed class AsyncNLogConfigTests
     /// <summary>Loads the real config into a private factory, with every inner File target replaced by a slow counting target.</summary>
     /// <param name="hostFolder">Host folder under src.</param>
     /// <returns>The factory and the counters by wrapper name.</returns>
-    private static (LogFactory Factory, Dictionary<string, SlowCountingTarget> Counters) Load(string hostFolder)
+    /// <remarks>
+    /// Steps:
+    /// 1. Load the host's real nlog.config into a new private LogFactory (no global state touched).
+    /// 2. For every AsyncTargetWrapper, replace its inner File target by a SlowCountingTarget and remember it under the wrapper's name.
+    /// 3. Activate the configuration on the factory and return both.
+    /// </remarks>
+    internal static (LogFactory Factory, Dictionary<string, SlowCountingTarget> Counters) Load(string hostFolder)
     {
         var factory = new LogFactory();
         var config = new XmlLoggingConfiguration(ConfigPath(hostFolder), factory);
@@ -181,8 +192,8 @@ public sealed class AsyncNLogConfigTests
     /// <remarks>
     /// Steps:
     /// 1. Load the real config with slow inner targets (0.1 ms per line, far below the burst rate).
-    /// 2. Discard: 40,000 operational lines. The caller finishes in well under a second, and after a flush the file delivered fewer lines than were sent
-    ///    but at least the queue limit's worth in one go (bounded, not empty).
+    /// 2. Discard: 100,000 operational lines. The caller finishes within 5 seconds (a blocked caller at 0.1 ms a line would wait 10 s or more; the bound is
+    ///    loose on purpose so a slow CI machine does not flake), and after a flush the file delivered fewer lines than were sent but at least one (bounded, not empty).
     /// 3. Block: 15,000 audit lines and 15,000 fallback-security lines. After a flush every one was delivered, and the callers were slowed (blocked), not dropped.
     /// </remarks>
     [Theory]
@@ -192,7 +203,7 @@ public sealed class AsyncNLogConfigTests
         var (factory, counters) = Load(hostFolder);
         try
         {
-            const int general = 40000;
+            const int general = 100000;
             var log = factory.GetLogger("AgentPlatform.Some.Component");
             var sw = Stopwatch.StartNew();
             for (var i = 0; i < general; i++)
@@ -201,7 +212,7 @@ public sealed class AsyncNLogConfigTests
             }
 
             sw.Stop();
-            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), "a Discard target must not block the caller; took " + sw.Elapsed);
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), "a Discard target must not block the caller; took " + sw.Elapsed);
             factory.Flush(TimeSpan.FromSeconds(60));
             Assert.InRange(counters["file"].Count, 1, general - 1);
 
