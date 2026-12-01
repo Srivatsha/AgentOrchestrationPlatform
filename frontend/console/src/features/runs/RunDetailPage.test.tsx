@@ -91,6 +91,39 @@ describe('RunDetailPage states', () => {
     expect(await screen.findByTestId('run-input')).toHaveTextContent('"claim": 48213');
   });
 
+  it('shows one origin row: Started by, Ran on machine (runner) and Run as', async () => {
+    renderPage({
+      detail: makeRun({
+        startedBy: { kind: 'Queue', label: 'Queue Invoices', isRerun: false },
+        ranOn: { machineName: 'RUNNER-01', runnerId: 'runner-a', runAs: 'svc-runner' },
+      }),
+    });
+    const row = await screen.findByTestId('run-origin');
+    expect(row).toHaveTextContent('Started by Queue Invoices · Ran on RUNNER-01 (runner-a) · Run as svc-runner');
+    expect(screen.queryByTestId('run-resumed-on')).toBeNull();
+  });
+
+  it('omits Ran on and Run as for an older run without host data', async () => {
+    renderPage({ detail: makeRun({ startedBy: { kind: 'Person', label: 'Priya Nair', isRerun: false }, ranOn: null }) });
+    const row = await screen.findByTestId('run-origin');
+    expect(row).toHaveTextContent(/^Started by Priya Nair$/);
+  });
+
+  it('shows the Resumed line only when the run resumed on another runner', async () => {
+    renderPage({
+      detail: makeRun({
+        ranOn: { machineName: 'RUNNER-01', runnerId: 'runner-a', runAs: 'svc-runner' },
+        resumedOn: { machineName: 'RUNNER-02', runnerId: 'runner-b', runAs: 'svc-runner', after: 'approval' },
+      }),
+    });
+    expect(await screen.findByTestId('run-resumed-on')).toHaveTextContent('Resumed on RUNNER-02 after approval');
+  });
+
+  it('says it resumed after a timer when that is what it waited for', async () => {
+    renderPage({ detail: makeRun({ resumedOn: { machineName: 'RUNNER-02', runnerId: 'runner-b', runAs: 'svc', after: 'timer' } }) });
+    expect(await screen.findByTestId('run-resumed-on')).toHaveTextContent('Resumed on RUNNER-02 after timer');
+  });
+
   it('says the run was not found on a 404', async () => {
     renderPage({ detail: new ApiError('nope', 404, 'not-found') });
     expect(await screen.findByRole('alert')).toHaveTextContent(/not found/i);

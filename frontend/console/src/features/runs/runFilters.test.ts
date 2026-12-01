@@ -10,7 +10,7 @@ import { dateRangeProblem, readFilterParams, toRunListFilter, withFilterParam } 
 describe('runFilters', () => {
   it('reads each filter from the query string and treats an absent projectId as All projects', () => {
     const p = readFilterParams(new URLSearchParams('status=Failed&workflowId=w1&from=2026-01-01&to=2026-01-31'));
-    expect(p).toEqual({ status: 'Failed', workflowId: 'w1', projectId: '', from: '2026-01-01', to: '2026-01-31' });
+    expect(p).toEqual({ status: 'Failed', workflowId: 'w1', projectId: '', from: '2026-01-01', to: '2026-01-31', startedByKind: '' });
     expect(toRunListFilter(p).projectId).toBeNull();
   });
 
@@ -33,6 +33,12 @@ describe('runFilters', () => {
     const f = toRunListFilter(readFilterParams(new URLSearchParams('from=2026-03-05&to=2026-03-05')));
     expect(new Date(f.from!).getTime()).toBe(new Date(2026, 2, 5).getTime());
     expect(new Date(f.to!).getTime()).toBe(new Date(2026, 2, 6).getTime());
+  });
+
+  it('reads Started by from the URL, drops an unknown kind, and sends nothing for Anyone', () => {
+    expect(toRunListFilter(readFilterParams(new URLSearchParams('startedByKind=Email'))).startedByKind).toBe('Email');
+    expect(readFilterParams(new URLSearchParams('startedByKind=Robot')).startedByKind).toBe('');
+    expect(toRunListFilter(readFilterParams(new URLSearchParams(''))).startedByKind).toBeNull();
   });
 
   it('flags a back-to-front range', () => {

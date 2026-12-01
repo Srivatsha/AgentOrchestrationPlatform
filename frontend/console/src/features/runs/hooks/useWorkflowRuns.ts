@@ -48,7 +48,7 @@ function toApiError(err: unknown, fallback: string): ApiError {
  */
 export function useWorkflowRuns(defaultPageSize = 50, filter: RunListFilter = {}, enabled = true): UseWorkflowRunsResult {
   const { workflowRunReadClient } = useClients();
-  const filterKey = JSON.stringify([filter.projectId ?? null, filter.status ?? null, filter.workflowId ?? null, filter.from ?? null, filter.to ?? null]);
+  const filterKey = JSON.stringify([filter.projectId ?? null, filter.status ?? null, filter.workflowId ?? null, filter.from ?? null, filter.to ?? null, filter.startedByKind ?? null]);
   const server = useServerPaging({ resetKey: filterKey, defaultPageSize });
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [hasMore, setHasMore] = useState(false);

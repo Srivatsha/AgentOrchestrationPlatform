@@ -63,5 +63,8 @@ export function toRunSummary(dto: RunSummaryHttpResponse): RunSummary {
     failedStepId: dto.failedStepId ?? null,
     failedStepName: dto.failedStepName ?? null,
     failureReason: dto.failureReason ?? null,
+    startedBy: dto.startedBy ?? null,
+    ranOn: dto.ranOn ?? null,
+    resumedOn: dto.resumedOn ?? null,
   };
 }

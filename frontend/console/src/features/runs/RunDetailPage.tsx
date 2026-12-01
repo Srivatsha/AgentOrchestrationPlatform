@@ -340,6 +340,14 @@ export function RunDetailPage() {
   ]
     .filter(Boolean)
     .join(' · ');
+  // One compact row: who started it, and (only when the Runner recorded it) where it ran and as whom.
+  const originText = [
+    run.startedBy?.label ? `Started by ${run.startedBy.label}` : null,
+    run.ranOn ? `Ran on ${run.ranOn.machineName} (${run.ranOn.runnerId})` : null,
+    run.ranOn ? `Run as ${run.ranOn.runAs}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const facts: DetailFact[] = [
     { label: 'Run ID', value: run.runId, mono: true, wide: true },
     { label: 'Workflow version', value: run.workflowVersionNumber !== null ? `v${run.workflowVersionNumber}` : '—' },
@@ -467,6 +475,11 @@ export function RunDetailPage() {
           This run is paused waiting for a person to approve. The approval task details are not available yet.
         </p>
       )}
+      {run.resumedOn && (
+        <p className="text-sm text-ink-soft" role="status" data-testid="run-resumed-on">
+          Resumed on {run.resumedOn.machineName} after {run.resumedOn.after}
+        </p>
+      )}
       {timeline?.waitingUntilUtc && !timeline.isTerminal && (
         <p className="text-sm text-ink-soft" role="status">
           Waiting on a timer until {when(timeline.waitingUntilUtc)}.
@@ -481,8 +494,19 @@ export function RunDetailPage() {
       current={title}
       title={title}
       chip={{ label: badge.label, tone: badge.tone === 'accent' ? 'info' : badge.tone }}
-      subtitle={subtitle || undefined}
-      subtitleTitle={subtitle}
+      subtitle={
+        subtitle || originText ? (
+          <>
+            {subtitle}
+            {originText && (
+              <span className="block truncate" data-testid="run-origin">
+                {originText}
+              </span>
+            )}
+          </>
+        ) : undefined
+      }
+      subtitleTitle={[subtitle, originText].filter(Boolean).join('\n')}
       actionsLabel="Run actions"
       actions={
         <>

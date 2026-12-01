@@ -54,6 +54,7 @@ export function RunTable({ runs, backTo, hideProject = false }: RunTableProps) {
           {!hideProject && <th scope="col">Project</th>}
           <th scope="col">Trigger</th>
           <th scope="col">Status</th>
+          <th scope="col">Started by</th>
           <th scope="col">Started</th>
           <th scope="col">Duration</th>
         </tr>
@@ -90,6 +91,7 @@ export function RunTable({ runs, backTo, hideProject = false }: RunTableProps) {
                 )}
               </div>
             </td>
+            <td className="text-ink-soft" data-testid="run-started-by">{run.startedBy?.label ?? '—'}</td>
             <td className="text-ink-soft">{formatDate(run.startedAt)}</td>
             <td className="text-ink-soft">{durationText(run)}</td>
           </tr>

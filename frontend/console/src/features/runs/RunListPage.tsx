@@ -22,6 +22,7 @@ import { IconPlus } from '@/shared/ui/icons';
 import { useCanDo } from '@/features/auth/permissionMatrix';
 import {
   RUN_STATUS_OPTIONS,
+  STARTED_BY_OPTIONS,
   dateRangeProblem,
   readFilterParams,
   toRunListFilter,
@@ -62,7 +63,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
   const { workflows } = useWorkflowOptions(scopeProjectId);
   const [showStart, setShowStart] = useState(false);
 
-  const anyFilter = Boolean(params.status || params.workflowId || params.from || params.to || (!projectId && params.projectId));
+  const anyFilter = Boolean(params.status || params.workflowId || params.from || params.to || params.startedByKind || (!projectId && params.projectId));
   const backTo = `${location.pathname}${location.search}`;
 
   /** Writes one filter to the URL (replace, so each tweak is not a Back-button step). */
@@ -73,7 +74,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
   /** Drops every run filter but keeps unrelated parameters such as a project page's tab. */
   function clearFilters(): void {
     let next = new URLSearchParams(searchParams);
-    for (const key of ['status', 'workflowId', 'projectId', 'from', 'to'] as const) next = withFilterParam(next, key, '');
+    for (const key of ['status', 'workflowId', 'projectId', 'from', 'to', 'startedByKind'] as const) next = withFilterParam(next, key, '');
     setSearchParams(next, { replace: true });
   }
 
@@ -137,6 +138,18 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
             {workflows.map((w) => (
               <option key={w.workflowId} value={w.workflowId}>
                 {workflowOptionLabel(w.name, w.projectName)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="field-label" htmlFor="run-filter-started-by">
+            Started by
+          </label>
+          <select id="run-filter-started-by" className="field-input" value={params.startedByKind} onChange={(e) => setFilter('startedByKind', e.target.value)}>
+            {STARTED_BY_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
               </option>
             ))}
           </select>

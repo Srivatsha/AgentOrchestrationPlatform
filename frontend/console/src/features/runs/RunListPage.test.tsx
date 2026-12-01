@@ -134,6 +134,28 @@ describe('RunListPage filters and paging', () => {
     await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(null, 50, expect.objectContaining({ status: 'Paused' })));
   });
 
+  it('Started by filter: Anyone omits the kind, People sends Person, and the choice is held in the URL', async () => {
+    const listRuns = vi.fn(async (): Promise<RunSummaryPage> => ({ items: [makeRun()], nextCursor: null }));
+    renderPage({ listRuns });
+    await screen.findByRole('link', { name: 'Claims intake' });
+    expect(screen.getByLabelText('Started by')).toHaveDisplayValue('Anyone');
+    expect(listRuns).toHaveBeenLastCalledWith(null, 50, expect.objectContaining({ startedByKind: null }));
+    fireEvent.change(screen.getByLabelText('Started by'), { target: { value: 'Person' } });
+    await waitFor(() => expect(screen.getByTestId('url')).toHaveTextContent('startedByKind=Person'));
+    await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(null, 50, expect.objectContaining({ startedByKind: 'Person' })));
+    expect(screen.getByLabelText('Started by')).toHaveDisplayValue('People');
+    fireEvent.change(screen.getByLabelText('Started by'), { target: { value: '' } });
+    await waitFor(() => expect(screen.getByTestId('url').textContent).not.toContain('startedByKind'));
+  });
+
+  it('reads the Started by filter from the URL', async () => {
+    const listRuns = vi.fn(async (): Promise<RunSummaryPage> => ({ items: [makeRun()], nextCursor: null }));
+    renderPage({ listRuns, initialUrl: '/runs?startedByKind=Webhook' });
+    await screen.findByRole('link', { name: 'Claims intake' });
+    expect(listRuns).toHaveBeenCalledWith(null, 50, expect.objectContaining({ startedByKind: 'Webhook' }));
+    expect(screen.getByLabelText('Started by')).toHaveDisplayValue('Webhook');
+  });
+
   it('picking a project sends that project to the server (no client-side merge)', async () => {
     const listRuns = vi.fn(async (): Promise<RunSummaryPage> => ({ items: [makeRun()], nextCursor: null }));
     renderPage({ listRuns });

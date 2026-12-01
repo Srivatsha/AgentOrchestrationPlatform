@@ -13,7 +13,8 @@ A running record of what landed on `master`, newest first. It covers what was ac
 - Each Runner has a fixed Runner ID (configuration, else a persisted file outside the repository), logged once with its machine name and OS account. A new activity, gated by the run-input flag `RecordsRunHost` that the dispatcher sets, writes `execution.RunExecutionHosts` at run start and after an approval or timer wait resumes; idempotent per run and sequence, flag off writes nothing and replays unchanged.
 - Run list and detail gain `startedBy {kind, label, isRerun}`; detail gains `ranOn` and (only when the Runner changed after a wait) `resumedOn`; the list takes `startedByKind` with the existing project scoping. Older runs show no host data.
 - Tests: Runner ID (5), recording against the real orchestration and SQL (6), label rules (4 plus kind parser), HTTP list, filter, scoping and detail (12). The locked-tenant purge now deletes triggers after runs (a trigger-started run blocked it).
-- Follow-ups: Console column, filter and details row (UI half); full AgentRunner suite at merge.
+- Console half: Runs list Started by column and filter (URL `startedByKind`), Run details origin row (Started by, Ran on, Run as; host parts omitted for older runs) and the Resumed on line (only when present); help page Runs updated; vitest tests next to the files.
+- Follow-ups: full AgentRunner suite at merge.
 
 ## 2026-11-30: Approvals counts and summary cards merged (50e0c3d6; no migration)
 - Tabs Inbox, Team, Project links, Completed with counts; four summary cards (Inbox, Overdue, Due in 24 h, Completed this week with average decision time) that open filtered lists; project filter held in the URL; nav badge (Inbox plus Project links, all projects). Routes GET /api/v1/approvals/counts and /api/v1/approvals/summary, same access rules as the lists. Security Approved with notes (no cross-project or cross-tenant leak). New tests moved to the fixed tenants before merge.

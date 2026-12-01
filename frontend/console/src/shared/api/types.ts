@@ -73,6 +73,34 @@ export interface RunSummaryHttpResponse {
   failedStepId?: string | null;
   failedStepName?: string | null;
   failureReason?: string | null;
+  /** Who or what started the run. Missing on an older gateway. */
+  startedBy?: RunStartedBy | null;
+  /** Detail only: the machine, runner and account that ran it. Missing or null for older runs. */
+  ranOn?: RunHost | null;
+  /** Detail only: present only when a different runner picked the run up after a pause. */
+  resumedOn?: RunResumedHost | null;
+}
+
+/** The kinds of origin a run can have, as the Gateway reports them (also the list filter's values). */
+export type RunStartedByKind = 'Person' | 'Queue' | 'Email' | 'Schedule' | 'Webhook';
+
+/** Who or what started a run. `label` is the final display text (a person's rerun already ends with " · Run again"). */
+export interface RunStartedBy {
+  kind: RunStartedByKind;
+  label: string;
+  isRerun: boolean;
+}
+
+/** The machine, runner and account a run executed on. */
+export interface RunHost {
+  machineName: string;
+  runnerId: string;
+  runAs: string;
+}
+
+/** The host a run resumed on, and what it had been waiting for. */
+export interface RunResumedHost extends RunHost {
+  after: 'approval' | 'timer';
 }
 
 /** The UI's run summary view model: wire strings parsed into `Date`s and a typed status. */
@@ -105,6 +133,12 @@ export interface RunSummary {
   failedStepId: string | null;
   failedStepName: string | null;
   failureReason: string | null;
+  /** Who or what started the run; null when the server did not say (older gateway). */
+  startedBy: RunStartedBy | null;
+  /** Where the run executed; null for older runs and in the list. */
+  ranOn: RunHost | null;
+  /** Where the run resumed, only when that differs from where it started. */
+  resumedOn: RunResumedHost | null;
 }
 
 /**
@@ -118,6 +152,8 @@ export interface RunListFilter {
   workflowId?: string | null;
   from?: string | null;
   to?: string | null;
+  /** Origin filter; absent = Anyone. */
+  startedByKind?: RunStartedByKind | null;
 }
 
 /** A cursor-paged page of run summaries, as returned by `listRuns`. */
