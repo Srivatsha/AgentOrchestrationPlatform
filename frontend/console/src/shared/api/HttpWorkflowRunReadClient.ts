@@ -32,7 +32,7 @@ export class HttpWorkflowRunReadClient implements IWorkflowRunReadClient {
   async listRuns(cursor: string | null, pageSize: number, filter: RunListFilter = {}): Promise<RunSummaryPage> {
     const params = new URLSearchParams({ pageSize: String(pageSize) });
     if (cursor) params.set('cursor', cursor);
-    for (const key of ['projectId', 'status', 'workflowId', 'from', 'to'] as const) {
+    for (const key of ['projectId', 'status', 'workflowId', 'from', 'to', 'startedByKind'] as const) {
       const value = filter[key];
       if (value) params.set(key, value);
     }

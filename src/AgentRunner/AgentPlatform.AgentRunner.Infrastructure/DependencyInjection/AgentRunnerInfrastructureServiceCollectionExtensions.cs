@@ -133,6 +133,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlAssetValueSource>>(),
                 sp.GetRequiredService<IAssetSecretBindingAudit>()));
         services.AddSingleton<IRunStatusRecorder>(_ => new SqlRunStatusRecorder(connectionString));
+        // build-run-origin: this Runner's identity (config or a persisted file under the Runner data folder) and the writer of run-host records.
+        services.AddSingleton(_ => RunnerIdentityResolver.Resolve(configuration));
+        services.AddSingleton<IRunHostRecorder>(_ => new SqlRunHostRecorder(connectionString));
         services.AddSingleton<IWorkflowGraphSource>(sp =>
             new RegistryWorkflowGraphSource(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistryWorkflowGraphSource>>()));
 
@@ -403,6 +406,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<ResolveAssetsActivity>();
         services.AddSingleton<RunCleanupActivity>();
         services.AddSingleton<RecordRunEndActivity>();
+        services.AddSingleton<RecordRunHostActivity>();
+        services.AddHostedService<RunnerIdentityStartupLogger>();
         services.AddSingleton<WorkflowOrchestration>();
 
         services.AddSingleton(sp =>
@@ -426,7 +431,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
                 sp.GetRequiredService<ResolveSubWorkflowActivity>(),
                 sp.GetRequiredService<ResolveAssetsActivity>(),
                 sp.GetRequiredService<RunCleanupActivity>(),
-                sp.GetRequiredService<RecordRunEndActivity>()
+                sp.GetRequiredService<RecordRunEndActivity>(),
+                sp.GetRequiredService<RecordRunHostActivity>()
             });
 
             return worker;

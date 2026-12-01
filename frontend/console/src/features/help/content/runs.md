@@ -9,11 +9,14 @@ The page has two tabs, **Runs** and **Work queues**. The tab is held in the page
 Each row shows the workflow name and version, the project, how it was triggered, the status, when it started and how long it took. Technical IDs appear in a lighter style underneath.
 
 - **Filter** by status, workflow, project (including an explicit **All projects**) and a from and to date. The filters are applied by the server and are held in the page address, so you can share the link.
+- **Started by** shows who or what began each run: a person, a work queue, an email, a schedule or a webhook. Filter it with **Started by** (Anyone, People, Queue, Email, Schedule, Webhook); the choice is held in the page address too.
 - Use **Clear filters** to start again.
 - Select **Load more** to see older runs.
 - Select a row to open the run.
 
 A run opens as a page of its own. The breadcrumb **Runs** link returns to the list you came from. The header shows the workflow name, a status chip, when it started, how long it took, the project and trigger, and the **Step details**, **Cancel run** and **Run again** buttons where they apply. A **Details** card on the right holds the run ID, workflow version, project, trigger and times. The graph and timeline are below the header.
+
+Under that line a run shows **Started by**, and, for runs the Runner recorded, the machine and Runner it **Ran on** and the account it ran **as**. If a run waited for an approval or a timer and then continued on a different Runner, a line says **Resumed on** that machine.
 
 The meaning of each status is in the [glossary](/help/glossary#run-statuses).
 

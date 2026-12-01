@@ -79,6 +79,9 @@ export function makeRun(over: Partial<RunSummary> = {}): RunSummary {
     failedStepId: null,
     failedStepName: null,
     failureReason: null,
+    startedBy: { kind: 'Person', label: 'Priya Nair', isRerun: false },
+    ranOn: null,
+    resumedOn: null,
     ...over,
   };
 }

@@ -29,6 +29,24 @@ describe('RunTable', () => {
     expect(screen.getByText(run.runId)).toBeInTheDocument();
   });
 
+  it('shows a Started by column between Status and Started, with the label as given and a dash when unknown', () => {
+    render(
+      <MemoryRouter>
+        <RunTable
+          runs={[
+            makeRun({ runId: 'run-a', startedBy: { kind: 'Person', label: 'Priya Nair · Run again', isRerun: true } }),
+            makeRun({ runId: 'run-b', startedBy: null }),
+          ]}
+        />
+      </MemoryRouter>,
+    );
+    const headers = screen.getAllByRole('columnheader').map((h) => h.textContent);
+    expect(headers.indexOf('Started by')).toBe(headers.indexOf('Status') + 1);
+    expect(headers.indexOf('Started')).toBe(headers.indexOf('Started by') + 1);
+    expect(within(screen.getByTestId('run-row-run-a')).getByTestId('run-started-by')).toHaveTextContent(/^Priya Nair · Run again$/);
+    expect(within(screen.getByTestId('run-row-run-b')).getByTestId('run-started-by')).toHaveTextContent('—');
+  });
+
   it('hides the Project column when the list is already scoped to one project', () => {
     render(
       <MemoryRouter>

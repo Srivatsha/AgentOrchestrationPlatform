@@ -52,6 +52,9 @@ public sealed class InProcessDtfHost : IAsyncDisposable
     private readonly TaskHubClient _client;
     private readonly SqlOrchestrationService _service;
 
+    /// <summary>The identity this host's run-host activity records (build-run-origin).</summary>
+    public static readonly AgentPlatform.AgentRunner.Application.Models.RunnerIdentity TestIdentity = new("runner-test01", "TESTBOX", "TESTDOMAIN\\runner");
+
     /// <summary>The private SQL schema this host's task hub lives in (dropped on dispose).</summary>
     public string Schema { get; }
 
@@ -108,6 +111,7 @@ public sealed class InProcessDtfHost : IAsyncDisposable
             new LoadGraphActivity(graphSource, recorder, NullLogger<LoadGraphActivity>.Instance),
             new NodeExecutionActivity(registry, recorder, NullLogger<NodeExecutionActivity>.Instance),
             new RecordRunEndActivity(recorder, NullLogger<RecordRunEndActivity>.Instance),
+            new RecordRunHostActivity(new SqlRunHostRecorder(SqlTestSupport.ConnectionString), TestIdentity, NullLogger<RecordRunHostActivity>.Instance),
             new ResolveSubWorkflowActivity(resolver, NullLogger<ResolveSubWorkflowActivity>.Instance),
             new ResolveAssetsActivity(
                 assetSource ?? new SqlAssetValueSource(SqlTestSupport.ConnectionString, NullLogger<SqlAssetValueSource>.Instance),
@@ -131,13 +135,14 @@ public sealed class InProcessDtfHost : IAsyncDisposable
     /// <param name="cancellationAware">True (the default) is what the Gateway sends today; false models a run started before this build.</param>
     /// <param name="runStatusAware">True (the default) is what the Gateway sends today.</param>
     /// <param name="failureEdgeExclusive">True models a run started by fix/always-onerror (a failure with an OnFailure edge takes only it); false keeps declaration-order routing.</param>
+    /// <param name="recordsRunHost">True models a run started by build-run-origin (the Gateway now sends it); false (the default) models a run started before it, which records no host.</param>
     /// <param name="failureStopsRun">False (the default, so every older test keeps the old walk) models a run started before build-run-failure-status; true is what the Gateway sends now.</param>
-    public Task<OrchestrationInstance> StartAsync(Guid runId, Guid workflowVersionId, string inputPayloadJson, bool cancellationAware = true, bool runStatusAware = true, bool failureStopsRun = false, bool failureEdgeExclusive = false) =>
+    public Task<OrchestrationInstance> StartAsync(Guid runId, Guid workflowVersionId, string inputPayloadJson, bool cancellationAware = true, bool runStatusAware = true, bool failureStopsRun = false, bool failureEdgeExclusive = false, bool recordsRunHost = false) =>
         _client.CreateOrchestrationInstanceAsync(
             WorkflowOrchestration.OrchestrationName,
             WorkflowOrchestration.OrchestrationVersion,
             runId.ToString(),
-            new WorkflowRunInput(workflowVersionId, inputPayloadJson, CancellationAware: cancellationAware, RunStatusAware: runStatusAware, FailureStopsRun: failureStopsRun, FailureEdgeExclusive: failureEdgeExclusive));
+            new WorkflowRunInput(workflowVersionId, inputPayloadJson, CancellationAware: cancellationAware, RunStatusAware: runStatusAware, FailureStopsRun: failureStopsRun, FailureEdgeExclusive: failureEdgeExclusive, RecordsRunHost: recordsRunHost));
 
     /// <summary>Raises the cancel event the Gateway raises (same name, same payload shape: none).</summary>
     /// <param name="runId">The run / DTF instance id.</param>

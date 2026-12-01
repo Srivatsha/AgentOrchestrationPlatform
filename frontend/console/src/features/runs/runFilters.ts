@@ -5,9 +5,9 @@
  * nothing here touches React, so it is unit-tested directly.
  *
  * URL parameters: `status`, `workflowId`, `projectId`, `from`, `to` (dates as `YYYY-MM-DD`, in the
- * viewer's local time). An absent `projectId` is the explicit "All projects".
+ * viewer's local time), `startedByKind` (who started the run). An absent `projectId` is the explicit "All projects".
  */
-import type { RunListFilter, RunStatus } from '@/shared/api/types';
+import type { RunListFilter, RunStartedByKind, RunStatus } from '@/shared/api/types';
 
 /** Every run status, in lifecycle order, for the status filter's options. */
 export const RUN_STATUS_OPTIONS: readonly RunStatus[] = [
@@ -21,6 +21,16 @@ export const RUN_STATUS_OPTIONS: readonly RunStatus[] = [
   'Cancelled',
 ];
 
+/** The "Started by" filter's options: URL/server value and its label. An empty value is "Anyone". */
+export const STARTED_BY_OPTIONS: ReadonlyArray<{ value: '' | RunStartedByKind; label: string }> = [
+  { value: '', label: 'Anyone' },
+  { value: 'Person', label: 'People' },
+  { value: 'Queue', label: 'Queue' },
+  { value: 'Email', label: 'Email' },
+  { value: 'Schedule', label: 'Schedule' },
+  { value: 'Webhook', label: 'Webhook' },
+];
+
 /** The filter values exactly as held in the URL (dates are local `YYYY-MM-DD`). */
 export interface RunFilterParams {
   status: string;
@@ -28,6 +38,7 @@ export interface RunFilterParams {
   projectId: string;
   from: string;
   to: string;
+  startedByKind: string;
 }
 
 /** Reads the filter out of a query string; unset parameters are empty strings. */
@@ -40,6 +51,8 @@ export function readFilterParams(params: URLSearchParams): RunFilterParams {
     projectId: params.get('projectId') ?? '',
     from: params.get('from') ?? '',
     to: params.get('to') ?? '',
+    // An unknown kind in a hand-edited URL is dropped rather than sent to the server as a 400.
+    startedByKind: STARTED_BY_OPTIONS.some((o) => o.value && o.value === params.get('startedByKind')) ? (params.get('startedByKind') as string) : '',
   };
 }
 
@@ -81,6 +94,7 @@ export function toRunListFilter(p: RunFilterParams, lockedProjectId: string | nu
     workflowId: p.workflowId || null,
     from: p.from ? startOfLocalDayIso(p.from) : null,
     to: p.to ? startOfNextLocalDayIso(p.to) : null,
+    startedByKind: (p.startedByKind || null) as RunStartedByKind | null,
   };
 }
 

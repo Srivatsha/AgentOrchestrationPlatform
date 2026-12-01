@@ -50,7 +50,19 @@ public sealed record RunSummaryHttpResponse(
     bool InputWithheld = false,
     string? FailedStepId = null,
     string? FailedStepName = null,
-    string? FailureReason = null);
+    string? FailureReason = null,
+    RunStartedByHttp? StartedBy = null,
+    RunHostHttp? RanOn = null,
+    RunResumedHostHttp? ResumedOn = null);
+
+/// <summary>Who or what started a run (build-run-origin). Label is final display text.</summary>
+public sealed record RunStartedByHttp(string Kind, string Label, bool IsRerun);
+
+/// <summary>The Runner a run started on.</summary>
+public sealed record RunHostHttp(string MachineName, string RunnerId, string RunAs);
+
+/// <summary>The Runner a run continued on after a wait; present only when it differs from the Runner it started on.</summary>
+public sealed record RunResumedHostHttp(string MachineName, string RunnerId, string RunAs, string After);
 
 public sealed record CancelRunHttpRequest(string? Reason);
 

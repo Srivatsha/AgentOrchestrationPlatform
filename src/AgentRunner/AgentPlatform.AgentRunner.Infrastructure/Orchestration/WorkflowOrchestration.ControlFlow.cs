@@ -195,6 +195,12 @@ public sealed partial class WorkflowOrchestration
         /// </summary>
         public bool FailureEdgeExclusive { get; init; }
 
+        /// <summary>True for a flagged top-level run that records where it executes (see WorkflowRunInput.RecordsRunHost).</summary>
+        public bool RecordsRunHost { get; init; }
+
+        /// <summary>The last sequence given to a run-host record; advanced synchronously, in call order, so replay assigns the same numbers.</summary>
+        public int HostSequence { get; set; }
+
         /// <summary>Set when a walker stopped because of the cancel signal; the top level then cleans up and ends the run Cancelled.</summary>
         public bool Cancelled { get; set; }
 
@@ -615,6 +621,7 @@ public sealed partial class WorkflowOrchestration
                 }
 
                 var eventPayload = await eventWait.ConfigureAwait(true);
+                await RecordRunHostAsync(run, "Resume", "Approval").ConfigureAwait(true);
                 var resumedContext = nodeContext with { ExternalEventPayloadJson = eventPayload };
                 result = await run.Context.ScheduleTask<NodeResult>(typeof(NodeExecutionActivity), resumedContext).ConfigureAwait(true);
                 if (RunEndClassifier.IsRejectedApproval(node.NodeType, result))
@@ -713,6 +720,35 @@ public sealed partial class WorkflowOrchestration
         }
     }
 
+    // ------------------------------------------------------------------ run host
+
+    /// <summary>Schedules the run-host record for a flagged top-level run; a no-op (no DTF command) for any other run.</summary>
+    /// <param name="run">Shared run state.</param>
+    /// <param name="reason">"Start" or "Resume".</param>
+    /// <param name="waitKind">"Approval" or "Timer" for a resume, else null.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Return at once when the run is not flagged (flag off: history identical to before this build).
+    /// 2. Take the next sequence number synchronously, then schedule the activity and await it; the activity swallows its own failures, and a failed task is swallowed here too so provenance never fails a run.
+    /// </remarks>
+    private static async Task RecordRunHostAsync(RunScope run, string reason, string? waitKind)
+    {
+        if (!run.RecordsRunHost)
+        {
+            return;
+        }
+
+        var sequence = ++run.HostSequence;
+        try
+        {
+            await run.Context.ScheduleTask<bool>(typeof(RecordRunHostActivity), new RunHostRecord(run.TenantId, run.RunId, sequence, reason, waitKind)).ConfigureAwait(true);
+        }
+        catch (TaskFailedException)
+        {
+            // Provenance only: a failed record never fails or changes the run.
+        }
+    }
+
     // ------------------------------------------------------------------ wait
 
     /// <summary>Waits on a durable timer rather than Task.Delay, so the wait survives a worker restart. Passes the previous output through, because a wait is transparent to data flow.</summary>
@@ -736,6 +772,7 @@ public sealed partial class WorkflowOrchestration
                 GraphWalkStep.Complete());
         }
 
+        await RecordRunHostAsync(run, "Resume", "Timer").ConfigureAwait(true);
         return new NodeStepResult(NodeResult.Succeeded(node.NodeId, previousOutputPayloadJson, $"Waited {options.Duration}."));
     }
 
