@@ -183,6 +183,7 @@ public sealed class RunsController : ControllerBase
     /// <param name="workflowId">Optional workflow filter.</param>
     /// <param name="from">Optional start of the window (ISO 8601, inclusive).</param>
     /// <param name="to">Optional end of the window (ISO 8601, exclusive).</param>
+    /// <param name="startedByKind">Optional origin filter: Person, Queue, Email, Schedule or Webhook (build-run-origin).</param>
     /// <returns>200 with a page and <c>nextCursor</c>; 400 for an unknown status or an inverted window.</returns>
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
@@ -193,7 +194,8 @@ public sealed class RunsController : ControllerBase
         [FromQuery] string? status = null,
         [FromQuery] Guid? workflowId = null,
         [FromQuery] DateTime? from = null,
-        [FromQuery] DateTime? to = null)
+        [FromQuery] DateTime? to = null,
+        [FromQuery] string? startedByKind = null)
     {
         var tenantId = ResolveTenantId();
         var clampedPageSize = Math.Clamp(pageSize, 1, 200);
@@ -210,6 +212,17 @@ public sealed class RunsController : ControllerBase
             statusFilter = parsedStatus;
         }
 
+        string? kindFilter = null;
+        if (!string.IsNullOrWhiteSpace(startedByKind))
+        {
+            if (!RunOrigin.TryParseKind(startedByKind, out var parsedKind))
+            {
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The startedByKind filter must be Person, Queue, Email, Schedule or Webhook.");
+            }
+
+            kindFilter = parsedKind;
+        }
+
         if (from is { } f && to is { } t && f >= t)
         {
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: "'from' must be earlier than 'to'.");
@@ -217,7 +230,7 @@ public sealed class RunsController : ControllerBase
 
         // Project membership: filtered in the query; a project filter the caller cannot reach yields an empty page, like an unknown project.
         var filter = new RunListFilter(projectId, statusFilter, workflowId, from?.ToUniversalTime(), to?.ToUniversalTime(),
-            await _projectAccess.GetListFilterAsync(HttpContext.RequestAborted).ConfigureAwait(false));
+            await _projectAccess.GetListFilterAsync(HttpContext.RequestAborted).ConfigureAwait(false), kindFilter);
         var runs = await _runReader.ListAsync(tenantId, filter, clampedPageSize, offset).ConfigureAwait(false);
         var nextCursor = runs.Count == clampedPageSize ? (offset + clampedPageSize).ToString() : null;
 
@@ -720,5 +733,8 @@ public sealed class RunsController : ControllerBase
         summary.InputWithheld,
         summary.Failure?.StepId,
         summary.Failure?.StepName,
-        summary.Failure?.Reason);
+        summary.Failure?.Reason,
+        summary.Details?.StartedBy is { } origin ? new RunStartedByHttp(origin.Kind, origin.Label, origin.IsRerun) : null,
+        summary.Details?.RanOn is { } ran ? new RunHostHttp(ran.MachineName, ran.RunnerId, ran.RunAs) : null,
+        summary.Details?.ResumedOn is { } res ? new RunResumedHostHttp(res.MachineName, res.RunnerId, res.RunAs, res.After) : null);
 }

@@ -20,8 +20,6 @@ internal static class LockedTenantPurge
         "DELETE r FROM queues.QueueItemRuns r JOIN queues.QueueItems i ON i.ItemId = r.ItemId JOIN queues.WorkQueues q ON q.QueueId = i.QueueId WHERE q.TenantId = @T;",
         "DELETE i FROM queues.QueueItems i JOIN queues.WorkQueues q ON q.QueueId = i.QueueId WHERE q.TenantId = @T;",
         "DELETE FROM queues.WorkQueues WHERE TenantId = @T;",
-        "DELETE f FROM registry.TriggerFireLog f JOIN registry.Triggers t ON t.TriggerId = f.TriggerId JOIN registry.WorkflowDefinitions w ON w.WorkflowId = t.WorkflowId WHERE w.TenantId = @T;",
-        "DELETE t FROM registry.Triggers t JOIN registry.WorkflowDefinitions w ON w.WorkflowId = t.WorkflowId WHERE w.TenantId = @T;",
         "DELETE FROM artifacts.ArtifactAccessLog WHERE TenantId = @T;",
         "DELETE FROM artifacts.Artifacts WHERE TenantId = @T;",
         "DELETE FROM artifacts.TenantArtifactSettings WHERE TenantId = @T;",
@@ -41,6 +39,9 @@ internal static class LockedTenantPurge
         "DELETE rc FROM execution.RunCancellationRequests rc JOIN execution.RunHistory r ON r.RunId = rc.RunId WHERE r.TenantId = @T;",
         "UPDATE execution.RunHistory SET RerunOfRunId = NULL WHERE TenantId = @T AND RerunOfRunId IS NOT NULL;",
         "DELETE FROM execution.RunHistory WHERE TenantId = @T;",
+        // Triggers go after the runs: execution.RunHistory.TriggerId has a foreign key to them (build-run-origin tests seed trigger-started runs).
+        "DELETE f FROM registry.TriggerFireLog f JOIN registry.Triggers t ON t.TriggerId = f.TriggerId JOIN registry.WorkflowDefinitions w ON w.WorkflowId = t.WorkflowId WHERE w.TenantId = @T;",
+        "DELETE t FROM registry.Triggers t JOIN registry.WorkflowDefinitions w ON w.WorkflowId = t.WorkflowId WHERE w.TenantId = @T;",
         "DELETE ph FROM registry.PromotionHistory ph JOIN registry.WorkflowDefinitions w ON w.WorkflowId = ph.WorkflowId WHERE w.TenantId = @T;",
         "DELETE wp FROM registry.WorkflowPromotions wp JOIN registry.WorkflowDefinitions w ON w.WorkflowId = wp.WorkflowId WHERE w.TenantId = @T;",
         "DELETE d FROM registry.CredentialScopeDeclarations d JOIN registry.WorkflowVersions v ON v.WorkflowVersionId = d.WorkflowVersionId JOIN registry.WorkflowDefinitions w ON w.WorkflowId = v.WorkflowId WHERE w.TenantId = @T;",

@@ -56,4 +56,9 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 /// carries) keeps "first eligible edge in declaration order", so an Always edge declared first still wins and history replays
 /// identically. Only meaningful together with FailureStopsRun. Inherited by sub-workflow children. OPTIONAL and last.
 /// </param>
-public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null, bool CancellationAware = false, bool RunStatusAware = false, string? TraceParent = null, string? TraceState = null, bool FailureStopsRun = false, bool FailureEdgeExclusive = false);
+/// <param name="RecordsRunHost">
+/// True for a run started by a build that records where the run executes (build-run-origin): the orchestration then schedules a RecordRunHostActivity
+/// at run start and after each wait resumes. False (the default, and what a run in flight from before this build carries) schedules none, so its recorded
+/// history still replays. Only top-level runs record. OPTIONAL and last.
+/// </param>
+public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null, bool CancellationAware = false, bool RunStatusAware = false, string? TraceParent = null, string? TraceState = null, bool FailureStopsRun = false, bool FailureEdgeExclusive = false, bool RecordsRunHost = false);

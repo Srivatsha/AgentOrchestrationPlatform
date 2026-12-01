@@ -61,7 +61,7 @@ public sealed class DurableTaskWorkflowRunDispatcher : IWorkflowRunDispatcher, I
         // Only the traceparent is stored: an inbound tracestate is caller-controlled free text and is never kept in the durable input (T4).
         TraceContextCarrier.Capture(out var traceParent, out _);
 
-        var input = new WorkflowRunOrchestrationInput(workflowVersionId.Value, inputPayloadJson, CancellationAware: true, RunStatusAware: true, TraceParent: traceParent, TraceState: null, FailureStopsRun: true, FailureEdgeExclusive: true);
+        var input = new WorkflowRunOrchestrationInput(workflowVersionId.Value, inputPayloadJson, CancellationAware: true, RunStatusAware: true, TraceParent: traceParent, TraceState: null, FailureStopsRun: true, FailureEdgeExclusive: true, RecordsRunHost: true);
 
         await _taskHubClient.CreateOrchestrationInstanceAsync(
             IWorkflowRunDispatcher.OrchestrationName,

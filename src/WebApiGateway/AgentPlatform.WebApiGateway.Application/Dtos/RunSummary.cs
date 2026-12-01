@@ -55,6 +55,9 @@ public sealed record RunFailure(string StepId, string StepName, string? Reason);
 /// <param name="CancellationRequested">True when a cancellation request is recorded. This is a fact about a Running or Paused run, not a ninth status.</param>
 /// <param name="CancellationRequestedAt">When the request was recorded.</param>
 /// <param name="InputPayloadJson">The run's input (single-run read only; null on list rows).</param>
+/// <param name="StartedBy">Who or what started the run (build-run-origin), on list rows and the single-run read.</param>
+/// <param name="RanOn">The Runner the run started on; single-run read only, and null for a run with no host record (older runs).</param>
+/// <param name="ResumedOn">The Runner the run continued on after a wait, only when it differs from <paramref name="RanOn"/>; single-run read only.</param>
 public sealed record RunDetails(
     Guid? WorkflowId,
     string? WorkflowName,
@@ -66,7 +69,10 @@ public sealed record RunDetails(
     bool CancellationRequested,
     DateTime? CancellationRequestedAt,
     string? InputPayloadJson = null,
-    bool WorkflowDeleted = false);
+    bool WorkflowDeleted = false,
+    RunStartedBy? StartedBy = null,
+    RunHost? RanOn = null,
+    RunResumedHost? ResumedOn = null);
 
 /// <summary>Filters for the run list. Every filter is applied server-side, in the query.</summary>
 /// <param name="ProjectId">Only runs of workflows in this project.</param>
@@ -74,6 +80,7 @@ public sealed record RunDetails(
 /// <param name="WorkflowId">Only runs of this workflow.</param>
 /// <param name="FromUtc">Only runs started at or after this instant (a run not yet started counts as started now).</param>
 /// <param name="ToUtc">Only runs started before this instant.</param>
+/// <param name="StartedByKind">Only runs started by this kind (Person, Queue, Email, Schedule or Webhook; see RunOrigin). Null means anyone.</param>
 /// <param name="AccessibleProjectIds">Project membership (build-admin-users): null means unrestricted (a tenant Admin); otherwise only runs of workflows in these projects, or of workflows with no project, are returned. Set by the controller from the validated caller, never from a request parameter.</param>
 public sealed record RunListFilter(
     Guid? ProjectId = null,
@@ -81,4 +88,5 @@ public sealed record RunListFilter(
     Guid? WorkflowId = null,
     DateTime? FromUtc = null,
     DateTime? ToUtc = null,
-    IReadOnlyCollection<Guid>? AccessibleProjectIds = null);
+    IReadOnlyCollection<Guid>? AccessibleProjectIds = null,
+    string? StartedByKind = null);

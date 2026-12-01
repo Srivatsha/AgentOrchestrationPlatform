@@ -313,6 +313,7 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
             TraceState = input.TraceState,
             FailureStopsRun = input.FailureStopsRun,
             FailureEdgeExclusive = input.FailureEdgeExclusive,
+            RecordsRunHost = input.RecordsRunHost && input.Depth == 0,
             RunStartedUtc = context.CurrentUtcDateTime,
         };
 
@@ -340,6 +341,9 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
                     FailureCategory: input.FailureStopsRun ? nameof(Domain.Enums.NodeErrorCategory.Transient) : null);
             }
         }
+
+        // RUN HOST (build-run-origin): the start record, only for a flagged top-level run, so an older run issues no extra command.
+        await RecordRunHostAsync(run, "Start", waitKind: null).ConfigureAwait(true);
 
         var seed = NodeResult.Succeeded(graph.StartNodeId, outputPayloadJson: null, outputSummary: null);
         var end = await WalkAsync(run, _graphInterpreter.GetFirstStep(graph), seed, previousOutputPayloadJson: null, WalkStops.TopLevel, new IterationBudget()).ConfigureAwait(true);
