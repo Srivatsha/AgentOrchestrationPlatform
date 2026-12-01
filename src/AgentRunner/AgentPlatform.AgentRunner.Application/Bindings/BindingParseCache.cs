@@ -20,6 +20,13 @@ public sealed class BindingParseCache : IDisposable
     private readonly Dictionary<string, JsonDocument> _byContent = new(StringComparer.Ordinal);
     private bool _disposed;
 
+    /// <summary>Test seam: called with every cache as it is created on this thread, so a test can observe a cache the resolver owns privately. Null in production.</summary>
+    [ThreadStatic]
+    internal static Action<BindingParseCache>? OnCreatedForTests;
+
+    /// <summary>Creates an empty cache (and tells the test seam, when one is set).</summary>
+    public BindingParseCache() => OnCreatedForTests?.Invoke(this);
+
     /// <summary>How many documents are held right now (for tests).</summary>
     public int DocumentCount => _byReference.Count + _byContent.Count;
 

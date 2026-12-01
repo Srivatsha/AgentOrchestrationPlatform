@@ -10,6 +10,8 @@
 //   MaxConcurrentOrchestrations = min(4 x CPU count, 256)   (an orchestration work item is a replay plus its scheduling decisions; CPU-bound, so smaller)
 // ALLOWED RANGE (an explicit value outside it refuses to start): 1 to 1024 for orchestrations, 1 to 1024 for activities.
 // Both defaults are always inside the range because they are capped at 256 and floored at 1.
+using Microsoft.Extensions.Configuration;
+
 namespace AgentPlatform.AgentRunner.Infrastructure.Options;
 
 /// <summary>Binds <c>AgentRunner:Orchestration</c>: the Runner's Durable Task concurrency limits. Leave a value unset to use the CPU-based default.</summary>
@@ -38,6 +40,31 @@ public sealed class OrchestrationConcurrencyOptions
 
     /// <summary>Most activity work items processed at once, or null for the default (8 x CPU count, capped at 256).</summary>
     public int? MaxConcurrentActivities { get; set; }
+
+    /// <summary>Binds the section from configuration, turning a non-numeric value into the same plain refusal as an out-of-range one.</summary>
+    /// <param name="configuration">The host configuration.</param>
+    /// <returns>The bound (not yet validated) options. An empty string behaves as unset (the default).</returns>
+    /// <exception cref="InvalidOperationException">When a value is not a whole number.</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. Bind the section; ConfigurationBinder throws its own message for text it cannot read as a number.
+    /// 2. Catch that failure and rethrow a plain message naming the section and the allowed range (the binder's message is not shown; its inner exception is kept for diagnosis).
+    /// </remarks>
+    public static OrchestrationConcurrencyOptions Bind(IConfiguration configuration)
+    {
+        var options = new OrchestrationConcurrencyOptions();
+        try
+        {
+            configuration.GetSection(SectionName).Bind(options);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidOperationException(
+                $"{SectionName}:MaxConcurrentOrchestrations and {SectionName}:MaxConcurrentActivities must each be a whole number from {MinAllowed} to {MaxAllowed}, or removed to use the default. One of them is not a number.", ex);
+        }
+
+        return options;
+    }
 
     /// <summary>Computes the effective values and refuses out-of-range explicit settings.</summary>
     /// <param name="cpuCount">The machine's CPU count (injected so tests do not depend on the host).</param>

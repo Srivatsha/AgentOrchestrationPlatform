@@ -1,11 +1,13 @@
 // File: OrchestrationConcurrencyOptionsTests.cs
 // Unit tests for the Runner's Durable Task concurrency settings (AgentRunner:Orchestration:MaxConcurrentOrchestrations / MaxConcurrentActivities): the CPU-based defaults and
-// their cap, explicit overrides, the plain refusal of out-of-range values, binding from configuration, and the composition root refusing to start on a bad value.
+// their cap, explicit overrides, the plain refusal of out-of-range and non-numeric values, binding from configuration, the composition root refusing to start on a bad value, and (the wiring test) the
+// values reaching the real SqlOrchestrationService's work-item limits.
 
 namespace AgentPlatform.AgentRunner.Tests.Unit;
 
 using AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
 using AgentPlatform.AgentRunner.Infrastructure.Options;
+using DurableTask.SqlServer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -135,5 +137,72 @@ public sealed class OrchestrationConcurrencyOptionsTests
         Assert.False(effective.OrchestrationsDefaulted);
         Assert.True(effective.ActivitiesDefaulted);
         Assert.InRange(effective.MaxConcurrentActivities, 1, 256);
+    }
+
+    /// <summary>Composition-level boundaries: 0, 1025 and a non-numeric value are each refused with a plain message naming the key, for either setting.</summary>
+    [Theory]
+    [InlineData("MaxConcurrentOrchestrations", "0")]
+    [InlineData("MaxConcurrentOrchestrations", "1025")]
+    [InlineData("MaxConcurrentOrchestrations", "abc")]
+    [InlineData("MaxConcurrentActivities", "0")]
+    [InlineData("MaxConcurrentActivities", "1025")]
+    [InlineData("MaxConcurrentActivities", "abc")]
+    public void CompositionRoot_RefusesBoundaryAndNonNumericValues(string key, string value)
+    {
+        var services = new ServiceCollection();
+        var configuration = Config(($"AgentRunner:Orchestration:{key}", value));
+
+        var ex = Assert.Throws<InvalidOperationException>(() => services.AddAgentRunnerInfrastructureCore(configuration, "Development"));
+
+        Assert.Contains("AgentRunner:Orchestration:", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("1 to 1024", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("MaxConcurrent", ex.Message, StringComparison.Ordinal);
+        if (value == "abc")
+        {
+            Assert.Contains("whole number", ex.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("Failed to convert", ex.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains(key, ex.Message, StringComparison.Ordinal);
+            Assert.Contains($"is {value}", ex.Message, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>An empty string behaves as unset: the CPU-based default applies (documented behaviour of the configuration binder, pinned here).</summary>
+    [Fact]
+    public void EmptyString_BehavesAsUnset_AndUsesTheDefault()
+    {
+        var options = OrchestrationConcurrencyOptions.Bind(Config(
+            ("AgentRunner:Orchestration:MaxConcurrentOrchestrations", ""),
+            ("AgentRunner:Orchestration:MaxConcurrentActivities", "")));
+
+        Assert.Null(options.MaxConcurrentOrchestrations);
+        Assert.Null(options.MaxConcurrentActivities);
+        var effective = options.Resolve(4);
+        Assert.Equal((16, 32), (effective.MaxConcurrentOrchestrations, effective.MaxConcurrentActivities));
+        Assert.True(effective.OrchestrationsDefaulted);
+        Assert.True(effective.ActivitiesDefaulted);
+    }
+
+    /// <summary>
+    /// The configured values reach the real SqlOrchestrationService (so deleting the settings lines in the composition root fails this test). Constructing the service does not connect to SQL;
+    /// the connection string names a host that does not exist.
+    /// </summary>
+    [Fact]
+    public void CompositionRoot_AppliesTheLimitsToTheRealSqlOrchestrationService()
+    {
+        var services = new ServiceCollection();
+        var configuration = Config(
+            ("ConnectionStrings:AgentRunner", "Server=tcp:127.0.0.1,1;Database=NotUsed;Integrated Security=true;TrustServerCertificate=True;"),
+            ("AgentRunner:Orchestration:MaxConcurrentOrchestrations", "9"),
+            ("AgentRunner:Orchestration:MaxConcurrentActivities", "48"));
+        services.AddAgentRunnerInfrastructureCore(configuration, "Development");
+
+        using var provider = services.BuildServiceProvider();
+        var service = provider.GetRequiredService<SqlOrchestrationService>();
+
+        Assert.Equal(9, service.MaxConcurrentTaskOrchestrationWorkItems);
+        Assert.Equal(48, service.MaxConcurrentTaskActivityWorkItems);
     }
 }

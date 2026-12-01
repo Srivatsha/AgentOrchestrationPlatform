@@ -98,9 +98,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
 
         // build-scale-baseline: Durable Task concurrency (AgentRunner:Orchestration:*). Resolved and validated NOW, while the host is composing, so an
         // out-of-range value refuses to start with a plain message; the hosted service logs the effective values.
-        var orchestrationOptions = new OrchestrationConcurrencyOptions();
-        configuration.GetSection(OrchestrationConcurrencyOptions.SectionName).Bind(orchestrationOptions);
-        var effectiveConcurrency = orchestrationOptions.Resolve(Environment.ProcessorCount);
+        var effectiveConcurrency = OrchestrationConcurrencyOptions.Bind(configuration).Resolve(Environment.ProcessorCount);
         services.AddSingleton(effectiveConcurrency);
 
         services.AddSingleton(sp =>
