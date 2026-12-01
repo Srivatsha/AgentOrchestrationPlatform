@@ -33,12 +33,13 @@ A **machine** is the only execution unit: a VM, a desktop or server, an OpenShif
 - A **machine group** holds one or more machines and serves one environment. An Admin creates groups and assigns them to projects: **each project has one group per environment** (for example "Finance Dev" and "Finance Prod"). One group may serve several projects. A machine may sit in several groups of the same environment.
 - A run executes only on a machine in its project's group for the run's environment. "Any machine" means any machine in that group with a free slot.
 - A project with no group for an environment cannot start runs there; Start run and trigger save say so plainly.
-- Groups are for **access and capacity only**. There are no capability labels and no routing by capability, because every machine has every engine (3.2). This is what the owner rejected as "pools".
+- Groups are for **access and capacity only**. There are no capability labels and no routing by capability, because every machine has every engine (3.2). This is what the owner rejected as "pools". (Amendment A1, section 9, proposes placement by *machine-reported* engines, never by labels people assign.)
 
 **3.2 Every runner carries every engine.**
 - One installable runner per platform build, containing every engine that has a runtime: HttpApi, Relational, Documents (PDF worker), Browser (Playwright and its browsers), Mail (when built) and File output (CSV and Excel).
 - A machine reports the health of each engine with its heartbeat, for example "browser installed, version N". A machine with an unhealthy engine stays online, and runs that reach that engine fail with a clear error. It is never silently routed elsewhere.
 - Alternative: capability labels and routing by capability. Rejected: splitting engines across machines would break the single session (3.3).
+- **Proposed amendment A1 (2026-11-30, awaiting owner):** the software is the same everywhere, but the host decides what can run. A Linux pod can never drive a Windows desktop application. See section 9.
 
 **3.3 One run, one machine, one session.**
 - The runner that picks up a run executes all of it: every agent and step, fork and join branches, for-each iterations and sub-workflows (in the same session), and every resume after a wait or an approval.
@@ -187,3 +188,38 @@ Validation of the option B revision (coordinator, 2026-11-19, second pass):
 - **F12** "There are no pools" (sections 1 and 3.1) and "bound to one tenant" (3.5) contradicted the owner's later answers on machine groups and shared machines: rewritten in 3.1, 3.5 and 3.12.
 
 The AP chunks being built now (browser engine, email intake, connection wizard) follow one rule from today. Engine sessions are opened through a run-session object rather than held globally, and files go through the artifact store, so moving to section 3.3 is a wiring change, not a rewrite.
+
+## 9. Amendment A1: what a machine can run (proposed 2026-11-30, awaiting owner)
+
+**Question (owner, 2026-11-30):** "How will the agent runner deployed in OCP, VM or Server have access to all engines (Web Playwright, Desktop, Database, Mainframe, API, etc.)?"
+
+**Finding.** Every engine is a library inside the one Runner process, not a separate service, so 3.2 holds for the *software*. But some engines need something only certain hosts can give:
+
+| Engine | Runs as | Needs from the host | OCP pod | Linux VM or server | Windows VM or server | Status |
+|---|---|---|---|---|---|---|
+| API (HTTP) | HttpClient | Network route | Yes | Yes | Yes | Built |
+| Database | `IRelationalProvider`, managed driver | Network route; no client install | Yes | Yes | Yes | SQL Server built; PostgreSQL and Oracle reserved |
+| Web | Playwright and a headless Chromium the Runner launches | Chromium and its OS libraries installed at setup, never downloaded at run time | Yes (in the Runner image) | Yes (`install-browsers.sh`) | Yes | Built |
+| Email | MailKit (IMAP, SMTP), Microsoft Graph over HTTPS | Network route | Yes | Yes | Yes | Built |
+| PDF | Separate worker process per file | Worker shipped beside the Runner | Yes | Yes | Yes | Built |
+| Spreadsheets | Base-library parser | Nothing | Yes | Yes | Yes | Built |
+| Mainframe | Proposed: TN3270 protocol inside the Runner | Network route | Yes | Yes | Yes | Not built |
+| Desktop (thick client) | Windows UI Automation on a real window | Windows and a logged-in interactive desktop session | **No** | **No** | Only with a user session | Not built |
+
+Credentials (Broker over HTTPS, one lease per step), the absence of any SQL connection on machines (3.4) and reaching customer systems over the enterprise network are the same on every host.
+
+**Proposed decisions.**
+1. **Same Runner build everywhere; engines are reported, not assumed.** At enrolment and with each heartbeat a machine reports which engines it can run: `desktop` only on Windows with an interactive session, `browser` only when Chromium is present and starts. This replaces "assumed present" in 3.2; health reporting stays as written.
+2. **A workflow version declares the engines it needs**, derived from its steps and pinned agents' tools at publish. Nobody types it.
+3. **Placement:** a run goes only to a machine in its project's group that reports every engine the run needs. The whole run still goes to that one machine, so 3.3 (one run, one machine, one session) is unchanged. This is not "pools": groups stay access and capacity only, and no person assigns capability labels.
+4. **Warnings, not surprises:** Studio and promotion warn when no machine in the target group can run the version (for example a desktop step and only OCP machines). Start run and trigger save say so plainly.
+5. **Mainframe** is built on the TN3270 protocol inside the Runner rather than a vendor terminal emulator, so it runs in containers too.
+6. **Desktop on Windows:** headless engines can run in a Windows service; the desktop engine runs inside an interactive user session (the Runner started at sign-in with auto-logon, or a small in-session helper the Runner service drives). A run with a desktop step runs entirely on such a machine.
+7. **Mixed groups are the normal shape:** OCP pods for headless volume, plus Windows VMs in the same group for desktop work.
+
+**Packaging notes.**
+- **OCP:** the Runner image (`src/AgentRunner/AgentPlatform.AgentRunner.Worker/Dockerfile`) already carries .NET, Chromium with its dependencies, the PDF worker and a non-root user. For OCP's restricted policy it also needs group-0 write access to `/app` and `/var/browser-work` (`chgrp -R 0`, `chmod -R g=u`), because OCP runs the container under an arbitrary user id in group 0; and a memory-backed `emptyDir` mounted at `/dev/shm` for Chromium.
+- **Linux VM or server:** the same published files as a systemd service, or the same image under Podman; `install-browsers.sh` at setup.
+- **Windows VM or server:** a Windows service for headless work, plus the in-session arrangement above for desktop.
+
+**Open for the owner.** (a) Accept placement by machine-reported engines (decisions 1 to 4)? (b) Desktop engine priority, given no desktop target is in the AP milestone? (c) TN3270 as the mainframe approach when that engine is scheduled?
