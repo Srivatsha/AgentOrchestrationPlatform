@@ -37,6 +37,7 @@ var builder = WebApplication.CreateBuilder(args);
 // configured via nlog.config with Console + rolling File targets.
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
+AgentPlatform.HostLogging.HostLoggingSetup.Apply(builder.Environment.IsDevelopment()); // async targets are flushed by LogManager.Shutdown on exit; console only in Development (build-scale-baseline).
 
 // CC-F01: outside Development and Test the Broker refuses a plain-HTTP listener on a non-loopback address (the secret and the service token would cross the network in clear).
 BrokerListenerGuard.Validate(builder.Configuration, builder.Environment.EnvironmentName);
@@ -104,7 +105,15 @@ app.UseAuthorization();
 
 app.MapCredentialEndpoints();
 
-app.Run();
+// A graceful stop returns from Run; the finally flushes the async NLog queues (the ProcessExit hook covers the rest).
+try
+{
+    app.Run();
+}
+finally
+{
+    NLog.LogManager.Shutdown();
+}
 
 /// <summary>
 /// Exposes the generated <c>Program</c> class to <c>WebApplicationFactory&lt;Program&gt;</c> so the host-boot tests can start this host

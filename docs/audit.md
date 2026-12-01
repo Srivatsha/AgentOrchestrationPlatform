@@ -454,6 +454,30 @@ file target** `logs/audit-<date>.jsonl` (`final="true"`, so audit records never 
 ship to a SIEM, point a collector at that file, or replace the `audit` target with a network target (for example NLog's
 `Network` target with `JsonLayout`) for the same logger. Fields are stable; the event properties are the keys above.
 
+### Async targets, the security file and what is lost (build-scale-baseline)
+
+Every file target is wrapped in an NLog `AsyncWrapper` with a bounded queue (10,000), so a log call only enqueues and never waits for disk.
+
+* **`logs/audit-<date>.jsonl`** (logger `AgentPlatform.Audit`, final): overflow action **Block**.
+* **`logs/security-<date>.jsonl`** (new; JSON lines with time, level, logger, trace, span, message, exception): overflow action **Block**. It carries
+  (1) the security notices from `AgentPlatform.PlatformApi.Security` and `AgentPlatform.CredentialBroker.Security` (401/403) and the fallback audit-action loggers
+  (`LoggingRelationalUsageRecorder`, `LoggingBrowserSessionAudit`), and (2) **every Warn-and-above line from any `AgentPlatform.*` logger**. Part 2 is how the
+  audit and security *failure* notices (audit write failed, deferred audit queue full, broker audit trail errors, the Runner's connector-secret and credential-source
+  warnings) reach a Block target: they are logged under their own component categories, not under `AgentPlatform.Audit`. The rule is not final, so those lines also
+  reach the general file. Because the layout is JSON, a CR or LF in a message (for example a request path) is escaped and cannot forge a second line.
+* **general `file`** (everything else): overflow action **Discard**; losing operational lines in a burst is accepted. Development adds an async Discard console that
+  mirrors the general file's rules only: audit records are never mirrored, security notices are mirrored in Development only.
+
+**Block is an availability-for-integrity trade, and it is not a guarantee.** Block prevents loss from queue overflow only. A hung or very slow log volume stalls the
+threads that log audit or security lines (and can delay process exit by the flush timeout); a write error or a full disk still loses the lines (NLog's internal log,
+`logs/nlog-internal.log`, level Warn, file only, never the console, records the failure); a crash or `kill -9` loses queued lines (the flush runs on a graceful stop,
+`ProcessExit` and an unhandled exception). Use a **local disk** for `logs/` (not a network share) and **monitor free space** on it. The audit trail of record is
+`IAuditWriter` to SQL; the NLog files are the SIEM copy.
+
+**Retention.** `maxArchiveFiles` is 400 for audit and security and 14 for the general file. NLog 6 does not enforce it when `archiveFileName`/`archiveEvery` are
+combined with a `${shortdate}` file name (verified by test with real files), so the configs set neither and NLog deletes the oldest date-named files itself.
+`logs/` and `nlog.config` must be ACL-restricted to the service account and operators: `nlog.config` is `autoReload`, so anyone who can write it can change what is logged.
+
 ## 9. The Admin read API
 
 `GET /api/v1/audit/events` (a **user** route in the Platform API; never a service principal: they get 403).
