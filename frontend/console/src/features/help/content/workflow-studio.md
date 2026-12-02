@@ -115,12 +115,17 @@ A **Calculate** step (under **Flow control**) works out named values from earlie
 
 **A Decision that compares two values.** Under **Compare with**, a Decision offers **A fixed value** (the Expected value box, as before) or **Another value from the run**: exactly one value from an earlier step, picked with **Insert value from a step**, for example `{{nodes.calc.output.tolerance}}`. A value from the run replaces the fixed value: if both are set, only the value from the run is used. Numbers are compared as numbers (12.50 equals 12.5, even when one arrives as text), text ignores upper and lower case, and dates are compared by day and time. Two values that cannot be compared fail the step with a plain reason. A Decision on a calculated value reads well on the canvas, for example `variance ≤ tolerance?`. Existing decisions are not changed.
 
+## What an agent step can use
+
+Select an agent step and look under **Can use** in the properties. It lists what the pinned agent version may use, for example *Browser on Vendor Portal*, *SQL on DemoLab ERP* and *Calculate*, each with a tick when this project has an approved link to the connection. If the project has none, the list says **This project has no approved link to Vendor Portal.** (with *A request is waiting for approval.* when one has been asked for) and offers **Link it in Projects**, which opens the project's Connections tab. The agent's capabilities are edited in [Agent Hub](/help/agent-hub), not here. With no project selected, Studio cannot tell, so it shows no warning.
+
 ## Validate
 
 Studio checks the graph as you work and lists the problems in the validation panel on the right (in the **Properties** tab of the side dock, see below). Select a problem to jump to the step it concerns.
 
 - A problem marked as blocking must be fixed before you can **Save version**.
 - Typical problems are a missing start step, a connection that points nowhere, a step that cannot be reached from the start, or a required property that is empty.
+- An agent step whose pinned version uses a connection this project has no approved link to gets a **warning** (the same sentence as under *Can use*). It never blocks saving: a link can be approved later, and the step stops with a plain message at run time if it still has none.
 
 ## Simulate
 

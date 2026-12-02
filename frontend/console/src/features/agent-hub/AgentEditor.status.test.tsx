@@ -189,11 +189,11 @@ describe('AgentEditor header, chip and info line', () => {
     expect(saveAgentDraft).not.toHaveBeenCalled();
   });
 
-  it('is short sections: six tabs, one panel shown at a time, history and where-used collapsed', async () => {
+  it('is short sections: seven tabs (Capabilities and tools added in 17d), one panel shown at a time, history and where-used collapsed', async () => {
     mount(client(true));
     await screen.findByRole('heading', { name: 'Triage agent' });
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent);
-    expect(tabs).toEqual(['Basics', 'Instructions', 'Input and output', expect.stringMatching(/^Tools/), 'Limits', 'Advanced']);
+    expect(tabs).toEqual(['Basics', 'Instructions', 'Input and output', expect.stringMatching(/^Tools/), 'Capabilities and tools', 'Limits', 'Advanced']);
     expect(screen.getByRole('tabpanel', { name: 'Basics section' })).toBeVisible();
     const limits = document.querySelector('[role="tabpanel"][aria-label="Limits section"]');
     expect(limits).not.toBeVisible();

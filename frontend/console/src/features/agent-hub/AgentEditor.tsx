@@ -37,19 +37,24 @@
  * Updated 2026-11-25 (build-starter-agents phase 2, revision 2): a publish refused with TOOLS_NOT_PUBLISHED or TOOLS_NOT_IN_DRAFT shows the server's
  * message and each named tool as a link to the tool. When the agent detail lists intended tools (from a template) that are now Published but not in
  * the draft, the draft's tool selection is pre-filled with them (once, after the pinned tools' names are known) and a note says to save to keep them.
+ * Updated 2026-12-02 (build-capabilities-17d): a "Capabilities and tools" tab (CapabilitiesTab) edits the version's declared capabilities in the working copy;
+ * Save draft sends them with the draft (the server REPLACES a draft's declarations on every save, so they are always sent when there are any or there were any),
+ * a refused capability is shown on that tab beside its row and field, and "Replace with a capability" swaps an older style tool for a capability in the draft only.
  */
 import { Link, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
-import { ApiError } from '@/shared/api/errors';
+import { ApiError, type ApiErrorItem } from '@/shared/api/errors';
 import { SchemaEditor, SchemaJsonField, type SchemaProblem } from '@/shared/schema/SchemaEditor';
 import { schemaTextProblem } from '@/shared/schema/schemaForm';
 import type { AgentDetail, AgentDraftInput, AgentToolCallSettings, AgentVersionDefinition } from '@/shared/api/IAgentCatalogClient';
+import type { AgentCapability } from '@/shared/api/ICapabilityTypesClient';
 import type { ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
 import { Alert, Breadcrumbs, Button, CollapsibleSection, DetailPageLayout, DetailsCard, GuardedButton, ReadOnlyNote, Section, publishBlockedReason, saveBlockedReason, versionChip, type BreadcrumbItem, type TabDef } from '@/shared/ui';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { IconAgentHub } from '@/shared/ui/icons';
 import { HubLoadNotice, ProjectCell, StatusPill } from './HubParts';
+import { CapabilitiesTab } from './capabilities/CapabilitiesTab';
 import { AgentUsagePanel } from './UsagePanels';
 import { DiffText, FieldChangeList, VersionCompare } from './VersionCompare';
 import { EXTRACTOR_INPUT, EXTRACTOR_OUTPUT, VALIDATOR_INPUT, VALIDATOR_OUTPUT } from './schemaExamples';
@@ -75,10 +80,12 @@ interface AgentForm {
   inputSchema: string;
   /** The output (result) schema as JSON text; empty means none (the agent answers plain text). */
   outputSchema: string;
+  /** The capabilities the version may use (names and ids only). */
+  capabilities: AgentCapability[];
 }
 
 /** Starting values for an agent with no version yet (inside the server's limits). */
-const DEFAULT_FORM: AgentForm = { name: '', description: '', instructions: '', modelAlias: '', maxIterations: '10', maxContextTokens: '8000', perResponse: '8', perNode: '32', toolVersionIds: [], inputSchema: '', outputSchema: '' };
+const DEFAULT_FORM: AgentForm = { name: '', description: '', instructions: '', modelAlias: '', maxIterations: '10', maxContextTokens: '8000', perResponse: '8', perNode: '32', toolVersionIds: [], inputSchema: '', outputSchema: '', capabilities: [] };
 
 /**
  * Builds the form from a version and the agent's identity.
@@ -100,6 +107,7 @@ function formFrom(v: AgentVersionDefinition | undefined, agent: { name: string; 
     toolVersionIds: [...v.toolVersionIds],
     inputSchema: v.inputSchemaJson ?? '',
     outputSchema: v.outputSchemaJson ?? '',
+    capabilities: (v.capabilities ?? []).map((c) => ({ capabilityKey: c.capabilityKey, connectionId: c.connectionId ?? null, allowedOperations: [...c.allowedOperations], secureTextAssetName: c.secureTextAssetName ?? null })),
   };
 }
 
@@ -159,10 +167,14 @@ function validateForm(f: AgentForm): string[] {
 /**
  * Converts the form to the save-draft payload.
  * @param f A form that passed `validateForm`.
- * @returns The draft input; an empty model alias becomes null (the default route).
+ * @param hadCapabilities True when the version this working copy started from declared capabilities.
+ * @returns The draft input; an empty model alias becomes null (the default route). The capabilities are sent whenever there are any, or there were any
+ * (the server replaces a draft's declarations on every save, so an empty list is how the last one is removed); an agent that never had any sends none, as before.
  */
-function toDraft(f: AgentForm): AgentDraftInput {
+function toDraft(f: AgentForm, hadCapabilities = false): AgentDraftInput {
+  const withCapabilities = f.capabilities.length > 0 || hadCapabilities ? { capabilities: f.capabilities.map((c) => ({ capabilityKey: c.capabilityKey, connectionId: c.connectionId, allowedOperations: c.allowedOperations, secureTextAssetName: c.secureTextAssetName ?? null })) } : {};
   return {
+    ...withCapabilities,
     systemInstructions: f.instructions,
     modelAlias: f.modelAlias.trim() === '' ? null : f.modelAlias.trim(),
     maxIterations: Number(f.maxIterations),
@@ -355,6 +367,8 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
   /** Problems the two field lists report about their own rows (repeated or reserved names, limits that are not numbers); they block Save like any other problem. */
   const [rowIssues, setRowIssues] = useState<{ input: string[]; output: string[] }>({ input: [], output: [] });
   const [schemaErrors, setSchemaErrors] = useState<{ input: SchemaProblem[]; output: SchemaProblem[] }>({ input: [], output: [] });
+  /** Problems the last refused save listed for the capabilities (paths `capabilities[n]...`); cleared by the next change to them. */
+  const [capabilityErrors, setCapabilityErrors] = useState<ApiErrorItem[]>([]);
   const [detailVersionId, setDetailVersionId] = useState<string | null>(null);
 
   const detailVersion = versions.find((v) => v.agentVersionId === detailVersionId) ?? versions[0];
@@ -451,6 +465,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
     if (problems.length > 0) return;
     setAction('save');
     setSchemaErrors({ input: [], output: [] });
+    setCapabilityErrors([]);
     const errors: string[] = [];
     let reloadAdvised = false;
     let renamed = false;
@@ -471,7 +486,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
       }
       if (definitionDirty) {
         try {
-          await agentAuthoringClient.saveAgentDraft(agent.agentId, toDraft(form));
+          await agentAuthoringClient.saveAgentDraft(agent.agentId, toDraft(form, (working?.capabilities ?? []).length > 0));
           drafted = true;
         } catch (e) {
           if (e instanceof ApiError && e.code === 'AGENT_SCHEMA_INVALID') {
@@ -480,6 +495,11 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
             setSchemaErrors({ input: split.input, output: split.output });
             setTab('io');
             errors.push(`A schema was not accepted, so nothing was saved. See the problems under the schema editors.${split.other.length > 0 ? ` ${split.other.map((o) => o.message).join(' ')}` : ''}`);
+          } else if (e instanceof ApiError && e.errors.some((x) => x.path.startsWith('capabilities['))) {
+            // A capability was refused: nothing was saved. Show each problem beside its row and field on the Capabilities and tools tab.
+            setCapabilityErrors(e.errors.filter((x) => x.path.startsWith('capabilities[')));
+            setTab('capabilities');
+            errors.push('A capability was not accepted, so nothing was saved. See the problems on the Capabilities and tools tab.');
           } else {
             const failed = describeCatalogFailure(e, 'save this draft');
             errors.push(failed.message);
@@ -556,6 +576,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
     { id: 'instructions', label: 'Instructions' },
     { id: 'io', label: 'Input and output' },
     { id: 'tools', label: 'Tools', count: form.toolVersionIds.length },
+    { id: 'capabilities', label: 'Capabilities and tools', count: form.capabilities.length || undefined },
     { id: 'limits', label: 'Limits' },
     { id: 'advanced', label: 'Advanced' },
   ];
@@ -829,6 +850,28 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
               )}
             </fieldset>
           </Section>,
+        )}
+        {panel(
+          'capabilities',
+          'Capabilities and tools',
+          tab !== 'capabilities' ? null : (
+            <CapabilitiesTab
+              capabilities={form.capabilities}
+              readOnly={readOnly}
+              agentProjectId={agent.projectId}
+              tools={form.toolVersionIds.map((id) => ({ versionId: id, label: toolLabel(id), definition: toolNames.get(id.toLowerCase()) }))}
+              serverErrors={capabilityErrors}
+              onChange={(next) => {
+                setCapabilityErrors([]);
+                set('capabilities', next);
+              }}
+              onReplaceTool={(toolVersionId, capability) => {
+                // Draft only: the capability goes in and the tool comes off the working copy. Saving the draft keeps both changes; nothing is published.
+                setCapabilityErrors([]);
+                setForm((f) => ({ ...f, capabilities: [...f.capabilities, capability], toolVersionIds: f.toolVersionIds.filter((x) => x !== toolVersionId) }));
+              }}
+            />
+          ),
         )}
         {panel(
           'limits',

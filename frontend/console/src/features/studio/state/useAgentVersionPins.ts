@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '@/shared/api/errors';
 import type { AgentCatalogDetail, IAgentCatalogClient } from '@/shared/api/IAgentCatalogClient';
+import type { AgentCapability } from '@/shared/api/ICapabilityTypesClient';
 import { AGENT_ID_KEY, AGENT_INVOKE_TYPE_ID, AGENT_VERSION_ID_KEY } from '../domain/nodeTypes/agentInvokeNodeType';
 import type { AgentContract, AgentPinStatus } from '../domain/nodeTypes/INodeTypeDefinition';
 import type { WorkflowGraph } from '../domain/types';
@@ -60,12 +61,34 @@ export function computeAgentContracts(graph: WorkflowGraph, loaded: ReadonlyMap<
   return contracts;
 }
 
+/**
+ * Computes the capabilities of every pinned version a graph names, from what has been loaded (build-capabilities-17d).
+ * @param graph The graph being edited.
+ * @param loaded Per lower-case agent id: its detail, or null when the agent does not exist.
+ * @returns Lower-case agentVersionId to the version's declared capabilities (empty for a version that declares none), only for versions that were found.
+ * @remarks Steps: for each agent.invoke node with both ids whose agent is loaded and lists the version, record its capabilities (an older server that sends none means an empty list).
+ */
+export function computeAgentCapabilities(graph: WorkflowGraph, loaded: ReadonlyMap<string, AgentCatalogDetail | null>): ReadonlyMap<string, readonly AgentCapability[]> {
+  const out = new Map<string, readonly AgentCapability[]>();
+  for (const node of graph.nodes) {
+    if (node.nodeType !== AGENT_INVOKE_TYPE_ID) continue;
+    const agentId = (node.properties[AGENT_ID_KEY] ?? '').trim().toLowerCase();
+    const versionId = (node.properties[AGENT_VERSION_ID_KEY] ?? '').trim().toLowerCase();
+    if (agentId === '' || versionId === '') continue;
+    const version = loaded.get(agentId)?.versions.find((v) => v.agentVersionId.toLowerCase() === versionId);
+    if (version) out.set(versionId, version.capabilities ?? []);
+  }
+  return out;
+}
+
 /** What the catalog says about the versions an open graph pins. */
 export interface AgentVersionInfo {
   /** Published, draft or not found, per lower-case version id. */
   readonly pins: ReadonlyMap<string, AgentPinStatus>;
   /** The input and output schemas, per lower-case version id. */
   readonly contracts: ReadonlyMap<string, AgentContract>;
+  /** The capabilities each pinned version declares, per lower-case version id. */
+  readonly capabilities: ReadonlyMap<string, readonly AgentCapability[]>;
 }
 
 /**
@@ -106,7 +129,8 @@ export function useAgentVersionInfo(graph: WorkflowGraph, client: IAgentCatalogC
 
   const pins = useMemo(() => computeAgentVersionPins(graph, loaded), [graph, loaded]);
   const contracts = useMemo(() => computeAgentContracts(graph, loaded), [graph, loaded]);
-  return useMemo(() => ({ pins, contracts }), [pins, contracts]);
+  const capabilities = useMemo(() => computeAgentCapabilities(graph, loaded), [graph, loaded]);
+  return useMemo(() => ({ pins, contracts, capabilities }), [pins, contracts, capabilities]);
 }
 
 /**

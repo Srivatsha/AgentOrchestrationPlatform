@@ -42,6 +42,7 @@ The page is split into short sections, shown as tabs attached to the bottom of t
 - **Agent instructions**: what the agent is told to do and how to answer.
 - **Input and output** (optional): the named fields a workflow gives the agent, and the fields it answers with, each as a **field list** (name, type, required, description). Open **More options** on a field for allowed values, a pattern, length or number limits, "may be empty", and "refuse fields that are not listed". Fields can be nested to any depth, and every starter template's schema opens in the list. Anything the list does not edit is kept as written and listed under the field. **Load example** fills in a Document Extractor or Validator starting point. Schemas are frozen when the version is published. See [Agent contracts](/help/agent-contracts).
 - **Tools**: pick from tools that have a Published version and are not archived. Each tool is pinned at the version shown.
+- **Capabilities and tools**: what this version may use besides plain tools. See [Capabilities and tools](#capabilities-and-tools-tab).
 - **Limits**: how many steps one run may take, how much text the agent may hold, and the **tool-call limits** (the most tool calls in one model response and in one run step). A call the platform refuses, or one that is malformed or names an unknown tool, still counts, and so does handing back an answer that has an output schema, so leave room. A tenant maximum can lower the limits further; Admins see that maximum next to the fields.
 - **Advanced**: the same input and output schemas as JSON text. Edit either the list or the text; they are one schema, so nothing is lost when you switch.
 
@@ -131,7 +132,23 @@ Before every action the project's link is checked, exactly as for a tool: if the
 
 If the version fixed a **Credential asset** for typing a login, the model can ask the browser to type the stored username or password, and nothing else: the value goes from the vault straight into the page and is never in an argument, a result, a log or the audit trail. Before typing, the platform checks again that the asset is a Credential asset of this connection's login that this project can use; if not, the step stops.
 
-Everything the model reads, a page, a table cell or a query result, is untrusted text. It cannot add an action, widen one or change the connection. The audit trail shows which capability each browser and SQL event belonged to. An operation the platform has switched off is not offered, even to a version that was published with it, and one switched off while a step runs stops that step (`CAPABILITY_OPERATION_DISABLED`). Capability actions use the newest Published version of the connection's connector definition at the time the step starts (publishing a definition needs a second person), and a project link that selects operations still limits what is allowed. Agent Hub and Workflow Studio screens for declaring capabilities come later.
+Everything the model reads, a page, a table cell or a query result, is untrusted text. It cannot add an action, widen one or change the connection. The audit trail shows which capability each browser and SQL event belonged to. An operation the platform has switched off is not offered, even to a version that was published with it, and one switched off while a step runs stops that step (`CAPABILITY_OPERATION_DISABLED`). Capability actions use the newest Published version of the connection's connector definition at the time the step starts (publishing a definition needs a second person), and a project link that selects operations still limits what is allowed. You declare capabilities on the agent's **Capabilities and tools** tab (see [Capabilities and tools](#capabilities-and-tools-tab)), and Workflow Studio shows what an agent step can use (see [Workflow Studio](/help/workflow-studio)).
+
+## Capabilities and tools tab
+
+Open an agent, then the **Capabilities and tools** tab. The **Capabilities** table lists what this version may use, one row each: the **capability** (for example Browser, SQL or Calculate), the **connection** it uses, and the **actions** allowed. Actions that change data in the other system are shown in bold and in the warning colour; any action the platform has turned off is marked *(turned off)*; a stored login is shown as *Sign in with "name"*. A capability the platform cannot run yet is greyed out and says so. Everything in the table, and every name, action and description in the dialog, comes from the platform's list of capabilities, so a capability the platform adds later appears here without a new release.
+
+**Add capability** opens **Add a capability**:
+1. Choose the **capability**. One that is not available yet is greyed out, and one this agent already uses cannot be added again: a capability uses **one connection only**, so edit the existing row instead.
+2. Choose the **connection**. Only approved connections of the matching kind are offered. Calculate needs no connection.
+3. Tick the **actions** the agent may use. Read actions are ticked for you. Actions marked **Changes data** start unticked. An action the platform has turned off is not offered.
+4. Browser only: an optional **Sign in with** login, picked from the Credential assets of this project or shared ones that match the connection. It appears only while the typing action is ticked. You choose the login here; the agent never sees or picks it.
+
+When any action changes data, or a login is chosen, a notice says **a second person must publish this version**. The author cannot publish it; someone else with permission to publish must.
+
+**Edit** and **Remove** change the draft only. Nothing is saved until you press **Save draft**. If the platform refuses a capability on save (for example the connection was archived), nothing is saved, the tab opens, and the reason is written under the row and beside the field it belongs to.
+
+**Older style tools.** Below the table the tools pinned to this version are listed. A tool that runs against a connection a capability now covers is marked **Older style** and offers **Replace with a capability**. It opens the same dialog filled in from the tool's connection and action. Press **Replace** and the capability is added to the draft and the tool comes off it, in one step. This changes the draft only: it is never published, and you can leave without saving to undo it. Tools are not converted automatically, and old tools keep working when you leave them as they are. Add or remove other tools on the **Tools** tab.
 
 ## Long lists
 

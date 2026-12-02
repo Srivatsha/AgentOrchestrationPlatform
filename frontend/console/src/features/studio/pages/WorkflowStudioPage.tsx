@@ -63,6 +63,7 @@ import { StudioLifecycleActions } from '../components/Toolbar/StudioToolbar';
 import { useProjectScope } from '@/features/projects/useProjectScope';
 import { useWorkflowAutosave } from '../state/useWorkflowAutosave';
 import { useAgentVersionInfo } from '../state/useAgentVersionPins';
+import { useCapabilityUse } from '../state/useCapabilityUse';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ATLAS_SAMPLE_GRAPH } from '../domain/__fixtures__/atlasSampleGraph';
 import type { EdgeConditionType, WorkflowGraph } from '../domain/types';
@@ -272,10 +273,12 @@ export function WorkflowStudioPage() {
   // agentVersionPins is the catalog's answer for each pinned agent version, so an unpublished pin is flagged while editing.
   const { agentCatalogClient } = useClients();
   // agentContracts adds each pinned version's input and output schema: typed bindings, type-mismatch and needs_review warnings.
-  const { pins: agentVersionPins, contracts: agentContracts } = useAgentVersionInfo(store.graph, agentCatalogClient);
+  const { pins: agentVersionPins, contracts: agentContracts, capabilities: agentCapabilities } = useAgentVersionInfo(store.graph, agentCatalogClient);
+  // capabilityUse: what each pinned agent version can use and whether this project has an approved link to each connection. The inspector's Can use list and the validate warning share it.
+  const capabilityUse = useCapabilityUse(agentCapabilities, selectedProjectId);
   const validator = useMemo(
-    () => (nodeTypes ? new GraphValidator(nodeTypes, { currentWorkflowId: workflowId || undefined, agentVersionPins, agentContracts }) : null),
-    [nodeTypes, workflowId, agentVersionPins, agentContracts],
+    () => (nodeTypes ? new GraphValidator(nodeTypes, { currentWorkflowId: workflowId || undefined, agentVersionPins, agentContracts, capabilityUse }) : null),
+    [nodeTypes, workflowId, agentVersionPins, agentContracts, capabilityUse],
   );
   const simulator = useMemo(() => (nodeTypes ? new GraphSimulator(nodeTypes) : null), [nodeTypes]);
 
@@ -1007,6 +1010,7 @@ export function WorkflowStudioPage() {
                   graph={store.graph}
                   registry={nodeTypes}
                   agentContracts={agentContracts}
+                  capabilityUse={capabilityUse}
                   isStart={selectedNode.nodeId === store.graph.startNodeId}
                   onPropertyChange={(key, value) => {
                     const actions = planPropertyChange(store.graph, selectedNode.nodeId, key, value);
