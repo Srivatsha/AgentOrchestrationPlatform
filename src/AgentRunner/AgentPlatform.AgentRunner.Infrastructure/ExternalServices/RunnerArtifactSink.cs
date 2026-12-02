@@ -31,7 +31,7 @@ public sealed class RunnerArtifactSink : IResultArtifactSink, IBinaryArtifactSin
     /// <remarks>
     /// Steps:
     /// 1. Read the run's project from its own records (tenant from the validated run context).
-    /// 2. Turn the node id into its Guid key and hand the document to the writer with the tool version that produced it.
+    /// 2. Turn the node id into its Guid key and hand the document to the writer with the tool version that produced it (Guid.Empty, a capability action of build-capabilities-17b, is stored as no tool version).
     /// 3. Return the artifact id or the writer's code.
     /// </remarks>
     public async Task<ArtifactSinkResult> WriteAsync(ArtifactSinkScope scope, byte[] document, int recordCount, CancellationToken cancellationToken)

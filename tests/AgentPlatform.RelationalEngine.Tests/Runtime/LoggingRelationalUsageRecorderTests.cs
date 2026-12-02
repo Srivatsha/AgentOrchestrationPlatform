@@ -30,7 +30,7 @@ public sealed class LoggingRelationalUsageRecorderTests
         var properties = typeof(RelationalUsageRecord).GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.Name != "EqualityContract").ToList();
 
         var strings = properties.Where(p => p.PropertyType == typeof(string)).Select(p => p.Name).OrderBy(n => n).ToArray();
-        Assert.Equal(new[] { "Action", "NodeKey", "OperationKey", "OperationKind", "Outcome", "TruncatedBy" }, strings);
+        Assert.Equal(new[] { "Action", "Capability", "NodeKey", "OperationKey", "OperationKind", "Outcome", "TruncatedBy" }, strings); // Capability (build-capabilities-17b): the fixed capability key (sql), never a value
         // SE-B09: the query-text reference is a QueryTextDigest (64 lower-case hex characters and nothing else), bool? is the loginCanWrite flag.
         var allowed = new[] { typeof(string), typeof(Guid), typeof(Guid?), typeof(int), typeof(int?), typeof(long), typeof(long?), typeof(bool), typeof(bool?), typeof(QueryTextDigest?) };
         Assert.All(properties, p => Assert.Contains(p.PropertyType, allowed));

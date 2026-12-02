@@ -123,6 +123,16 @@ The **Node types** tab is the reference for every step Workflow Studio can place
 In [Workflow Studio](/help/workflow-studio), an agent step picks an **agent** and then one **Published version**. If the agent has a newer Published version than the one pinned, the step shows a notice and a **Switch** button. The pin never moves by itself.
 
 
+## Capabilities in a run
+
+An agent version that declares **capabilities** (Browser or SQL on one connection, or Calculate) can use them in a run. The model is offered one action for each operation the version allows and the platform has switched on, named after the capability and the operation, for example `browser_click`, `sql_read_table` or `calculate_evaluate`. The model never sees or chooses a connection, a host, a login or a vault name, and for SQL it sees only the names and descriptions of the approved queries and tables, never the SQL text. The limits on tool calls per version count capability actions too.
+
+Before every action the project's link is checked, exactly as for a tool: if the project has no approved link to the connection, or its link does not allow the operation, the step stops with a plain message (for example "This project cannot use Vendor Portal"). Calculate has no connection, so it needs no link. SQL stays read-only. The browser closes at the end of the step.
+
+If the version fixed a **Credential asset** for typing a login, the model can ask the browser to type the stored username or password, and nothing else: the value goes from the vault straight into the page and is never in an argument, a result, a log or the audit trail. Before typing, the platform checks again that the asset is a Credential asset of this connection's login that this project can use; if not, the step stops.
+
+Everything the model reads, a page, a table cell or a query result, is untrusted text. It cannot add an action, widen one or change the connection. The audit trail shows which capability each browser and SQL event belonged to. An action that the platform switches off while a step runs stops that step. Agent Hub and Workflow Studio screens for declaring capabilities come later.
+
 ## Long lists
 
 Lists show 25 rows at a time. Under the table, choose 25, 50 or 100 rows per page, or use the first, previous, next and last buttons. The page is kept in the address, so Back returns you to it.

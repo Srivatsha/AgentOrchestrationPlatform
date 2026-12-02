@@ -112,7 +112,7 @@ public sealed class SecureTextUnitTests
     public void SessionTypeHoldsNoStringOfSecretShape()
     {
         var types = new[] { typeof(BrowserSessionEntry), typeof(BrowserSessionRegistry), typeof(BrowserToolOutcome), typeof(BrowserToolCall), typeof(SecureTextContext), typeof(SecureTextFacts), typeof(BrowserAuditContext), typeof(BrowserSessionOpened), typeof(BrowserSessionClosed) };
-        var allowed = new HashSet<string>(StringComparer.Ordinal) { "Handle", "NodeId", "ProfileDirectory", "LogLabel", "HandlePrefix", "Reason", "TargetHost", "FieldKind", "OperationKey", "ResultJson", "ErrorCode", "ErrorMessage", "ToolCredentialTargetType", "ToolCredentialScopeName", "FixedParametersJson", "ArgumentsJson", "Prefix" };
+        var allowed = new HashSet<string>(StringComparer.Ordinal) { "Handle", "NodeId", "ProfileDirectory", "LogLabel", "HandlePrefix", "Reason", "TargetHost", "FieldKind", "OperationKey", "ResultJson", "ErrorCode", "ErrorMessage", "ToolCredentialTargetType", "ToolCredentialScopeName", "FixedParametersJson", "ArgumentsJson", "Prefix", "Capability" }; // Capability (build-capabilities-17b): the fixed capability key written to the audit events, never a value
         foreach (var type in types)
         {
             var members = type.GetFields(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)

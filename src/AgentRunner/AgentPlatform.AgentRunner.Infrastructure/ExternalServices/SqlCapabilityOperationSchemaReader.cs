@@ -3,7 +3,6 @@
 // capability action comes from data (the owner's no-hard-coding rule) and not from a C# copy. Reference data only: it reads platform built-in connectors (TenantId IS NULL), only Available
 // operations, with a parameterised query. It returns the schema text and nothing else; no tenant data and no secret is involved.
 
-using AgentPlatform.AgentRunner.Application.Interfaces;
 using Microsoft.Data.SqlClient;
 
 namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
