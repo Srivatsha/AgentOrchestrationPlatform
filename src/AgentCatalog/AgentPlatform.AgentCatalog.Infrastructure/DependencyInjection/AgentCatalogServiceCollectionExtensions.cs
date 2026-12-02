@@ -6,6 +6,7 @@
 
 using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentCatalog.Application.Interfaces;
+using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Infrastructure.Context;
 using AgentPlatform.AgentCatalog.Infrastructure.Persistence;
@@ -57,6 +58,11 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddScoped<ICallerContextAccessor>(sp => sp.GetRequiredService<CallerContextAccessor>());
 
         services.AddScoped<CatalogCallerGuard>();
+        // build-capabilities-17a: capability declarations are judged by the registry-based service over three reads (connection facts in the caller's tenant, operation availability, the secure-text asset check registered below).
+        services.TryAddSingleton<IConnectorAvailabilityReader>(_ => new SqlConnectorAvailabilityReader(connectionString));
+        services.AddScoped<ICapabilityConnectionReader>(_ => new SqlCapabilityConnectionReader(connectionString));
+        services.AddScoped<ICapabilityDeclarationService, CapabilityDeclarationService>();
+        services.AddSingleton<ICapabilityTypeReader, CapabilityTypeReader>();
         services.AddScoped<IAgentCatalogReader, AgentCatalogReader>();
         services.AddScoped<IAgentCatalogWriter, AgentCatalogWriter>();
         services.AddScoped<IToolCatalogReader, ToolCatalogReader>();

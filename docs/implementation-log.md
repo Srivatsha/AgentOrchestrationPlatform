@@ -9,6 +9,12 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-12-01: Capabilities 17a, declaration half (branch feat/capabilities-17a; chunk build-capabilities-17a; migration 0082; NOT YET MERGED)
+- An agent version can declare capabilities ("may use Browser on Vendor Portal"): code registry `CapabilityRegistry` (browser: open_browser, navigate_to_url, click and type_into as Write, get_text, extract_table; sql: describe_schema, read_table, query, read-only; calculate: evaluate, no connection), table `agents.AgentVersionCapabilities` and `ref.CapabilityCodes` (migration 0082), with guard triggers (frozen once Published, same tenant, connection presence, engine) and a SQL maker-checker trigger.
+- Save and publish validate each declaration with stable `CAPABILITY_*` and `SECURE_TEXT_*` codes: connection in the caller's tenant (foreign looks like missing), Active, right engine; operations belong to the capability and are Available; one declaration per capability; calculate takes no connection; secure text names a Credential asset and needs type_into. A write operation or secure text means the author cannot publish (409); read-only versions are unchanged.
+- API: draft save and version/detail reads carry `capabilities[{capabilityKey, connectionId, allowedOperations[], secureTextAssetName?, requiresChecker}]`; `GET /api/v1/capability-types` lists the registry (agents.view). The draft-save audit event records a capability count and a needs-checker flag only.
+- Nothing reads the rows at run time yet (17b) and there are no screens (17d). Follow-up: Security and QA review; full AgentRunner suite at merge.
+
 ## 2026-11-30: Run origin, backend half (branch feat/run-origin; migration 0081; merged to master 2026-11-30)
 - Each Runner has a fixed Runner ID (configuration, else a persisted file outside the repository), logged once with its machine name and OS account. A new activity, gated by the run-input flag `RecordsRunHost` that the dispatcher sets, writes `execution.RunExecutionHosts` at run start and after an approval or timer wait resumes; idempotent per run and sequence, flag off writes nothing and replays unchanged.
 - Run list and detail gain `startedBy {kind, label, isRerun}`; detail gains `ranOn` and (only when the Runner changed after a wait) `resumedOn`; the list takes `startedByKind` with the existing project scoping. Older runs show no host data.

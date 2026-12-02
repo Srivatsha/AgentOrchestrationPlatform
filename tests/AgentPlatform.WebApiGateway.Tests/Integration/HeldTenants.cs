@@ -219,6 +219,7 @@ public sealed class HeldTenants : IAsyncDisposable
         "DELETE FROM security.CredentialPresenceChecks WHERE TenantId = @T;",
         "DELETE FROM security.TenantCredentialScopes WHERE TenantId = @T;",
         "DELETE FROM intake.Intakes WHERE TenantId = @T;",
+        "DELETE c FROM agents.AgentVersionCapabilities c JOIN agents.AgentVersions v ON v.AgentVersionId = c.AgentVersionId JOIN agents.Agents a ON a.AgentId = v.AgentId WHERE a.TenantId = @T AND NOT EXISTS (SELECT 1 FROM agents.AgentVersions p WHERE p.AgentId = a.AgentId AND p.Status <> N'Draft');",
         "DELETE l FROM agents.AgentVersionTools l JOIN agents.AgentVersions v ON v.AgentVersionId = l.AgentVersionId JOIN agents.Agents a ON a.AgentId = v.AgentId WHERE a.TenantId = @T AND NOT EXISTS (SELECT 1 FROM agents.AgentVersions p WHERE p.AgentId = a.AgentId AND p.Status <> N'Draft');",
         "DELETE v FROM agents.AgentVersions v JOIN agents.Agents a ON a.AgentId = v.AgentId WHERE a.TenantId = @T AND NOT EXISTS (SELECT 1 FROM agents.AgentVersions p WHERE p.AgentId = a.AgentId AND p.Status <> N'Draft');",
         "DELETE t FROM agents.AgentTemplateTools t JOIN agents.Agents a ON a.AgentId = t.AgentId WHERE a.TenantId = @T AND NOT EXISTS (SELECT 1 FROM agents.AgentVersions p WHERE p.AgentId = a.AgentId);",

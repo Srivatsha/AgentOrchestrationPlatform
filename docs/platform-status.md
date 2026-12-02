@@ -253,6 +253,13 @@ Three executables, one per trust zone (since the Platform API consolidation, `bu
   - dashboard queries have no per-family timing log and no cancellation;
   - `EfChatSessionStore.CreateSessionAsync` does not validate the project ID.
 
+### Agent version capabilities (chunk `build-capabilities-17a`, branch `feat/capabilities-17a`, migration `0082`; NOT YET MERGED)
+- **What it is:** an agent version declares the capabilities it may use (browser, sql, calculate) on one fixed connection each. Declaration only: nothing exposes them to the model or checks links at run time yet (17b), and there is no Agent Hub or Studio screen yet (17d).
+- **Registry:** `CapabilityRegistry` (AgentCatalog.Domain) holds keys, engine, operations with Read or Write class and descriptions; a test checks every operation key exists and is Available in `connectors.ConnectorOperations`. Browser click and type_into are Write; sql is read-only; calculate has no connection.
+- **Endpoints:** `PUT /api/v1/agents/{id}/draft` and the version and agent reads carry `capabilities`; `GET /api/v1/capability-types` (`agents.view`, users only). `/api/v1/capabilities` stays free for part 2. Declaring needs project access (otherwise the same 404 as a missing agent).
+- **Tables:** `agents.AgentVersionCapabilities` (one row per version and capability), `ref.CapabilityCodes`; triggers throw 50344 to 50349 (frozen when Published, tenant, connection presence, maker-checker, engine).
+- **Rules:** a write operation or secure text means the author cannot publish (409 MAKER_CHECKER, repeated in SQL); declarations are judged again at publish; codes are `CAPABILITY_*` and `SECURE_TEXT_*`.
+
 ### Agent Catalog (since `7ffd8b7`, hardened in `894d497` and `6b1a3ac`)
 - **What it is:** reusable, versioned agent and tool definitions (spec §21) in `AgentPlatform.AgentCatalog.{Domain,Application,Infrastructure}`, hosted by the Gateway. Workflows run agents through `agent.invoke`, with tool calls on real models (see Agent invoke and Tool calling below).
 - **Endpoints:**

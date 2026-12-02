@@ -30,6 +30,7 @@ public sealed record UpdateAgentHttpRequest(string? Name, string? Description);
 /// <param name="InputSchemaJson">Optional JSON Schema of the agent's input, as JSON text; null means a schema-less agent ({ text }). Passed through opaquely (ADR 0002).</param>
 /// <param name="OutputSchemaJson">Optional JSON Schema of the output envelope's result, as JSON text; null means a schema-less agent ({ text }). Passed through opaquely (ADR 0002).</param>
 /// <param name="ToolResultWindow">Optional: how many of the newest tool results a run keeps in full (0 to 50; 0 keeps all); null means the tenant default, then the platform default of 3.</param>
+/// <param name="Capabilities">Optional capabilities this version may use (build-capabilities-17a); replaces the draft's declarations; null or empty means none.</param>
 public sealed record SaveAgentDraftHttpRequest(
     string? SystemInstructions,
     string? ModelAlias,
@@ -40,7 +41,19 @@ public sealed record SaveAgentDraftHttpRequest(
     int? MaxToolCallsPerNode = null,
     string? InputSchemaJson = null,
     string? OutputSchemaJson = null,
-    int? ToolResultWindow = null);
+    int? ToolResultWindow = null,
+    IReadOnlyList<CapabilityDeclarationHttpDto>? Capabilities = null);
+
+/// <summary>One declared capability in a draft save (build-capabilities-17a): names and ids only, never a value.</summary>
+/// <param name="CapabilityKey">A key from GET /api/v1/capability-types (browser, sql, calculate).</param>
+/// <param name="ConnectionId">The one fixed connection; omit (null) for a capability that uses none (calculate).</param>
+/// <param name="AllowedOperations">The connector operation keys the version may use (at least one).</param>
+/// <param name="SecureTextAssetName">Optional NAME of a Credential asset the builder fixes for typing a login (browser only; never a value).</param>
+public sealed record CapabilityDeclarationHttpDto(
+    string? CapabilityKey,
+    Guid? ConnectionId,
+    IReadOnlyList<string>? AllowedOperations,
+    string? SecureTextAssetName = null);
 
 /// <summary>Body of PUT /api/v1/agents/settings: the tenant-wide maximum for agent tool calls.</summary>
 /// <param name="MaxToolCallsPerResponse">The most tool calls any agent version may allow per model response (1 to 64).</param>

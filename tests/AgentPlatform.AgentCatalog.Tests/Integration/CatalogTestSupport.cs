@@ -410,11 +410,16 @@ internal static class CatalogTestSupport
         return new Actor(
             tenantId,
             userId,
-            new RecordingAgentWriter(new AgentCatalogWriter(agentStore, projects, guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance), recorder),
+            new RecordingAgentWriter(new AgentCatalogWriter(agentStore, projects, guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance, CapabilitiesService()), recorder),
             toolWriter,
             new AgentCatalogReader(agentStore),
             toolReader);
     }
+
+    /// <summary>Builds the real capability declaration service (build-capabilities-17a) over the real SQL readers of the test database.</summary>
+    /// <returns>The service.</returns>
+    public static CapabilityDeclarationService CapabilitiesService() =>
+        new(new SqlCapabilityConnectionReader(ConnectionString), new SqlConnectorAvailabilityReader(ConnectionString), new SqlSecureTextAssetCheck(ConnectionString));
 
     /// <summary>Builds the real agent template service (real stores, real writers, real engine source unless one is given) for a caller holding <paramref name="codes"/>.</summary>
     /// <param name="tenantId">The caller's tenant.</param>

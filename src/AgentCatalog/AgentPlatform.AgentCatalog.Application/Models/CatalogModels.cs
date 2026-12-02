@@ -32,6 +32,7 @@ public sealed record CreateAgentRequest(Guid? ProjectId, string Name, string? De
 /// <param name="InputSchemaJson">Optional JSON Schema (as opaque JSON text) of the agent's input; null means a schema-less agent that takes { text } (ADR 0002).</param>
 /// <param name="OutputSchemaJson">Optional JSON Schema (as opaque JSON text) of the output envelope's result member; null means { text } (ADR 0002).</param>
 /// <param name="ToolResultWindow">How many of the newest tool results a run of this version keeps in full (0 to 50; 0 keeps all); null means the tenant default, then the platform default of 3 (build-agent-execution-performance).</param>
+/// <param name="Capabilities">The capabilities this draft declares (build-capabilities-17a; replaces the draft's declarations on save); null means none.</param>
 public sealed record AgentDraft(
     string SystemInstructions,
     string? ModelAlias,
@@ -42,7 +43,8 @@ public sealed record AgentDraft(
     int? MaxToolCallsPerNode = null,
     string? InputSchemaJson = null,
     string? OutputSchemaJson = null,
-    int? ToolResultWindow = null);
+    int? ToolResultWindow = null,
+    IReadOnlyList<CapabilityDeclaration>? Capabilities = null);
 
 /// <summary>One agent in a list.</summary>
 public sealed record AgentSummary(
@@ -71,7 +73,9 @@ public sealed record AgentSummary(
 /// MaxToolCallsPerResponse and MaxToolCallsPerNode are the version's tool-call caps (amended 2026-11-12); on a Published version they are
 /// the publish-time snapshot and never change. InputSchemaJson and OutputSchemaJson (ADR 0002) are the optional contract schemas as opaque JSON text,
 /// null for a schema-less agent; on a Published version they are frozen by a SQL trigger. ToolResultWindow (build-agent-execution-performance) is the optional
-/// per-version count of newest tool results kept in full (null = tenant default); frozen on a Published version like the caps.</remarks>
+/// per-version count of newest tool results kept in full (null = tenant default); frozen on a Published version like the caps.
+/// Capabilities (build-capabilities-17a) are the declared "may use Browser on this connection" rows; the store always fills the list (empty when none), a null only comes from code that builds the record by hand.
+/// Rows are frozen by a SQL trigger once the version is Published.</remarks>
 public sealed record AgentVersionDefinition(
     Guid AgentVersionId,
     Guid AgentId,
@@ -94,7 +98,8 @@ public sealed record AgentVersionDefinition(
     int MaxToolCallsPerNode = AgentToolCallLimits.DefaultPerNode,
     string? InputSchemaJson = null,
     string? OutputSchemaJson = null,
-    int? ToolResultWindow = null);
+    int? ToolResultWindow = null,
+    IReadOnlyList<CapabilityDeclaration>? Capabilities = null);
 
 /// <summary>Tool-call caps: how many calls one model response may make, and how many one agent.invoke node may make in total.</summary>
 /// <param name="MaxToolCallsPerResponse">Per model response, 1 to 64.</param>

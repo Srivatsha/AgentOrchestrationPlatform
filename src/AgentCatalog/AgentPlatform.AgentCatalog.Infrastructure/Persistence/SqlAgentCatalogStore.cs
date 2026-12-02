@@ -1,6 +1,6 @@
 // File: SqlAgentCatalogStore.cs
 // SQL Server persistence for agents, agent versions and their tool links (agents.Agents,
-// agents.AgentVersions, agents.AgentVersionTools). Every query filters by the caller's tenant (through
+// agents.AgentVersions, agents.AgentVersionTools, and the capability declarations agents.AgentVersionCapabilities of build-capabilities-17a, replaced with the draft on every save and frozen on publish by a trigger). Every query filters by the caller's tenant (through
 // agents.Agents.TenantId), so another tenant's agent or version is absent exactly like a missing one.
 // Writes run in one transaction under an UPDLOCK on the parent agent row: concurrent saves and
 // publishes for one agent are serialized, so there is one draft per agent, version numbers cannot
@@ -197,6 +197,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
     /// 3. If a Draft exists, update it in place and set AuthoredBy to the caller (the LAST saver is the author);
     ///    otherwise insert the next version number as a new Draft.
     /// 4. Replace the draft's tool links.
+    /// 5. Replace the draft's capability declarations (the writer already judged them; RequiresChecker is stored from the registry and the SQL triggers repeat the tenant, connection and publish rules).
     /// </remarks>
     public Task<Guid> SaveDraftAsync(Guid tenantId, Guid agentId, Guid authorUserId, AgentDraft draft, CancellationToken cancellationToken) =>
         SqlCatalogSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
@@ -285,6 +286,10 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                 await using var clear = SqlCatalogSupport.Command(
                     connection, transaction, "DELETE FROM agents.AgentVersionTools WHERE AgentVersionId = @V;", ("@V", versionId));
                 await clear.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+                await using var clearCapabilities = SqlCatalogSupport.Command(
+                    connection, transaction, "DELETE FROM agents.AgentVersionCapabilities WHERE AgentVersionId = @V;", ("@V", versionId));
+                await clearCapabilities.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -309,6 +314,18 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                     "INSERT INTO agents.AgentVersionTools (AgentVersionId, ToolVersionId) VALUES (@V, @TV);",
                     ("@V", versionId), ("@TV", toolVersionId));
                 await link.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var declaration in draft.Capabilities ?? Array.Empty<CapabilityDeclaration>())
+            {
+                await using var capability = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    @"INSERT INTO agents.AgentVersionCapabilities (AgentVersionId, CapabilityKey, TenantId, ConnectionId, AllowedOperations, SecureTextAssetName, RequiresChecker)
+                      VALUES (@V, @K, @T, @C, @O, @S, @R);",
+                    ("@V", versionId), ("@K", declaration.CapabilityKey), ("@T", tenantId), ("@C", declaration.ConnectionId),
+                    ("@O", System.Text.Json.JsonSerializer.Serialize(declaration.AllowedOperations)), ("@S", declaration.SecureTextAssetName),
+                    ("@R", declaration.RequiresChecker));
+                await capability.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
             return versionId;
@@ -494,11 +511,37 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
             }
         }
 
+        var declared = new Dictionary<Guid, List<CapabilityDeclaration>>();
+        if (rows.Count > 0)
+        {
+            var (names, idParameters) = SqlCatalogSupport.InList("c", rows.Select(r => r.Id).ToArray());
+            await using var capabilityCommand = SqlCatalogSupport.Command(
+                connection, transaction,
+                $"SELECT AgentVersionId, CapabilityKey, ConnectionId, AllowedOperations, SecureTextAssetName FROM agents.AgentVersionCapabilities WHERE AgentVersionId IN ({names}) ORDER BY CapabilityKey;",
+                idParameters);
+            await using var capabilityReader = await capabilityCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await capabilityReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var versionId = capabilityReader.GetGuid(0);
+                if (!declared.TryGetValue(versionId, out var list))
+                {
+                    declared[versionId] = list = new List<CapabilityDeclaration>();
+                }
+
+                list.Add(new CapabilityDeclaration(
+                    capabilityReader.GetString(1),
+                    capabilityReader.IsDBNull(2) ? null : capabilityReader.GetGuid(2),
+                    System.Text.Json.JsonSerializer.Deserialize<string[]>(capabilityReader.GetString(3)) ?? Array.Empty<string>(),
+                    capabilityReader.IsDBNull(4) ? null : capabilityReader.GetString(4)));
+            }
+        }
+
         return rows.Select(r => new AgentVersionDefinition(
             r.Id, r.AgentId, r.ProjectId, r.Name, r.Number, r.Status, r.Instructions, r.Alias, r.MaxIterations, r.MaxContext,
             r.Author, r.Publisher, r.Created, r.PublishedAt,
             links.TryGetValue(r.Id, out var toolIds) ? toolIds : new List<Guid>(), r.RowVersion, r.Archived,
-            r.ToolCallsPerResponse, r.ToolCallsPerNode, r.InputSchema, r.OutputSchema, r.ToolResultWindow)).ToList();
+            r.ToolCallsPerResponse, r.ToolCallsPerNode, r.InputSchema, r.OutputSchema, r.ToolResultWindow,
+            declared.TryGetValue(r.Id, out var capabilities) ? capabilities : new List<CapabilityDeclaration>())).ToList();
     }
 
     /// <summary>Reads agent summaries (latest, draft and latest-published version info) matching a constant WHERE fragment.</summary>

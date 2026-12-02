@@ -17,6 +17,9 @@
 // GET /api/v1/agents/{agentId}/usage (build-library-console) is a read needing agents.view: the workflow versions that pin
 // the agent, with workflows in projects the caller cannot reach silently omitted, and a truncated flag when the reader's cap was reached.
 // List and read withhold the project NAME of an agent whose project the caller cannot reach (security review, build-library-console).
+// build-capabilities-17a: the draft body and the version reads carry "capabilities" ([{ capabilityKey, connectionId, allowedOperations[], secureTextAssetName? }]). A save that declares
+// capabilities, and the read of a version that has them, need the caller to reach the agent's project (otherwise the same 404); the detail read hides them from a caller who cannot.
+// The save audit records only a count and a needs-a-second-person flag. A declared write operation or secure text makes the author unable to publish (409 MAKER_CHECKER).
 // The tenant, owner and author are never request fields. A missing record and another tenant's record
 // return the identical 404. Running an agent is build-agent-invoke, not here.
 
@@ -120,7 +123,18 @@ public sealed class AgentsController : CatalogControllerBase
     public Task<IActionResult> Get(Guid agentId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
         var detail = await _reader.GetAgentAsync(_tenant.Current.Value, agentId, cancellationToken).ConfigureAwait(false);
-        return detail is null ? NotFoundProblem() : Ok(detail with { Agent = await MaskProjectNameAsync(detail.Agent, cancellationToken).ConfigureAwait(false) });
+        if (detail is null)
+        {
+            return NotFoundProblem();
+        }
+
+        // build-capabilities-17a: declared capabilities name connections, so a caller who cannot reach the agent's project sees the versions without them.
+        if (!await _projectAccess.CanAccessAsync(detail.Agent.ProjectId, cancellationToken).ConfigureAwait(false))
+        {
+            detail = detail with { Versions = detail.Versions.Select(v => v with { Capabilities = Array.Empty<CapabilityDeclaration>() }).ToArray() };
+        }
+
+        return Ok(detail with { Agent = await MaskProjectNameAsync(detail.Agent, cancellationToken).ConfigureAwait(false) });
     });
 
     /// <summary>Hides the project NAME of an agent whose project the caller cannot reach (security review, build-library-console).</summary>
@@ -199,7 +213,8 @@ public sealed class AgentsController : CatalogControllerBase
     public Task<IActionResult> GetVersion(Guid agentVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
         var version = await _reader.GetVersionAsync(_tenant.Current.Value, agentVersionId, cancellationToken).ConfigureAwait(false);
-        if (version is null)
+        // A version that declares capabilities is read only by a caller who can reach the agent's project; otherwise the same 404 as a missing version.
+        if (version is null || (version.Capabilities is { Count: > 0 } && !await _projectAccess.CanAccessAsync(version.ProjectId, cancellationToken).ConfigureAwait(false)))
         {
             return NotFoundProblem();
         }
@@ -230,13 +245,30 @@ public sealed class AgentsController : CatalogControllerBase
     [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
     public Task<IActionResult> SaveDraft(Guid agentId, [FromBody] SaveAgentDraftHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
     {
+        var declarations = (request.Capabilities ?? Array.Empty<CapabilityDeclarationHttpDto>())
+            .Select(c => c is null
+                ? new CapabilityDeclaration(string.Empty, null, Array.Empty<string>())
+                : new CapabilityDeclaration(c.CapabilityKey ?? string.Empty, c.ConnectionId, c.AllowedOperations ?? Array.Empty<string>(), c.SecureTextAssetName))
+            .ToArray();
+        if (declarations.Length > 0)
+        {
+            // Declaring capabilities needs the agent's project, like renaming does: a missing agent, another tenant's and one in a project the caller cannot reach are the same 404.
+            var existing = await _reader.GetAgentAsync(_tenant.Current.Value, agentId, cancellationToken).ConfigureAwait(false);
+            if (existing is null || !await _projectAccess.CanAccessAsync(existing.Agent.ProjectId, cancellationToken).ConfigureAwait(false))
+            {
+                return NotFoundProblem();
+            }
+        }
+
+        HttpContext.AuditFacts().Set("capabilityCount", declarations.Length).Set("capabilitiesNeedChecker", declarations.Any(d => d.RequiresChecker));
         var agentVersionId = await _writer.SaveDraftVersionAsync(
             agentId,
             new AgentDraft(
                 request.SystemInstructions ?? string.Empty, request.ModelAlias, request.MaxIterations, request.MaxContextTokens,
                 request.ToolVersionIds ?? Array.Empty<Guid>(),
                 request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode,
-                request.InputSchemaJson, request.OutputSchemaJson, request.ToolResultWindow),
+                request.InputSchemaJson, request.OutputSchemaJson, request.ToolResultWindow,
+                declarations),
             cancellationToken).ConfigureAwait(false);
         return Ok(new { agentVersionId });
     });
