@@ -5,7 +5,7 @@
 //   * the declared connection by id in the RUN'S tenant (a missing, foreign, archived or inactive connection is ONE answer, CAPABILITY_CONNECTION_UNAVAILABLE) and its definition's newest
 //     Published version, whose engine must be the capability's engine;
 //   * the argument shape of a browser or sql operation from the operations catalog (connectors.ConnectorOperations.InputSchema);
-//   * for sql, the names and descriptions of the manifest's approved queries, tables and describe operations (never SQL text, a server, a database or a login).
+//   * for sql, the names and descriptions of the manifest's approved queries, tables and describe operations, and each approved query's declared parameter names and types (bounded, plain identifiers only; never SQL text, a server, a database or a login).
 // CODE keeps only the adapters: Browser, Sql and Calculate, and the check that EVERY enabled operation row of a capability maps to an operation its adapter can run (HasEngineOperation). A
 // capability with no adapter, or an enabled row with no runnable operation, fails the step with a stable code and a plain sentence, so a row is refused and never silently offered. An operation
 // that is switched off (IsEnabled = 0) is simply not offered.
@@ -20,6 +20,7 @@ using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
+using AgentPlatform.RelationalEngine.Application.Manifests;
 using AgentPlatform.RelationalEngine.Domain;
 using Microsoft.Extensions.Logging;
 
@@ -284,7 +285,7 @@ public sealed class CapabilityActionPlanner
                 }
 
                 schema = SqlSchema(operation.Key, sqlNames, readTableSchema);
-                description += " Available names: " + string.Join("; ", listed.Select(o => o.Key + (string.IsNullOrWhiteSpace(o.Description) ? string.Empty : " - " + Truncate(o.Description, MaxListedDescriptionLength)))) + ".";
+                description += " Available names: " + string.Join("; ", listed.Select(o => o.Key + (string.IsNullOrWhiteSpace(o.Description) ? string.Empty : " - " + Truncate(o.Description, MaxListedDescriptionLength)) + ParameterText(o))) + ".";
                 break;
             }
 
@@ -365,6 +366,34 @@ public sealed class CapabilityActionPlanner
 
         return schema.ToJsonString();
     }
+
+    /// <summary>Lists an approved query's declared parameter names and types for the model (never SQL text, never a value).</summary>
+    /// <param name="operation">The manifest operation.</param>
+    /// <returns>Text such as " (parameters: id (uuid, required), from (date))", or empty when the operation is not an approved query or declares none.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Only approved queries list parameters; take at most MaxListedParameters.
+    /// 2. A name or type that is not a plain identifier (letters, digits, underscore, hyphen in a type) is left out, so author text cannot add instructions.
+    /// 3. Join as name (type[, required]); the sensitive flag is not shown.
+    /// </remarks>
+    private static string ParameterText(RelationalOperationSpec operation)
+    {
+        if (!string.Equals(operation.Kind, RelationalConstants.ApprovedQueryKind, StringComparison.Ordinal) || operation.Parameters is null || operation.Parameters.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var parts = operation.Parameters
+            .Where(p => p.Name is not null && p.Type is not null && PlainName.IsMatch(p.Name) && PlainType.IsMatch(p.Type))
+            .Take(MaxListedParameters)
+            .Select(p => p.Name + " (" + p.Type + (p.Required ? ", required" : string.Empty) + ")")
+            .ToList();
+        return parts.Count == 0 ? string.Empty : " (parameters: " + string.Join(", ", parts) + ")";
+    }
+
+    private const int MaxListedParameters = 20;
+    private static readonly System.Text.RegularExpressions.Regex PlainName = new("^[A-Za-z_][A-Za-z0-9_]{0,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly System.Text.RegularExpressions.Regex PlainType = new("^[a-z][a-z-]{0,15}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>Cuts a text to a length (a manifest description is author-written, but the model-facing text is bounded regardless).</summary>
     /// <param name="text">The text.</param>
