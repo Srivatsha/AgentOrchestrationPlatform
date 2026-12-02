@@ -1,0 +1,69 @@
+# ADR 0009: Approval forms and custom outcomes
+
+<!-- File: 0009-approval-forms-and-outcomes.md. Architecture decision record for giving the Human approval step an author-built form
+     (read-only context bound from earlier steps, inputs the approver fills in) and custom outcomes (buttons that each follow their
+     own line or end the run), with notes and a comment thread, a typed step output, and the ways a form is built or imported. -->
+
+- **Status:** Accepted in direction, mockup approved (owner, 2026-12-01). Not scheduled; candidate to come before the AP demo because the invoice exception flow is its showcase. Mockup: claude.ai artifact "Approval Forms" (approver view, Studio editor, example 2 in Swyft Desktop, build or import).
+- **Source of truth (owner, 2026-12-01):** "When sending a workflow for approval, a custom form can be built in the approval for each step with a schema, and fill additional metadata for the user to decide. The end result can also be custom. It should not just be approve or reject; there can be custom buttons, with notes and comments." Then: "how can this form be built or imported inside the workflow".
+- **Related:** ADR 0002 (typed contracts), ADR 0006 (export and import packages), ADR 0008 (Swyft Desktop shows the same page), spec section 23 defaults, `NodeTypeDescriptorCatalog` (`approval.human`), the Approvals component, the audit trail.
+
+## 1. Today (master, 2026-12-01)
+
+The `approval.human` step has two properties, `AssigneeRule` and `SlaWindowMinutes`, and one output, `decision`. The approver can only approve or reject; a rejection always ends the run Cancelled (section 23). The approver sees a generic run summary.
+
+## 2. Decisions
+
+**2.1 A form on the approval step, in three parts.**
+- **Context:** read-only fields the approver sees first, each bound from an earlier step's output with the existing binding rules (for example "Invoice total ← Read invoice PDF › total"), with a display format (text, money, date, table, highlight rule).
+- **Inputs:** fields the approver fills in. Phase 1 types: text, long text, number, money, date, choice list, yes/no. Each has limits (length, range, options, prefill from a binding) and may be marked **sensitive**: the value stays on the run, and the audit trail records only that it was filled.
+- **Outcomes:** the buttons. Each has a key, a label, a style (primary, neutral, danger), a note rule (required, optional, none), the inputs it requires, and **then**: either a labelled line on the canvas or **ends the run** with a status the author picks (Cancelled or Completed). The approver confirms any outcome that ends the run.
+
+**2.2 Outcomes are lines on the canvas.** An approval step with a form draws one labelled line per outcome, like a decision's Yes and No. A danger style does not imply ending: "Suspected fraud" can route to "block the vendor, notify security".
+
+**2.3 Section 23 default becomes a per-outcome choice.** "A rejected approval ends the run Cancelled" stays the default for an outcome named Reject, and the built-in form (below) keeps it exactly, but authors may route or end any outcome explicitly.
+
+**2.4 Notes and comments.**
+- A note per decision, required or optional per outcome, saved on the run and in the audit trail.
+- A comment thread on the task for discussion before deciding (people, and notes the run itself adds), shown on the run timeline. Comments are audited as task activity.
+
+**2.5 Typed output.** The step's output is `{ outcome, fields: { … }, note, decidedBy, decidedAt }`, typed from the form, so later steps bind to it (for example "Post adjusted invoice" reads `fields.amountToPay`).
+
+**2.6 Building or importing a form** (one editor whatever the start):
+- **Suggest from this workflow:** the Studio assistant drafts context, inputs and outcomes from earlier steps' typed outputs (agent contracts, tool schemas) and the lines already drawn; nothing is saved until the author applies it.
+- **Import a file:** a Swyft form file, or a JSON Schema (2020-12) for the inputs. Imports are checked like any form: supported types only, sizes within limits, no scripts or links. Unsupported types are skipped and listed; context fields are connected to this workflow's steps.
+- **Copy from another workflow:** a snapshot of another approval step's form, not a live link.
+- **Start blank:** one outcome per line already drawn, or Approve and Reject.
+- **Export** a form as a file from the editor.
+- **Phase 2:** shared, versioned form templates in Agent Hub.
+
+**2.7 Versioning and runs.** The form is part of the workflow version: reviewed, promoted and exported with it (ADR 0006). A run keeps the form it started with. Steps without a form use a built-in "Approve / Reject" form, so existing workflows and runs in flight behave as today.
+
+**2.8 Rules that stay or are added.**
+- Separate approver: the person who started the run cannot decide it.
+- The Platform API validates every submitted value against the form's schema and the chosen outcome's required inputs; the client is never trusted.
+- Every decision writes an audit record (outcome, note, non-sensitive values, who, when, from where); sensitive values never reach the audit trail or telemetry.
+- Assignee rule, deadline and escalation work as today.
+- **Orchestration:** the approval result changes from a fixed decision to a payload carrying the outcome key; the orchestration branches on the outcome key. This is a versioned orchestration change; runs started before it replay unchanged.
+- **Publish checks:** every outcome has a line or ends the run; context bindings resolve; later steps only bind to fields the form defines; the schema is valid and within limits.
+
+**2.9 Where it shows.** The Console approval page (and so Swyft Desktop, ADR 0008) renders the form: context facts, inputs, one button per outcome, required markers that change with the chosen outcome, plain errors, and the comment thread.
+
+## 3. Consequences
+
+- **Good:** real decisions instead of yes or no; the approver decides from the facts the author chose; decisions carry data later steps use; a richer audit record; reuses typed schemas, labelled lines and the Console.
+- **Cost:** a form editor and renderer; a schema validator on the server; a versioned orchestration change; migration of the approval read model to outcomes; the assistant's suggestion path.
+- **Not in phase 1:** shared form templates, conditional fields, attachments, several approvers (any or all), approval by email or mobile.
+
+## 4. Open questions
+
+1. Is "ends the run as Completed" needed in phase 1, or only Cancelled?
+2. Comment visibility: everyone who can see the task (proposed), or only assignees and the run's starter?
+3. Should the assistant's suggestion be available to business builders, or only developers?
+
+## 5. Build order (proposed)
+
+1. Form model and validation (schema subset, outcome rules), approval read model with outcomes and comments, audit records.
+2. Versioned orchestration change: outcome payload and branching; built-in Approve / Reject form for existing steps.
+3. Studio: Context, Inputs, Outcomes editor, labelled outcome lines, publish checks, import, copy, export, assistant suggestion.
+4. Console approval page: form renderer and comment thread (Swyft Desktop gets it for free).
