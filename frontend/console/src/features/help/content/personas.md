@@ -23,6 +23,15 @@ If you hold the permission to manage personas, each cell on **Users and personas
 
 The server refuses a change it does not allow, and the page shows its message above the grid. If you are not allowed, it says so. If the person is the **last Admin**, it says the tenant must keep at least one Admin, and nothing changes.
 
+## Approval rule
+
+The third tab, **Approval rule**, holds one tenant-wide switch: **Require a second person to approve**. It is on by default.
+
+- **On:** the person who made a connection, a project link, a tool, an agent version or a promotion cannot approve or publish it. Any one other person who holds the right to approve can.
+- **Off:** the maker may approve their own item. Each such approval is recorded in the audit trail as self-approved, and the item says **Approved by you (a second person is not required in this tenant)**.
+- Only a tenant Admin can change it; everyone else sees the switch greyed out with a note. Turning it **off** asks you to confirm first, because it removes the second pair of eyes. Turning it on takes effect at once.
+- It applies everywhere an approval is needed: connections (with their first project link), project links, tools, agent versions and promotion. Whether an item needs an approval at all is unchanged: for example a read-only tool with no login needs none.
+
 ## Take care
 
 Personas are the most sensitive setting in the Console. The page carries a reminder: every grant and revoke is validated by the real server-side permission model, not by the page.

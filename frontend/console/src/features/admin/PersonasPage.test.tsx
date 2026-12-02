@@ -39,10 +39,10 @@ function renderPage(persona = new FakePersonaClient([ADMIN, VIEWER]), entry = '/
 }
 
 describe('PersonasPage users tab', () => {
-  it('shows the heading, the two tabs and a grid with a check where the user holds the persona', async () => {
+  it('shows the heading, the three tabs and a grid with a check where the user holds the persona', async () => {
     renderPage();
     expect(await screen.findByRole('heading', { level: 1, name: 'Personas' })).toBeInTheDocument();
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Users and personas', 'Personas and permissions']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Users and personas', 'Personas and permissions', 'Approval rule']);
     expect(await screen.findByRole('checkbox', { name: 'Alex Owner: Admin, assigned. Click to revoke' })).toHaveAttribute('data-held', 'true');
     expect(screen.getByRole('checkbox', { name: 'Alex Owner: Viewer, not assigned. Click to assign' })).toHaveAttribute('data-held', 'false');
   });

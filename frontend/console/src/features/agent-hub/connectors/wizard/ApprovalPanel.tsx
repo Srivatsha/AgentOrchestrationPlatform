@@ -5,9 +5,12 @@
  * (design 5.5): the generated definition as a diff (every operation with its method and whether it is added, removed or
  * changed, and the auth type before and after), the revision differences against the Active revision, the credential
  * line ("Credential <scope> will be sent to <host:port>: ..." with its allowed-list status as words), the contributors,
- * and the two hashes that Approve echoes back with the view's row version as If-Match. The submitter and every
- * contributor are refused by the server (403 MAKER_CHECKER) and the panel says so in plain words. Approve is offered
- * only to holders of `connectors.publish` and only for a Pending submission that has not changed since it was submitted.
+ * and the two hashes that Approve echoes back with the view's row version as If-Match. The maker (whoever prepared or
+ * submitted it) is refused by the server (403 MAKER_CHECKER) unless the tenant does not require a second person, and the panel says
+ * so in plain words. Approve is offered only to holders of `connectors.publish` and only for a Pending submission that has not changed since it was submitted.
+ * Updated 2026-12-02 (build-simple-approvals): contributors are display only (they may approve); reason codes are MAKER and CAN_APPROVE_OWN; a self-approval-allowed
+ * line sits beside Approve; an approved submission the caller decided on their own shows "Approved by you (a second person is not required in this tenant)";
+ * a submitted project link shows as "Project link" and one Approve approves both.
  * Updated 2026-11-20 (polish part 2b): the withdraw button reads "Withdraw submission" and its confirmation and success notice say the draft stays.
  * Updated 2026-11-19 (revision 1): contributors are shown by display name (from `contributorNames`), with the short user id
  * beside a name that is "Unknown user" or shared by two people; an older server without names falls back to the short id.
@@ -30,6 +33,8 @@ import { ApiError } from '@/shared/api/errors';
 import { DataChangesList } from '../data/DataChangesList';
 import type { OperationDiff, SubmissionView } from '@/shared/api/IConnectionWizardClient';
 import { loginReplacedText } from './loginMessages';
+import { useAuth } from '@/features/auth/AuthContext';
+import { SELF_APPROVED_TEXT, isSelfApproved } from '@/shared/hooks/useApprovalRule';
 import { Alert, Button, JsonView } from '@/shared/ui';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { HubLoadNotice } from '../../HubParts';
@@ -37,9 +42,11 @@ import { useHubLoad } from '../../useHubLoad';
 import { FailureAlert, FrameworkStatusChip, describeFrameworkFailure, formatWhen, type FrameworkFailure } from '../connectorDisplay';
 import { useConnectorAccess } from '../useConnectorAccess';
 
-/** The plain sentence for a maker-checker refusal of the one approval. */
-export const MAKER_CHECKER_APPROVAL_MESSAGE =
-  'You cannot approve this connection because you submitted it or helped author it. Another person with publish rights must approve it.';
+/** The plain sentence for a maker-checker refusal of the one approval (the same words as the server's MAKER reason). */
+export const MAKER_CHECKER_APPROVAL_MESSAGE = 'You prepared or submitted this connection, so someone else must approve it.';
+
+/** Shown to the maker when the tenant does not require a second person, beside an enabled Approve. */
+export const SELF_APPROVAL_ALLOWED_TEXT = 'A second person is not required in this tenant, so you can approve this yourself. It is recorded as self-approved.';
 
 /** The sentence for an approval refused because the login can change data or was never checked (also the server's own text). */
 export const WRITABLE_LOGIN_MESSAGE = "This connection's login can change data. Ask your DBA for a read-only login, then check the login again.";
@@ -191,18 +198,45 @@ function CredentialLineView({ view }: { view: SubmissionView }) {
 }
 
 /**
+ * The project link submitted together with the connection.
+ * @param props The submission's link.
+ * @returns A short block: the project, how it signs in, the data it may read, its status, and that one Approve approves both.
+ */
+function LinkBlock({ link, pending }: { link: NonNullable<SubmissionView['link']>; pending: boolean }) {
+  const login = link.assetId === null && !link.scopeName ? 'No login needed' : (link.scopeName ?? 'A saved login');
+  const data = link.dataScope === 'Selected' ? `Only ${link.operations.length} picked item${link.operations.length === 1 ? '' : 's'}${link.operations.length > 0 ? `: ${link.operations.join(', ')}` : ''}` : 'Everything this connection offers';
+  return (
+    <div className="rounded-md border border-line bg-section-head p-3 text-sm" data-testid="submission-link">
+      <h4 className="text-sm font-semibold text-ink">Project link</h4>
+      <dl className="mt-1 grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[8rem_1fr]">
+        <dt className="text-ink-soft">Project</dt>
+        <dd className="text-ink">{link.projectName ?? 'A project you cannot see'}</dd>
+        <dt className="text-ink-soft">Signs in with</dt>
+        <dd className="text-ink">{login}</dd>
+        <dt className="text-ink-soft">Data it can read</dt>
+        <dd className="text-ink">{data}</dd>
+        <dt className="text-ink-soft">Status</dt>
+        <dd className="text-ink" data-testid="submission-link-status">{link.status === 'Pending' ? 'Waiting for approval' : link.status}</dd>
+      </dl>
+      {pending && link.status === 'Pending' && <p className="mt-2 text-xs text-ink-muted">Approving the connection also approves this link. Nothing else is linked.</p>}
+    </div>
+  );
+}
+
+/**
  * The approval panel of one connection.
  * @param props The connection id and an optional callback after an approval or withdrawal (the page reloads).
  * @returns Nothing when the connection never had a submission; else the review view with its actions.
  * @remarks
  * Steps:
  * 1. Read the newest submission as the review view.
- * 2. Show the definition diff, the revision diff, the credential line, the contributors and the hashes.
+ * 2. Show the definition diff, the revision diff, the credential line, the project link (when one was submitted), the people who worked on it and the hashes. An approved submission that the caller submitted and decided themselves says "Approved by you".
  * 3. Approve (enabled when the server says canApprove; otherwise disabled with the server's reason and the names of who can approve) asks to confirm and sends the view's row version and hashes; a 409 means what was shown is no longer what is stored, so it asks the approver to reload.
  * 4. Withdraw (manage permission, Pending) asks to confirm.
  */
 export function ApprovalPanel({ connectionId, onChanged }: { connectionId: string; onChanged?(): void }) {
   const { connectionWizardClient } = useClients();
+  const { session } = useAuth();
   const access = useConnectorAccess();
   const { state, reload } = useHubLoad(() => connectionWizardClient.getLatestSubmission(connectionId), [connectionWizardClient, connectionId]);
   const [pending, setPending] = useState<'approve' | 'withdraw' | null>(null);
@@ -229,7 +263,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
     try {
       if (kind === 'approve') {
         await connectionWizardClient.approve(view.submission.submissionId, { rowVersion: view.revisionRowVersion, manifestSha256: view.manifestSha256, revisionSha256: view.revisionSha256 });
-        setNotice('Approved. The connection is active and its definition is published.');
+        setNotice(view.link && view.link.status === 'Pending' ? 'Approved. The connection is active, its definition is published and its project link is approved.' : 'Approved. The connection is active and its definition is published.');
       } else {
         await connectionWizardClient.withdraw(view.submission.submissionId);
         setNotice('The submission was withdrawn. The connection is a draft again and can be submitted again.');
@@ -256,6 +290,9 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
         <span className="text-xs text-ink-muted">{`Submission ${view.submission.status}, submitted ${formatWhen(view.submission.submittedAt)}`}</span>
       </header>
       {notice && <Alert tone="success">{notice}</Alert>}
+      {view.submission.status === 'Approved' && isSelfApproved(view.submission.submittedBy, view.submission.decidedBy) && session?.userId === view.submission.decidedBy && (
+        <p className="text-sm font-medium text-ink" data-testid="approved-by-you">{SELF_APPROVED_TEXT}</p>
+      )}
       {failure && <FailureAlert failure={failure} onReload={reload} />}
       {awaiting && (
         <Alert tone="warning" title="Waiting for Discover">
@@ -365,9 +402,11 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
 
       <CredentialLineView view={view} />
 
+      {view.link && <LinkBlock link={view.link} pending={isPending} />}
+
       <div data-testid="contributors" className="text-sm">
         <h4 className="text-sm font-semibold text-ink">Who worked on this</h4>
-        <p className="text-xs text-ink-muted">Everyone who saved any part of it, and the person who submitted it. None of them can approve it.</p>
+        <p className="text-xs text-ink-muted">Everyone who saved any part of it, and the person who submitted it. This is for information.</p>
         <ul className="mt-1 flex flex-wrap gap-2">
           {contributorLabels(view).map((p) => (
             <li key={p.userId} className="rounded-sm bg-surface-2 px-2 py-0.5 text-xs text-ink-soft">
@@ -396,6 +435,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
           {!guidance && !access.canPublish && <span className="text-xs text-ink-muted">Approving needs permission to publish connectors.</span>}
           {!guidance && access.canPublish && !approvable && <span className="text-xs text-ink-muted" data-testid="approve-blocked">Approve is available once the tables are chosen and the revision is submitted again.</span>}
           {guidance && !guidance.canApprove && <span className="text-sm text-ink-soft" data-testid="approve-reason">{guidance.reason}</span>}
+          {guidance && guidance.canApprove && (guidance.selfApproval === true || guidance.reasonCode === 'CAN_APPROVE_OWN') && <span className="text-sm text-ink-soft" data-testid="self-approval-allowed">{SELF_APPROVAL_ALLOWED_TEXT}</span>}
         </div>
       )}
       {isPending && guidance && !guidance.canApprove && !guidance.noEligibleApprover && guidance.eligibleApprovers.length > 0 && (
@@ -412,7 +452,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
           onConfirm={() => void run(pending)}
         >
           {pending === 'approve'
-            ? 'This publishes the generated definition and makes this connection active in one step. Tools can use it afterwards. You are approving exactly what is shown here.'
+            ? `This publishes the generated definition and makes this connection active in one step${view.link && view.link.status === 'Pending' ? ', and approves its project link' : ''}. Tools can use it afterwards. You are approving exactly what is shown here.`
             : 'Withdraw this submission? The draft stays and you can submit it again.'}
         </ConfirmDialog>
       )}

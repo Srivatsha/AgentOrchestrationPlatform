@@ -26,8 +26,8 @@ function mount(approval: NonNullable<ReturnType<typeof submissionView>['approval
 
 describe('ApprovalPanel approval guidance', () => {
   it('shows the reason beside a disabled Approve and who can approve below it', async () => {
-    mount({ canApprove: false, reasonCode: 'CONTRIBUTOR', reason: 'You helped author this connection, so someone else must approve it.', eligibleApprovers: ['Priya Nair', 'Omar Haddad'], noEligibleApprover: false }, MANAGE_AND_PUBLISH);
-    expect(await screen.findByTestId('approve-reason')).toHaveTextContent('You helped author this connection, so someone else must approve it.');
+    mount({ canApprove: false, reasonCode: 'MAKER', reason: 'You prepared or submitted this connection, so someone else must approve it.', eligibleApprovers: ['Priya Nair', 'Omar Haddad'], noEligibleApprover: false }, MANAGE_AND_PUBLISH);
+    expect(await screen.findByTestId('approve-reason')).toHaveTextContent('You prepared or submitted this connection, so someone else must approve it.');
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
     expect(screen.getByTestId('eligible-approvers')).toHaveTextContent('Who can approve: Priya Nair, Omar Haddad');
   });

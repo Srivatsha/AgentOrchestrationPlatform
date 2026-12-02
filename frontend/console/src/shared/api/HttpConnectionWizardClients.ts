@@ -21,6 +21,7 @@ import type {
   SpecImportJob,
   SubmissionRecord,
   SubmissionView,
+  SubmitLinkInput,
   WizardSaveInput,
   WizardSaveResult,
   WizardTest,
@@ -113,10 +114,11 @@ export class HttpConnectionWizardClient implements IConnectionWizardClient {
   /**
    * Submits the Draft for approval.
    * @param connectionId The connection.
+   * @param link Optional first project link, sent as `{ link }`; omitted sends no body.
    * @returns The Pending submission.
    */
-  submit(connectionId: string): Promise<SubmissionRecord> {
-    return apiFetch<SubmissionRecord>(`${CONNS}/${seg(connectionId)}/submit`, { method: 'POST' });
+  submit(connectionId: string, link?: SubmitLinkInput): Promise<SubmissionRecord> {
+    return apiFetch<SubmissionRecord>(`${CONNS}/${seg(connectionId)}/submit`, link ? { method: 'POST', body: { link } } : { method: 'POST' });
   }
 
   /**

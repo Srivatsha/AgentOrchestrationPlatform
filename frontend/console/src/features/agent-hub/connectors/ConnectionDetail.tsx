@@ -250,7 +250,7 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
       title: `Activate version ${draft?.revisionNumber ?? ''}`,
       label: 'Activate',
       tone: 'default',
-      body: 'This version becomes the one tools use, and the previous one is replaced. Another person with publish rights must activate it; if you authored this version the server refuses.',
+      body: 'This version becomes the one tools use, and the previous one is replaced. Another person with publish rights must activate it, unless your tenant does not require a second person.',
     },
   };
 

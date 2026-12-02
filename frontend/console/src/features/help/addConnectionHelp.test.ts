@@ -21,7 +21,10 @@ describe('Add a connection help', () => {
   it('documents the draft test sentence, the approval rule and tools after approval', () => {
     const text = page?.markdown ?? '';
     expect(text).toContain('The credential orders-read was not sent: it goes only to the server of a connection a second person approved.');
-    expect(text).toContain('Another person with publish rights must approve it.');
+    expect(text).toContain('You prepared or submitted this connection, so someone else must approve it.');
+    expect(text).toContain('Approved by you (a second person is not required in this tenant)');
+    expect(text).toContain('Link this connection to a project when I submit it');
+    expect(text).not.toContain('helped author it');
     expect(text).toContain('Tools come after approval');
     expect(text).toContain('Choose at least one table or view in Discover');
     expect(text).toContain('This login can write data. Use a read-only login.');

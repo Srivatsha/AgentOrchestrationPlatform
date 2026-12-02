@@ -22,10 +22,12 @@
  * resumes at Review) and its Test never submits early (no login is used). REST is unchanged: five steps, its credential picker stays in Details.
  * Updated 2026-11-25 (build-setup-getting-started): the separate button is gone. "Run test" and the Discover buttons call `ensureSubmitted`
  * first (the same submit route), one click each; `EarlySubmitNote` is the one explanatory line. Review's Submit stays the final submit.
+ * Updated 2026-12-02 (build-simple-approvals): Review offers an optional "Link to a project" (`WizardLinkSection`); the final submit sends it with the connection so one approval covers both,
+ * and the server's link refusal codes are worded in place. The early submits send no link.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
-import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
+import type { ConnectionTypeCard, SubmitLinkInput } from '@/shared/api/IConnectionWizardClient';
 import { Alert, Button, StickyActionBar } from '@/shared/ui';
 import { HubLoadNotice } from '../../HubParts';
 import { useHubLoad } from '../../useHubLoad';
@@ -39,6 +41,7 @@ import { ReviewStep } from './ReviewStep';
 import { SignInStep } from './SignInStep';
 import { TestStep } from './TestStep';
 import { TypeStep } from './TypeStep';
+import { WizardLinkSection, linkRefusalWords } from './WizardLinkSection';
 import { adapterFor } from './typeAdapters';
 import { DEFAULT_AUTH, hasRealReadableItem, initialValues, manifestOperationRows, keepManifestOperations, signInProblem, stepsFor, toSaveInput, usesSignIn, validateDetails, validateOperations, type AuthChoice, type ChosenOperation, type DetailsValues, type SignInChoice, type WizardStepId } from './wizardModel';
 import type { LoginConnectionType } from '@/shared/api/ICredentialLoginsClient';
@@ -82,6 +85,10 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
   const [failure, setFailure] = useState<FrameworkFailure | null>(null);
   const [outcome, setOutcome] = useState<'saved' | 'submitted' | null>(null);
   const [earlySubmitted, setEarlySubmitted] = useState(false);
+  // build-simple-approvals: the optional first project link chosen on Review, and whether its picks are unfinished.
+  const [link, setLink] = useState<SubmitLinkInput | null>(null);
+  const [linkIncomplete, setLinkIncomplete] = useState(false);
+  const [submittedWithLink, setSubmittedWithLink] = useState(false);
   // True when the last save said the credential scope is already approved for exactly this destination: Test and Discover then need no early submission.
   const [approvedForDestination, setApprovedForDestination] = useState(false);
 
@@ -252,10 +259,13 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
     }
     setBusy(true);
     try {
-      await connectionWizardClient.submit(result.connectionId);
+      if (link) await connectionWizardClient.submit(result.connectionId, link);
+      else await connectionWizardClient.submit(result.connectionId);
+      setSubmittedWithLink(link !== null);
       setOutcome('submitted');
     } catch (e) {
-      setFailure(describeFrameworkFailure(e, 'submit this connection'));
+      const linkWords = link ? linkRefusalWords(e) : null;
+      setFailure(linkWords ? { kind: 'validation', message: linkWords, reload: false, problems: [] } : describeFrameworkFailure(e, 'submit this connection'));
     } finally {
       setBusy(false);
     }
@@ -326,6 +336,19 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
               busy={busy}
               outcome={outcome}
               existingItems={existingItems}
+              linkSection={
+                saved ? (
+                  <WizardLinkSection
+                    connectionId={saved.connectionId}
+                    onChange={(next, incomplete) => {
+                      setLink(next);
+                      setLinkIncomplete(incomplete);
+                    }}
+                  />
+                ) : null
+              }
+              linkIncomplete={linkIncomplete}
+              linked={submittedWithLink}
               onDiscover={() => setStep('discover')}
               onSave={() => void finish(false)}
               onSubmit={() => void finish(true)}

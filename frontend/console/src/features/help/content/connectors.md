@@ -23,7 +23,7 @@ Operations show **Changes data** only for operations that can change data in the
 
 ## Publish, compare, deprecate, archive, export
 
-- **Publish** makes the saved draft a published version that can no longer change. The author of a version cannot publish it: **Another person with publish rights must publish this version.**
+- **Publish** makes the saved draft a published version that can no longer change. While your tenant requires a second person, the author of a version cannot publish it: **Another person with publish rights must publish this version.**
 - If the page says the version **changed since you looked**, someone else saved in the meantime. Reload and try again.
 - **Compare versions** shows the two manifests line by line, added lines marked + and removed lines marked -.
 - **Deprecate** warns people off a version without stopping tools that already use it. **Archive** (of a version or the whole definition) asks you to confirm.

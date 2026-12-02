@@ -60,7 +60,7 @@ A published version can never be changed. To change an agent, save a new draft. 
 
 If the page says the version **changed since you looked**, someone else saved or published in the meantime and nothing was published. Select **Reload**, look at what is there now, and publish again.
 
-If the page says **a different person must publish it**, the agent has a tool that writes or uses a credential scope, and the author of a version (or of such a tool) may not publish it. The chip then reads *Draft v2 · waiting for approval*. Ask a colleague with permission to publish.
+If the page says **a different person must publish it**, the agent has a tool that writes or uses a credential scope, and your tenant requires a second person, so the person who made that version may not publish it (an Admin can turn this off: see [Personas](/help/personas#approval-rule)). Having authored a tool the agent uses no longer stops you publishing the agent. The chip then reads *Draft v2 · waiting for approval*. Ask a colleague with permission to publish.
 
 ## Compare versions
 
@@ -144,7 +144,7 @@ Open an agent, then the **Tools** tab. It is **one list** of everything this ver
 1. **A connection** (Browser, SQL or Calculate) opens **Add a connection**. Choose the **Type**; one this agent already uses cannot be added again, because each kind uses **one connection only**, so edit the existing row instead. Choose the **connection** (only approved connections of the matching kind are offered; Calculate needs none). Tick the **actions** the agent may use: read actions are ticked for you, actions marked **Changes data** start unticked, and an action the platform has turned off is not offered. Browser only: an optional **Sign in with** login, picked from the Credential assets of this project or shared ones that match the connection. You choose the login here; the agent never sees or picks it.
 2. **A REST API tool** shows the tools that have a Published version and are not archived. Pick one and it is pinned at that version.
 
-When any action changes data, or a login is chosen, a notice says **a second person must publish this version**. The author cannot publish it; someone else with permission to publish must.
+When any action changes data, or a login is chosen, a notice says **a second person must publish this version**. The person who made it cannot publish it, unless your tenant has turned off **Require a second person**: then you can publish it yourself and the page says **Approved by you (a second person is not required in this tenant)**.
 
 **Edit** and **Remove** change the draft only. Nothing is saved until you press **Save draft**. If the platform refuses a connection on save (for example it was archived), nothing is saved, the tab opens, and the reason is written under the row and beside the field it belongs to.
 

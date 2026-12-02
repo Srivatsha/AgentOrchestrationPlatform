@@ -70,6 +70,8 @@ import { HttpSecretHealthClient } from './HttpSecretHealthClient';
 import type { ISecretHealthClient } from './ISecretHealthClient';
 import { HttpCapabilityTypesClient } from './HttpCapabilityTypesClient';
 import type { ICapabilityTypesClient } from './ICapabilityTypesClient';
+import { HttpApprovalSettingsClient } from './HttpApprovalSettingsClient';
+import type { IApprovalSettingsClient } from './IApprovalSettingsClient';
 
 /** Every client interface a data-fetching hook in this app depends on. */
 export interface Clients {
@@ -144,6 +146,8 @@ export interface Clients {
   secretHealthClient: ISecretHealthClient;
   /** Agent Hub: the capability list (names, operations, read or write, availability), read-only (build-capabilities-17d). */
   capabilityTypesClient: ICapabilityTypesClient;
+  /** The tenant's "Require a second person" approval rule (build-simple-approvals). */
+  approvalSettingsClient: IApprovalSettingsClient;
 }
 
 const ClientContext = createContext<Clients | null>(null);
@@ -193,6 +197,7 @@ function defaultClients(): Clients {
     usageClient: new HttpUsageClient(),
     secretHealthClient: new HttpSecretHealthClient(),
     capabilityTypesClient: new HttpCapabilityTypesClient(),
+    approvalSettingsClient: new HttpApprovalSettingsClient(),
   };
 }
 

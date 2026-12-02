@@ -38,6 +38,7 @@ import { useSearchParams } from "react-router-dom";
 import { useClients } from "@/shared/api/ClientProvider";
 import type { ConnectorOperation } from "@/shared/api/IConnectorOperationsClient";
 import { pickableOperations } from "@/shared/api/pickableOperation";
+import { SELF_APPROVED_TEXT, isSelfApproved, useRequireSecondPerson } from "@/shared/hooks/useApprovalRule";
 import {
   ChangesDataBadge,
   OperationRiskBadge,
@@ -427,6 +428,7 @@ function ToolFormBody({
     connectorOperationsClient,
   } = useClients();
   const access = useAgentHubAccess();
+  const requireSecondPerson = useRequireSecondPerson();
   const { tool } = detail;
   const versions = useMemo(
     () =>
@@ -739,11 +741,19 @@ function ToolFormBody({
       aboveBody={
         <>
           {needsChecker && (
-            <p className="text-sm text-ink-soft">
-              This tool writes or uses a credential scope, so the person who
-              authored it cannot publish it: a different person must publish it.
+            <p className="text-sm text-ink-soft" data-testid="tool-checker-note">
+              {requireSecondPerson === false
+                ? "This tool writes or uses a credential scope. A second person is not required in this tenant, so you can publish it yourself; it is recorded as self-approved."
+                : "This tool writes or uses a credential scope, so a different person must publish it."}
             </p>
           )}
+          {latestPublished &&
+            isSelfApproved(latestPublished.authoredBy, latestPublished.publishedBy) &&
+            requireSecondPerson === false && (
+              <p className="text-sm font-medium text-ink" data-testid="tool-approved-by-you">
+                {SELF_APPROVED_TEXT}
+              </p>
+            )}
           {showProblems && problems.length > 0 && (
             <Alert tone="warning" title="Fix these first">
               <ul className="list-disc pl-5">

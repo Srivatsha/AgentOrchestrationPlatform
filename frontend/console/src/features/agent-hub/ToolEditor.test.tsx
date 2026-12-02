@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/shared/api/errors';
 import { PERMISSIONS } from '@/features/auth/permissions';
 import { TOOL_ID, TOOL_SUMMARY, TOOL_V2, fakeConnectorClient, fakeToolClient, renderHub, toolVersion } from '@/shared/test/agentHubFixtures';
+import { fakeApprovalSettingsClient } from '@/shared/test/fakeApprovalSettingsClient';
 import { ToolEditor, isJsonObject } from './ToolEditor';
 
 const VIEW = PERMISSIONS.agentsView;
@@ -146,6 +147,25 @@ describe('ToolEditor: publish', () => {
   it('shows the maker-checker note for a tool that writes or names a credential scope', async () => {
     mount(PUBLISHER, withDraft());
     expect(await screen.findByText(/a different person must publish it/)).toBeInTheDocument();
+  });
+
+  it('says a second person is not required when the tenant rule is off, and shows "Approved by you" on a self-published version', async () => {
+    const toolClient = fakeToolClient({
+      getTool: vi.fn().mockResolvedValue({
+        tool: { ...TOOL_SUMMARY, draftVersionId: TOOL_V2, latestVersionNumber: 2 },
+        versions: [toolVersion({ authoredBy: 'u1', publishedBy: 'u1' }), toolVersion({ toolVersionId: TOOL_V2, versionNumber: 2, status: 'Draft', publishedAt: null, publishedBy: null, sideEffect: 'Write', credentialTargetType: 'Salesforce', credentialScopeName: 'orders-write' })],
+      }),
+    });
+    renderHub(<ToolEditor toolId={TOOL_ID} onBack={vi.fn()} />, { codes: PUBLISHER, clients: { toolCatalogClient: toolClient, connectorCatalogClient: fakeConnectorClient(), approvalSettingsClient: fakeApprovalSettingsClient({ requireSecondPerson: false }) } });
+    expect(await screen.findByTestId('tool-approved-by-you')).toHaveTextContent('Approved by you (a second person is not required in this tenant)');
+    expect(screen.getByTestId('tool-checker-note')).toHaveTextContent('A second person is not required in this tenant');
+  });
+
+  it('shows no "Approved by you" while the rule is on', async () => {
+    const toolClient = fakeToolClient({ getTool: vi.fn().mockResolvedValue({ tool: TOOL_SUMMARY, versions: [toolVersion({ authoredBy: 'u1', publishedBy: 'u1' })] }) });
+    mount(PUBLISHER, toolClient);
+    await screen.findByRole('heading', { name: 'lookup_order' });
+    expect(screen.queryByTestId('tool-approved-by-you')).toBeNull();
   });
 
   it('publishes the saved draft with its row version after confirming', async () => {

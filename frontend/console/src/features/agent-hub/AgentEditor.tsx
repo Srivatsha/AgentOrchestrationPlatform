@@ -44,6 +44,7 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
+import { SELF_APPROVED_TEXT, isSelfApproved, useRequireSecondPerson } from '@/shared/hooks/useApprovalRule';
 import { ApiError, type ApiErrorItem } from '@/shared/api/errors';
 import { SchemaEditor, SchemaJsonField, type SchemaProblem } from '@/shared/schema/SchemaEditor';
 import { schemaTextProblem } from '@/shared/schema/schemaForm';
@@ -351,6 +352,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
   const { agentAuthoringClient, toolCatalogClient } = useClients();
   const [params] = useSearchParams();
   const access = useAgentHubAccess();
+  const requireSecondPerson = useRequireSecondPerson();
   const { agent } = detail;
   const versions = useMemo(() => [...detail.versions].sort((a, b) => b.versionNumber - a.versionNumber), [detail.versions]);
   const draft = versions.find((v) => v.status === 'Draft');
@@ -692,6 +694,11 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
       aboveBody={
         <>
           {addedNote && <Alert tone="info">Added the template&apos;s published tools: save to keep them.</Alert>}
+          {latestPublished && requireSecondPerson === false && isSelfApproved(latestPublished.authoredBy, latestPublished.publishedBy) && (
+            <p className="text-sm font-medium text-ink" data-testid="agent-approved-by-you">
+              {SELF_APPROVED_TEXT}
+            </p>
+          )}
           {showProblems && problems.length > 0 ? (
             <Alert tone="warning" title="Fix these first">
               <ul className="list-disc pl-5">

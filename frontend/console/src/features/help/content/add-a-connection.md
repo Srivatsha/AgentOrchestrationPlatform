@@ -13,7 +13,7 @@ A REST API has five steps. **SQL Server** and **Mailbox** add a **Sign-in** step
 3. **Sign-in** (Browser, SQL Server and Mailbox only). See [Sign-in: logins by name](#sign-in-logins-by-name).
 4. **Test.** The platform's test runner sends one read-only request (or checks that the address is reachable) and tells you in plain words what happened: the status, the time, and a short **redacted preview** of the answer. The preview shows the shape of the answer, never the values. If you picked a credential, **Run test** first submits the draft for you, in the same click: see [Testing with the credential](#testing-with-the-credential). Testing is optional and you can skip it. Tests are rate limited (10 per 10 minutes for you, 20 per hour for a connection); if you hit the limit, wait a while.
 5. **Discover.** Choose what the connection can read, with tick boxes. See the section for your type below. Browser has no Discover step.
-6. **Review.** A summary of what will be saved. **Save draft** keeps your work for later. **Submit for approval** sends it to a second person.
+6. **Review.** A summary of what will be saved. **Save draft** keeps your work for later. **Submit for approval** sends it to a second person. Review also offers an optional **Link to a project** (see [Link a project at the same time](#link-a-project-at-the-same-time)).
 
 ## Sign-in: logins by name
 
@@ -36,11 +36,20 @@ SQL Server and Mailbox need a login, so they have no **No sign-in** choice.
 
 One approval covers the connection **and** its generated definition. A second person with permission to publish connectors reviews exactly what you built: the operations (each with its method, marked added, removed or changed), the settings that changed, the credential and the host it will be sent to, and everyone who worked on it. They approve it, and that publishes the definition and makes the connection active in one step.
 
-- You cannot approve your own submission, and neither can anyone who saved any part of it: **You cannot approve this connection because you submitted it or helped author it. Another person with publish rights must approve it.**
+- You cannot approve a connection you prepared or submitted yourself, unless your tenant has turned off **Require a second person** (see [Personas](/help/personas#approval-rule)): **You prepared or submitted this connection, so someone else must approve it.** Someone who only helped save part of the draft is not blocked; the **Who worked on this** list is for information.
+- When your tenant does not require a second person, you see **Approve** enabled with the note **A second person is not required in this tenant, so you can approve this yourself**. The approval is recorded as self-approved, and afterwards the page says **Approved by you (a second person is not required in this tenant)**.
 - If the draft is edited after it was submitted, the submission is marked **changed since it was submitted** and must be submitted again.
-- **Who approves:** someone who holds the permission to publish connectors and did not work on the draft. The Approver persona has it. If **Approve** is unavailable, the panel says why next to the button and lists **Who can approve** by name (or says that nobody can yet).
+- **Who approves:** any one person who holds the permission to publish connectors and is not the one who prepared or submitted it. The Approver persona has it. If **Approve** is unavailable, the panel says why next to the button and lists **Who can approve** by name (or says that nobody can yet).
 - Submitting again after Discover replaces your own submission that is still waiting; you do not need to withdraw it first. If someone else's submission is already waiting, the page tells you who submitted it.
 - You can **Withdraw submission** while it is pending if you submitted it, or if you are a tenant Admin (the page asks you to confirm). The draft stays and you can submit it again.
+
+## Link a project at the same time
+
+On **Review**, tick **Link this connection to a project when I submit it** to ask for the connection's first project link in the same step. Choose the **Project** (you must be an admin of it), **How this project signs in** (a saved login of the kind the connection accepts; a connection that uses no login skips this) and **Data it can read** (everything, or only the items you tick). **Submit for approval** stays unavailable until these are finished or you untick the box.
+
+- The approver sees a **Project link** block (project, login, data) beside the connection. **One Approve** makes the connection active and approves the link; withdrawing the submission withdraws the link too.
+- If it is refused you are told why in plain words and stay on Review: only a project admin can link, the project was not found, a login is needed, the login is the wrong kind, nothing was ticked, an item is not part of the connection, too many link requests, or a link for that project is already waiting.
+- A new login cannot be added here. Add it from the connection's **Projects** tab later, or choose an existing login. You can always link more projects from the **Projects** tab ([Project connections](/help/project-connections)).
 
 ## Continue a draft
 
