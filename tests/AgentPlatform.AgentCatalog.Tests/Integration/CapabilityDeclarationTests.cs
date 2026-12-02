@@ -163,7 +163,7 @@ public sealed class CapabilityDeclarationTests
         }
     }
 
-    /// <summary>The seeded data carries the agreed classes: click and type_into are Write, every other operation is Read, sql is read-only, only browser supports secure text; the listing carries the same.</summary>
+    /// <summary>The seeded data carries the agreed classes: click, type_into and the six browser write operations of 0084 (set_text, select_item, set_checked, send_hotkey, upload_file, handle_dialog) are Write, every other operation is Read, sql is read-only, only browser supports secure text; the listing carries the same.</summary>
     /// <remarks>Steps: 1. Load the list. 2. Check the seeded classes and order. 3. Map it through the listing reader and check the Read/Write text.</remarks>
     [Fact]
     public async Task Seeded_operation_classes_are_the_agreed_ones()
@@ -171,7 +171,9 @@ public sealed class CapabilityDeclarationTests
         await MainTenantAsync();
         var catalog = await CatalogAsync();
         var browser = catalog.Find("browser")!;
-        Assert.Equal(new[] { "click", "type_into" }, browser.Operations.Where(o => o.IsWrite).Select(o => o.Key).OrderBy(k => k).ToArray());
+        Assert.Equal(
+            new[] { "click", "handle_dialog", "select_item", "send_hotkey", "set_checked", "set_text", "type_into", "upload_file" },
+            browser.Operations.Where(o => o.IsWrite).Select(o => o.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray());
         Assert.All(catalog.Find("sql")!.Operations, o => Assert.False(o.IsWrite));
         Assert.All(catalog.Find("calculate")!.Operations, o => Assert.False(o.IsWrite));
         Assert.Equal(new[] { "browser" }, catalog.Types.Where(t => t.SupportsSecureText).Select(t => t.Key).ToArray());
