@@ -11,6 +11,7 @@
 
 /** Lifecycle state of an agent version, as the Gateway serialises it. Only Published can be pinned. */
 import type { Paged } from './types';
+import type { AgentCapability } from './ICapabilityTypesClient';
 
 export type AgentVersionStatus = 'Draft' | 'Published';
 
@@ -40,6 +41,8 @@ export interface AgentCatalogVersion {
   inputSchemaJson?: string | null;
   /** JSON Schema of the output envelope's `result` as JSON text; null or absent for a schema-less agent ({ text }). Frozen once Published. */
   outputSchemaJson?: string | null;
+  /** The capabilities this version may use (build-capabilities-17a/17d), each on one fixed connection. Absent on an older server: none. */
+  capabilities?: AgentCapability[];
 }
 
 /** The tenant-wide tool-call maximum (`GET /api/v1/agents/settings`); only tenant administrators may read it. */
@@ -142,6 +145,8 @@ export interface AgentDraftInput {
   inputSchemaJson?: string | null;
   /** The output (result) schema as JSON text, or null for none. */
   outputSchemaJson?: string | null;
+  /** The capabilities the draft declares. The server REPLACES the draft's declarations on every save, so a save that leaves this out clears them. */
+  capabilities?: AgentCapability[];
 }
 
 /** One workflow version that pins a version of an agent (a row of `GET /agents/{id}/usage`). */

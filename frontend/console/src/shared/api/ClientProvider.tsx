@@ -68,6 +68,8 @@ import { HttpAdminUsersClient } from './HttpAdminUsersClient';
 import type { IAdminUsersClient } from './IAdminUsersClient';
 import { HttpSecretHealthClient } from './HttpSecretHealthClient';
 import type { ISecretHealthClient } from './ISecretHealthClient';
+import { HttpCapabilityTypesClient } from './HttpCapabilityTypesClient';
+import type { ICapabilityTypesClient } from './ICapabilityTypesClient';
 
 /** Every client interface a data-fetching hook in this app depends on. */
 export interface Clients {
@@ -140,6 +142,8 @@ export interface Clients {
   usageClient: IUsageClient;
   /** Admin-only secret health (build-vault-secrets), for the Models page badge. */
   secretHealthClient: ISecretHealthClient;
+  /** Agent Hub: the capability list (names, operations, read or write, availability), read-only (build-capabilities-17d). */
+  capabilityTypesClient: ICapabilityTypesClient;
 }
 
 const ClientContext = createContext<Clients | null>(null);
@@ -188,6 +192,7 @@ function defaultClients(): Clients {
     llmSettingsClient: new HttpLlmSettingsClient(),
     usageClient: new HttpUsageClient(),
     secretHealthClient: new HttpSecretHealthClient(),
+    capabilityTypesClient: new HttpCapabilityTypesClient(),
   };
 }
 

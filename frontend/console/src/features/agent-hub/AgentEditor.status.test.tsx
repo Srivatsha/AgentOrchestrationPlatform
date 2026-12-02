@@ -189,7 +189,7 @@ describe('AgentEditor header, chip and info line', () => {
     expect(saveAgentDraft).not.toHaveBeenCalled();
   });
 
-  it('is short sections: six tabs, one panel shown at a time, history and where-used collapsed', async () => {
+  it('is short sections: six tabs (connections and single tools share the one Tools tab), one panel shown at a time, history and where-used collapsed', async () => {
     mount(client(true));
     await screen.findByRole('heading', { name: 'Triage agent' });
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent);

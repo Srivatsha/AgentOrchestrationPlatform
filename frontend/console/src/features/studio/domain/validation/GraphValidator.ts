@@ -14,6 +14,7 @@ import { isTerminalDefinition } from '../nodeTypes/terminalNodeType';
 import { validateGraphBindings } from '../dataMapping/validateBindings';
 import { checkCycleHasExit } from './cycleExitRule';
 import { contractWarnings } from './contractWarnings';
+import { capabilityLinkWarnings } from './capabilityLinks';
 import { loopFrameWarnings } from '../loops/loopWarnings';
 import { findCycles } from './cycles';
 import type { IGraphValidator } from './IGraphValidator';
@@ -127,6 +128,9 @@ export class GraphValidator implements IGraphValidator {
 
     // Step 5c: typed agent contracts - type-mismatch and needs_review-unhandled warnings (never blocking).
     issues.push(...contractWarnings(graph, this.context?.agentContracts));
+
+    // Step 5c2: an agent step whose pinned version uses a connection this project has no approved link to - a warning, never blocking (capabilityLinks.ts).
+    issues.push(...capabilityLinkWarnings(graph, this.context?.capabilityUse));
 
     // Step 5d: For Each frame warnings - plain-language, never blocking (loops/loopWarnings.ts).
     issues.push(...loopFrameWarnings(graph));

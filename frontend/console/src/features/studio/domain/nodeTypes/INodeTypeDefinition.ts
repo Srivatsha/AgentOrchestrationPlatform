@@ -7,6 +7,7 @@
 // type's class.
 
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
+import type { CapabilityUseModel } from '../validation/capabilityLinks';
 
 /**
  * A minimal JSON-Schema-shaped description of a node's property form -- enough structure for
@@ -109,6 +110,11 @@ export interface NodeValidationContext {
    * Absent, or a version missing from the map, means "not known yet": the type checks that need a schema are skipped.
    */
   readonly agentContracts?: ReadonlyMap<string, AgentContract>;
+  /**
+   * What each pinned agent version can use (its capabilities) and whether this project has an approved link to each connection, keyed by lower-case
+   * agentVersionId (build-capabilities-17d). Absent means not known yet: no link warning is given. The same items feed the inspector's Can use list.
+   */
+  readonly capabilityUse?: CapabilityUseModel;
 }
 
 /** The contract of one agent version as the catalog serves it: the schemas as JSON text, null when the version declares none. */

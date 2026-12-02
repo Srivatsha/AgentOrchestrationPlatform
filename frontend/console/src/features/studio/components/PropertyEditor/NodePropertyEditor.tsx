@@ -27,6 +27,8 @@ import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../../domain/types';
 import { AgentInputEditor } from './AgentInputEditor';
 import { AgentPinPicker } from './AgentPinPicker';
+import { CanUseList } from './CanUseList';
+import type { CapabilityUseModel } from '../../domain/validation/capabilityLinks';
 import { BindingPicker } from './BindingPicker';
 import { CalculateEditor } from './CalculateEditor';
 import { ConnectorOperationPicker } from './ConnectorOperationPicker';
@@ -68,6 +70,8 @@ export interface NodePropertyEditorProps {
   readonly projectId?: string | null;
   /** The pinned agent versions' input and output schemas: typed binding paths, the typed input rows and type checks. Absent means schemas are not known. */
   readonly agentContracts?: AgentContracts;
+  /** What each pinned agent version can use and whether the project has an approved link to each connection; drives the agent step's Can use list (build-capabilities-17d). */
+  readonly capabilityUse?: CapabilityUseModel;
   /** The sample-file preview client for a Read table step; the preview panel shows only with this, a project and `canPreviewTable`. */
   readonly tablePreviewClient?: ITablePreviewClient;
   /** Whether the user may author workflows (the preview route needs `workflows.author`). */
@@ -365,7 +369,7 @@ function bindingIssuesFor(node: GraphNode, dataFlow: DataFlowContext, definition
  * 4. Every input carries a real, associated `<label>` (via htmlFor/id) - no icon-only or
  *    unlabeled control, per this chunk's accessibility bar.
  */
-export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable, queueClient, hasQueueTrigger }: NodePropertyEditorProps) {
+export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, capabilityUse, readDefinitionManifest, tablePreviewClient, canPreviewTable, queueClient, hasQueueTrigger }: NodePropertyEditorProps) {
   const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable, queueClient, isDisabled: definition?.isPropertyDisabled?.bind(definition) };
   const bindingIssues = bindingIssuesFor(node, dataFlow, definition);
   const schema = definition?.getPropertySchema() ?? {};
@@ -414,6 +418,8 @@ export function NodePropertyEditor({ node, definition, isStart, onPropertyChange
           ))}
         </div>
       )}
+
+      <CanUseList node={node} model={capabilityUse} projectId={projectId ?? null} />
 
       {bindingIssues.length > 0 && (
         <div className="flex flex-col gap-1" role="alert" data-testid="node-binding-issues">
