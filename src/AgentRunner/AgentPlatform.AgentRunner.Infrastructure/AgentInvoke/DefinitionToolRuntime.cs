@@ -511,7 +511,7 @@ public sealed partial class DefinitionToolRuntime
         _logger.LogWarning("Node {NodeId}: the call to connection {ConnectionId} was refused by the project link check ({Code}); nothing was sent and no lease was requested.", call.NodeId, pin.ConnectionId, code);
         if (_refusalAudit is not null)
         {
-            await _refusalAudit.RecordAsync(new ProjectLinkRefusal(call.TenantId, projectId, call.RunId, call.NodeId, pin.ConnectionId, pin.OperationKey, call.Tool.ToolVersionId, code), cancellationToken).ConfigureAwait(false);
+            await _refusalAudit.RecordAsync(new ProjectLinkRefusal(call.TenantId, projectId, call.RunId, call.NodeId, pin.ConnectionId, pin.OperationKey, call.Tool.ToolVersionId, code, call.Capability), cancellationToken).ConfigureAwait(false);
         }
 
         return new DefinitionToolOutcome(null, code, message, true, LinkRefused: true);

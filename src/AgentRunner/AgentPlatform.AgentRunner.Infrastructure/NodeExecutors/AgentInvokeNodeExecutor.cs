@@ -128,6 +128,12 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         _logger = logger;
     }
 
+    /// <summary>The names a capability action may not take: the pinned tools' names and the two built-in tool names (read_artifact and submit_result).</summary>
+    /// <param name="pinnedToolNames">The names of the agent version's pinned tools.</param>
+    /// <returns>The reserved names the planner checks every action name against (ordinal, ignoring case).</returns>
+    public static IReadOnlyList<string> ReservedActionNames(IEnumerable<string> pinnedToolNames) =>
+        pinnedToolNames.Append(ReadArtifactTool.ToolName).Append(ResultEnvelopeSchema.ToolName).ToList();
+
     /// <inheritdoc/>
     public bool CanHandle(string nodeType) => string.Equals(nodeType, NodeType, StringComparison.Ordinal);
 
@@ -207,7 +213,7 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
                 return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, "This agent version uses capabilities, which this runner cannot run, so the step was not started.");
             }
 
-            var reservedNames = agent.Tools.Select(t => t.Name).Append(ReadArtifactTool.ToolName).Append(ResultEnvelopeSchema.ToolName).ToList();
+            var reservedNames = ReservedActionNames(agent.Tools.Select(t => t.Name));
             var planned = await _capabilityPlanner.PlanAsync(context.TenantId, declaredCapabilities, reservedNames, cancellationToken).ConfigureAwait(false);
             if (planned.Plan is null)
             {
@@ -225,7 +231,8 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         DefinitionRunContext? definitionContext = null;
         if (_definitionRuntime is not null)
         {
-            var readArtifact = _artifactReader is not null && _runAttribution is not null && agent.Tools.Any(t => t.Definition.IsDefinitionBacked || ConnectorOperationRule.IsReadDocument(t.Definition.ConnectorType, t.Definition.EffectiveOperationKey)) || capabilityPlan.Actions.Any(a => a.ConnectionId is not null)
+            var readArtifact = _artifactReader is not null && _runAttribution is not null
+                && (agent.Tools.Any(t => t.Definition.IsDefinitionBacked || ConnectorOperationRule.IsReadDocument(t.Definition.ConnectorType, t.Definition.EffectiveOperationKey)) || capabilityPlan.Actions.Any(a => a.ConnectionId is not null))
                 ? new ReadArtifactTool(_artifactReader, _runAttribution, _logger)
                 : null;
             definitionContext = new DefinitionRunContext(context.TenantId, _definitionRuntime, readArtifact);

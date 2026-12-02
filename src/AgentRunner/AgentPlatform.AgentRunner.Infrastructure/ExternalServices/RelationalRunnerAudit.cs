@@ -249,7 +249,7 @@ public sealed class RelationalRunnerAudit : IDatabaseLoginDeliveryAudit, IRelati
         var refused = record.Action is RelationalAuditActions.QueryRefused or RelationalAuditActions.LoginRefused or RelationalAuditActions.TargetRefused;
         var attributes = new Dictionary<string, object?> { ["connectionId"] = record.ConnectionId, ["truncated"] = record.Truncated };
         Put(attributes, "revisionId", record.RevisionId);
-        Put(attributes, "toolVersionId", record.ToolVersionId);
+        Put(attributes, "toolVersionId", record.ToolVersionId is { } toolVersion && toolVersion == Guid.Empty ? null : record.ToolVersionId); // N3: a capability call has no tool version (Guid.Empty is recorded as absent)
         Put(attributes, "definitionVersionId", record.DefinitionVersionId);
         Put(attributes, "operationKey", record.OperationKey);
         Put(attributes, "operationKind", record.OperationKind);

@@ -147,6 +147,12 @@ public sealed class CapabilityActionPlanner
                 }
             }
 
+            // N1: Browser and Sql always need a connection and a definition version, whatever the list row says (data can never skip the link gate).
+            if (target is null && type.Key is CapabilityRegistry.Browser or CapabilityRegistry.Sql)
+            {
+                return CapabilityPlanResult.Fail(CapabilityActionCodes.ConnectionUnavailable, "A connection this agent version uses is not available (missing, archived, not active, or not usable by this capability), so the step was not started.");
+            }
+
             foreach (var operation in offered)
             {
                 var built = await BuildActionAsync(type, operation, declaration, target, cancellationToken).ConfigureAwait(false);
@@ -188,7 +194,7 @@ public sealed class CapabilityActionPlanner
     /// </remarks>
     private async Task<ConnectionTarget?> ResolveConnectionAsync(Guid tenantId, Guid? connectionId, CapabilityType type, CancellationToken cancellationToken)
     {
-        if (connectionId is not { } id)
+        if (connectionId is not { } id || id == Guid.Empty)
         {
             return null;
         }
@@ -210,7 +216,7 @@ public sealed class CapabilityActionPlanner
         }
 
         var version = await _definitions.FindVersionAsync(tenantId, published.DefinitionVersionId, cancellationToken).ConfigureAwait(false);
-        if (version is null || version.DefinitionArchived || !string.Equals(version.Engine, type.EngineType, StringComparison.Ordinal))
+        if (version is null || version.DefinitionVersionId == Guid.Empty || version.DefinitionArchived || !string.Equals(version.Engine, type.EngineType, StringComparison.Ordinal))
         {
             return null;
         }
@@ -295,7 +301,7 @@ public sealed class CapabilityActionPlanner
     /// <summary>The Calculate adapter's argument shape: the expression lines and the named input values (the engine's own limits apply on top).</summary>
     private const string CalculateSchema =
         "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{"
-        + "\"expressions\":{\"type\":\"string\",\"maxLength\":4000,\"description\":\"One line per value: name = expression. Refer to an input value as {{key}}.\"},"
+        + "\"expressions\":{\"type\":\"string\",\"description\":\"One line per value: name = expression. Refer to an input value as {{key}}.\"},"
         + "\"values\":{\"type\":\"object\",\"description\":\"Named input values the expressions may refer to as {{key}}.\"}},"
         + "\"required\":[\"expressions\"]}";
 

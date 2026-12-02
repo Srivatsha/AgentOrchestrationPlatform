@@ -109,6 +109,14 @@ public sealed class CapabilityActionRuntime
             return StepFailure(request, CapabilityActionCodes.OperationDisabled, $"The action {operation?.DisplayName ?? action.OperationKey} has been switched off by the platform, so the step was stopped.");
         }
 
+        // N1: a browser or sql action always carries a connection and a definition version from the plan; without them the link gate would be skipped, so the step fails closed.
+        if (action.CapabilityKey is CapabilityRegistry.Browser or CapabilityRegistry.Sql
+            && (action.ConnectionId is null || action.ConnectionId == Guid.Empty || action.DefinitionVersionId is null || action.DefinitionVersionId == Guid.Empty))
+        {
+            _logger.LogWarning("Node {NodeId}: capability {Capability} has no connection or definition version in its plan; the step was stopped.", nodeId, type.Key);
+            return StepFailure(request, CapabilityActionCodes.ConnectionUnavailable, "A connection this agent version uses is not available, so the step was stopped.");
+        }
+
         return action.CapabilityKey switch
         {
             CapabilityRegistry.Calculate => RunCalculate(request, cancellationToken),
@@ -185,14 +193,20 @@ public sealed class CapabilityActionRuntime
 
         try
         {
+            // N2: fail closed when the run's project cannot be read (no fallback to an empty project id).
             Guid projectId;
             try
             {
-                projectId = (await _attribution.GetAsync(tenantId, runId, cancellationToken).ConfigureAwait(false)).ProjectId ?? Guid.Empty;
+                if ((await _attribution.GetAsync(tenantId, runId, cancellationToken).ConfigureAwait(false)).ProjectId is not { } runProject || runProject == Guid.Empty)
+                {
+                    return true;
+                }
+
+                projectId = runProject;
             }
             catch (InvalidOperationException)
             {
-                projectId = Guid.Empty;
+                return true;
             }
 
             var asset = await _assets.ResolveAsync(tenantId, projectId, action.SecureTextAssetName, cancellationToken).ConfigureAwait(false);
@@ -317,8 +331,8 @@ public sealed class CapabilityActionRuntime
     /// <param name="action">The planned action (connection, definition version, credential pair).</param>
     /// <param name="pinnedOperationKey">The operation key the link gate and the engine see: the browser operation key, or the sql manifest name.</param>
     /// <param name="fixedParametersJson">The fixed parameters (the secure text reference for a browser type_into), or null.</param>
-    /// <returns>The synthesized tool version (Guid.Empty ids: an artifact it produces records no tool version).</returns>
-    private static ToolVersionDefinition Synthesize(CapabilityAction action, string pinnedOperationKey, string? fixedParametersJson)
+    /// <returns>The synthesized tool version (Guid.Empty ids: an artifact it produces records no tool version, and audit writes the tool version as absent). Public so the live engine proofs build the very same shape.</returns>
+    public static ToolVersionDefinition Synthesize(CapabilityAction action, string pinnedOperationKey, string? fixedParametersJson)
     {
         var connectorType = string.Equals(action.CapabilityKey, CapabilityRegistry.Browser, StringComparison.Ordinal) ? ConnectorOperationRule.BrowserConnectorType : CapabilityRegistry.RelationalConnectorType;
         return new ToolVersionDefinition(

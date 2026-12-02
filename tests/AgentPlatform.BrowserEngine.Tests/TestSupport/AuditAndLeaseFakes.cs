@@ -43,8 +43,18 @@ public sealed class RecordingAudit : IBrowserSessionAudit
     /// <summary>All details joined (for a marker search).</summary>
     public string Text => string.Join('\n', _events.Select(e => e.Event + "|" + e.Detail));
 
-    /// <summary>Records one event with the time it was written.</summary>
-    private void Add(string name, string detail) => _events.Enqueue((name, detail, DateTime.UtcNow));
+    /// <summary>The capability key each event's audit context carried (null for a tool call), in the order the events were written; the chain runtime to audit proof of build-capabilities-17b reads it.</summary>
+    private readonly ConcurrentQueue<(string Event, string? Capability)> _capabilities = new();
+
+    /// <summary>The event names with the capability key their context carried.</summary>
+    public IReadOnlyList<(string Event, string? Capability)> Capabilities => _capabilities.ToArray();
+
+    /// <summary>Records one event with the time it was written, and the capability key of its context.</summary>
+    private void Add(string name, string detail, string? capability = null)
+    {
+        _events.Enqueue((name, detail, DateTime.UtcNow));
+        _capabilities.Enqueue((name, capability));
+    }
 
     /// <inheritdoc/>
     public Task OpenedAsync(BrowserSessionOpened record, CancellationToken cancellationToken)
@@ -54,7 +64,7 @@ public sealed class RecordingAudit : IBrowserSessionAudit
             throw new InvalidOperationException("injected audit failure");
         }
 
-        Add("opened", record.HandlePrefix + "|" + record.Mode);
+        Add("opened", record.HandlePrefix + "|" + record.Mode, record.Capability);
         return Task.CompletedTask;
     }
 
@@ -77,7 +87,7 @@ public sealed class RecordingAudit : IBrowserSessionAudit
             throw new InvalidOperationException("injected audit failure");
         }
 
-        Add("secure_text.asset_resolved", asset.AssetId.ToString("N")[..8] + "|" + asset.ScopeName);
+        Add("secure_text.asset_resolved", asset.AssetId.ToString("N")[..8] + "|" + asset.ScopeName, context.Capability);
         return Task.CompletedTask;
     }
 
@@ -89,7 +99,7 @@ public sealed class RecordingAudit : IBrowserSessionAudit
             throw new InvalidOperationException("injected audit failure");
         }
 
-        Add("secure_text.lease_granted", asset.AssetId.ToString("N")[..8] + "|" + asset.ScopeName + "|" + context.ConnectionId.ToString("N")[..8]);
+        Add("secure_text.lease_granted", asset.AssetId.ToString("N")[..8] + "|" + asset.ScopeName + "|" + context.ConnectionId.ToString("N")[..8], context.Capability);
         return Task.CompletedTask;
     }
 
@@ -104,14 +114,14 @@ public sealed class RecordingAudit : IBrowserSessionAudit
             throw new InvalidOperationException("injected audit failure");
         }
 
-        Add("secure_text.used", scopeName + "|" + facts.TargetHost + "|" + facts.FieldKind + "|" + facts.FrameDepth);
+        Add("secure_text.used", scopeName + "|" + facts.TargetHost + "|" + facts.FieldKind + "|" + facts.FrameDepth, context.Capability);
         return Task.CompletedTask;
     }
 
     /// <inheritdoc/>
     public Task SecureTextRefusedAsync(BrowserAuditContext context, string scopeName, string targetHost, string reasonCode)
     {
-        Add("secure_text.refused", scopeName + "|" + targetHost + "|" + reasonCode);
+        Add("secure_text.refused", scopeName + "|" + targetHost + "|" + reasonCode, context.Capability);
         return Task.CompletedTask;
     }
 

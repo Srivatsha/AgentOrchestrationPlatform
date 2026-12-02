@@ -54,7 +54,8 @@ public sealed class RunnerAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Identifier("projectId", loggable: true),
             AuditAttributeSpec.Identifier("connectionId", loggable: true),
             AuditAttributeSpec.Text("operationKey", 200),
-            AuditAttributeSpec.Identifier("toolVersionId", loggable: true)),
+            AuditAttributeSpec.Identifier("toolVersionId", loggable: true),
+            AuditAttributeSpec.Text("capability", 40, loggable: true)),
         // build-connection-wizard (5.4, 7): a sample request or an import by URL finished in the Runner.
         AuditEventTypeDefinition.Of(
             ConnectorFetchAudit.EventType,
@@ -102,7 +103,17 @@ public sealed class ConnectorSecretDeliveryAudit : IConnectorSecretDeliveryAudit
     {
         try
         {
-            var attributes = new Dictionary<string, object?> { ["connectionId"] = refusal.ConnectionId, ["toolVersionId"] = refusal.ToolVersionId };
+            var attributes = new Dictionary<string, object?> { ["connectionId"] = refusal.ConnectionId };
+            if (refusal.ToolVersionId != Guid.Empty)
+            {
+                attributes["toolVersionId"] = refusal.ToolVersionId; // N3: a capability action has no tool version
+            }
+
+            if (refusal.Capability is { Length: > 0 } capability)
+            {
+                attributes["capability"] = capability;
+            }
+
             if (refusal.ProjectId is { } projectId)
             {
                 attributes["projectId"] = projectId;
