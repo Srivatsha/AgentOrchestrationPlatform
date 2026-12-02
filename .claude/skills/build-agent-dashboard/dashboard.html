@@ -9609,6 +9609,15 @@
     return (DATA.chunks || []).find(function (c) { return c.id === key; }) || null;
   }
 
+  /** Status of one queue entry. Steps: 1) an "IN BUILD" marker in the queue text means In Progress; 2) a "MERGED" marker means Completed; 3) otherwise the ledger row for the build-* id; 4) Not Started when neither exists. */
+  function queueStatus(id) {
+    var t = String(id || '');
+    if (/\bIN BUILD\b/.test(t)) return 'In Progress';
+    if (/\bMERGED\b/.test(t)) return 'Completed';
+    var c = queueChunk(id);
+    return c ? chunkStatus(c) : 'Not Started';
+  }
+
   /** Renders the Build Queue tab: ordered steps with live status pills, the next step highlighted. */
   function renderQueue() {
     var stepsEl = document.getElementById('queue-steps');
@@ -9617,7 +9626,7 @@
     if (!BUILD_QUEUE || !BUILD_QUEUE.steps) { emptyEl.hidden = false; stepsEl.innerHTML = ''; return; }
     emptyEl.hidden = true;
     var all = [], done = 0, active = 0;
-    BUILD_QUEUE.steps.forEach(function (st) { st.chunks.forEach(function (id) { all.push(id); var c = queueChunk(id); var status = c ? chunkStatus(c) : 'Not Started'; if (status === 'Completed') done++; else if (status !== 'Not Started') active++; }); });
+    BUILD_QUEUE.steps.forEach(function (st) { st.chunks.forEach(function (id) { all.push(id); var status = queueStatus(id); if (status === 'Completed') done++; else if (status !== 'Not Started') active++; }); });
     document.getElementById('queue-count').textContent = '(' + BUILD_QUEUE.steps.length + ' steps, ' + all.length + ' chunks)';
     document.getElementById('queue-updated').textContent = BUILD_QUEUE.updated ? 'Order last updated ' + BUILD_QUEUE.updated + '.' : '';
     document.getElementById('queue-stat-row').innerHTML = [
@@ -9625,7 +9634,7 @@
     ].map(function (e) { return '<div class="stat-tile"><div class="n">' + e.n + '</div><div class="l">' + esc(e.l) + '</div></div>'; }).join('');
     var nextFound = false;
     stepsEl.innerHTML = BUILD_QUEUE.steps.map(function (st) {
-      var statuses = st.chunks.map(function (id) { var c = queueChunk(id); return c ? chunkStatus(c) : 'Not Started'; });
+      var statuses = st.chunks.map(function (id) { return queueStatus(id); });
       var stepDone = statuses.every(function (x) { return x === 'Completed'; });
       var isNext = !stepDone && !nextFound; if (isNext) nextFound = true;
       var border = isNext ? 'var(--accent)' : 'var(--line, rgba(127,127,127,0.3))';
@@ -9639,7 +9648,7 @@
         (st.note ? '<div class="derivation-note" style="margin-top:6px;">' + esc(st.note) + '</div>' : '') + '</li>';
     }).join('');
     document.getElementById('queue-unscheduled').innerHTML = (BUILD_QUEUE.notScheduled || []).map(function (u) {
-      return '<li><code>' + esc(u.chunk) + '</code> - ' + esc(u.note || '') + '</li>';
+      return '<li><code>' + esc(u.chunk || u.id || '') + '</code> - ' + esc(u.note || '') + '</li>';
     }).join('');
     document.getElementById('queue-discussions').innerHTML = (BUILD_QUEUE.ownerDiscussions || []).map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('');
     stepsEl.querySelectorAll('.queue-chunk').forEach(function (el) {

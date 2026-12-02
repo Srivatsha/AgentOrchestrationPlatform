@@ -1,9 +1,41 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
-  "updated": "2026-11-29T21:02:15.728Z",
+  "updated": "2026-12-02T05:12:15.055Z",
   "console": "http://localhost:5174 (main); branches are tested on http://localhost:5190 against the persistent database AgentPlatformOwnerTest",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
+    {
+      "id": "scale-baseline-1",
+      "area": "Runner",
+      "status": "master",
+      "since": "2026-12-01",
+      "title": "Scale quick fixes: async logging, Runner concurrency settings, faster bindings",
+      "where": "Main folder (master); restart the services",
+      "as": "An operator",
+      "steps": [
+        "1. Services start and log normally; the console window shows logs only in Development.",
+        "2. Optional: set AgentRunner:Orchestration:MaxConcurrentOrchestrations (1-1024) and restart; a non-numeric value is refused at start with a plain message.",
+        "3. A Calculate step with many references runs noticeably faster than before."
+      ],
+      "pass": "No behaviour change for runs; logs still written to logs/, audit and security lines never dropped."
+    },
+    {
+      "id": "run-origin",
+      "area": "Runs",
+      "status": "master",
+      "since": "2026-12-01",
+      "title": "Started by on the Runs list; Ran on, Run as and Resumed on in run details",
+      "where": "Side port (Console http://localhost:5190, Runner ID side-runner-01) or the main folder after a services restart",
+      "as": "Anyone who can see runs",
+      "steps": [
+        "1. Runs: the Started by column sits between Status and Started. A manual run shows your name; Run again shows \"<name> · Run again\"; a queue, email, schedule or webhook run shows \"<Type> · <name>\".",
+        "2. The Started by filter (Anyone, People, Queue, Email, Schedule, Webhook) narrows the list and stays in the URL after a refresh.",
+        "3. Open a run started after the restart: one row shows Started by, Ran on <machine> (<Runner ID>) and Run as <OS account>.",
+        "4. A run from before the restart shows Started by only (no Ran on or Run as).",
+        "5. Resumed on appears only when a run continued on a different Runner after a wait; with one Runner it never shows."
+      ],
+      "pass": "Column, filter and details row match the approved mockup; no explanatory text on the page."
+    },
     {
       "id": "run-failure-status",
       "area": "Runs",
