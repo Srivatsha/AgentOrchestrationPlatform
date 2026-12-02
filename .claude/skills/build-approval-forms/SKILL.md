@@ -46,6 +46,13 @@ description: Queue step 17.4a (owner, ADR 0009 accepted 2026-12-01, review accep
 10. **Steps without a form** use a built-in Approve / Reject form that behaves exactly as today: Reject ends the run Cancelled, per section 23. Existing workflows and runs in flight are unchanged.
 11. **Rules that stay:** the person who started the run can't decide it, and the assignee rule, deadline, reassign and escalation work as today. Escalation and reassign graph properties (G13) are **not** in this chunk.
 
+## Data, not code (owner standing rule, 2026-12-02)
+- **Input field types** go in `ref.FormFieldTypes`: key, display name, which limits apply, whether a value can be sensitive, enabled. Code keeps only a renderer and a validator per type, plus a check that every enabled row has both.
+- **Outcome styles** (`ref.ApprovalOutcomeStyles`) and **outcome categories** (`ref.ApprovalOutcomeCategories`, each with how it maps to the decision column and the summary cards) are seeded ref rows.
+- **Form limits** are tenant settings with platform defaults, following the existing tenant settings pattern: max context fields 20, inputs 15, outcomes 6, and label, option and note lengths. They are not constants.
+- **Display formats for context fields** (text, money, date, table, highlight) go in a ref table, each format with its renderer.
+- The lists in the decisions below are the seed data, not code.
+
 ## Scope
 1. **Form model:** stored as part of the `approval.human` node properties, so it's versioned, promoted and exported with the workflow, and a run keeps the form it started with.
    - Limits: at most 20 context fields, 15 inputs and 6 outcomes, with label and option lengths capped.
