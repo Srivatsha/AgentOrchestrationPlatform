@@ -6,7 +6,7 @@ description: Tier 10 (owner, 2026-11-30, re-scoped) - scale quick fixes that hel
 
 # Build: scale baseline, part 1 (quick fixes)
 
-**Re-scoped by the owner, 2026-11-30:** this chunk does items 1 to 3 only. Items 4 (load test) and 5 (ADR 0008 audit scaling) move to **part 2**, scheduled right after the multi-machine work (ADR 0005), so the numbers reflect several Runners, run pinning and slot release. Part 2 also answers, with measured numbers, whether and how to split databases (see Deployment topology below). No database split now.
+**Re-scoped by the owner, 2026-11-30:** this chunk does items 1 to 3 only. Items 4 (load test) and 5 (audit scaling ADR, to be written) move to **part 2**, scheduled right after the multi-machine work (ADR 0005), so the numbers reflect several Runners, run pinning and slot release. Part 2 also answers, with measured numbers, whether and how to split databases (see Deployment topology below). No database split now.
 
 ## Why
 Nothing has been load-tested. The code shows four likely bottlenecks, in order of impact:
@@ -67,7 +67,7 @@ Already fine: OpenTelemetry uses the OTLP exporter, which batches in the backgro
 - Reviews: Observability Dev for logging and metrics (the observability-monitoring-agent), QA mandatory (measurement validity, harness repeatability), Security for the NLog drop policy and the fake provider seam (must be impossible to enable outside tests).
 
 ## Deployment topology (for part 2 and enterprise installs)
-Connection strings are already separate per area (`DurableTaskSqlServer`, `CredentialBrokerDatabase`, `Gateway`, `AgentRunner`, `ApprovalsHitl`, `WorkflowRegistry`, `Tenancy`, `AssetsDatabase`), so areas can move to their own databases by configuration. The likely enterprise layout: Platform database (business state that must commit together: registry, tenancy, projects, approvals, queues, connectors, run history), Orchestration store (Durable Task history, high churn, short retention), Audit database (append-only, long retention, separate administrators; needs the ADR 0008 outbox first because audit records commit in the same transaction as the action today), Credential Broker database (its own trust zone), optional readable replica for dashboards and reporting, optional dedicated database for a large tenant. Part 2 measures which of these are needed.
+Connection strings are already separate per area (`DurableTaskSqlServer`, `CredentialBrokerDatabase`, `Gateway`, `AgentRunner`, `ApprovalsHitl`, `WorkflowRegistry`, `Tenancy`, `AssetsDatabase`), so areas can move to their own databases by configuration. The likely enterprise layout: Platform database (business state that must commit together: registry, tenancy, projects, approvals, queues, connectors, run history), Orchestration store (Durable Task history, high churn, short retention), Audit database (append-only, long retention, separate administrators; needs the audit outbox (audit scaling ADR, to be written) first because audit records commit in the same transaction as the action today), Credential Broker database (its own trust zone), optional readable replica for dashboards and reporting, optional dedicated database for a large tenant. Part 2 measures which of these are needed.
 
 ## Definition of done (part 1)
 - Async NLog in all three hosts, with tests.

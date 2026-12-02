@@ -4,7 +4,7 @@
      (read-only context bound from earlier steps, inputs the approver fills in) and custom outcomes (buttons that each follow their
      own line or end the run), with notes and a comment thread, a typed step output, and the ways a form is built or imported. -->
 
-- **Status:** Accepted in direction, mockup approved (owner, 2026-12-01). Scheduled as queue step 17.4, before the AP demo (owner, 2026-12-01), because the invoice exception flow is its showcase. Mockup: claude.ai artifact "Approval Forms" (approver view, Studio editor, example 2 in Swyft Desktop, build or import).
+- **Status:** Accepted in direction, mockup approved (owner, 2026-12-01). Scheduled as queue step 17.4, before the AP demo (owner, 2026-12-01), because the invoice exception flow is its showcase. Mockup: claude.ai artifact "Approval Forms" (approver view, Studio editor, example 2 in Swyft Desktop, build or import). Reviewed 2026-12-02; the owner accepted the review: outcome categories, the deadline outcome, hiding sensitive values in the Console, mapping to queue items, the in-house validator, plain-text comments, open questions resolved, and 17.4 split into 17.4a (before the demo) and 17.4b (after).
 - **Source of truth (owner, 2026-12-01):** "When sending a workflow for approval, a custom form can be built in the approval for each step with a schema, and fill additional metadata for the user to decide. The end result can also be custom. It should not just be approve or reject; there can be custom buttons, with notes and comments." Then: "how can this form be built or imported inside the workflow".
 - **Related:** ADR 0002 (typed contracts), ADR 0006 (export and import packages), ADR 0008 (Swyft Desktop shows the same page), spec section 23 defaults, `NodeTypeDescriptorCatalog` (`approval.human`), the Approvals component, the audit trail.
 
@@ -16,8 +16,19 @@ The `approval.human` step has two properties, `AssigneeRule` and `SlaWindowMinut
 
 **2.1 A form on the approval step, in three parts.**
 - **Context:** read-only fields the approver sees first, each bound from an earlier step's output with the existing binding rules (for example "Invoice total ← Read invoice PDF › total"), with a display format (text, money, date, table, highlight rule).
-- **Inputs:** fields the approver fills in. Phase 1 types: text, long text, number, money, date, choice list, yes/no. Each has limits (length, range, options, prefill from a binding) and may be marked **sensitive**: the value stays on the run, and the audit trail records only that it was filled.
-- **Outcomes:** the buttons. Each has a key, a label, a style (primary, neutral, danger), a note rule (required, optional, none), the inputs it requires, and **then**: either a labelled line on the canvas or **ends the run** with a status the author picks (Cancelled or Completed). The approver confirms any outcome that ends the run.
+- **Inputs:** fields the approver fills in. Phase 1 types: text, long text, number, money, date, choice list, yes/no. Each has limits (length, range, options, prefill from a binding) and may be marked **sensitive**. A sensitive value:
+  - stays on the run for later steps to bind to;
+  - is hidden in step details, run payloads and bindings shown in the Console, the same way secret Text assets are (build-asset-secrets; review, owner 2026-12-02);
+  - never reaches audit, logs or telemetry. The audit trail records only that it was filled.
+- **Outcomes:** the buttons. Each has:
+  - a key, a label and a style (primary, neutral, danger);
+  - a **category** (positive, negative, neutral; review, owner 2026-12-02);
+  - a note rule (required, optional, none) and the inputs it requires;
+  - **then**: either a labelled line on the canvas, or **ends the run** with a status the author picks (Cancelled or Completed).
+
+  The approver confirms any outcome that ends the run. The category, not the label, feeds the existing decision column, the Approvals summary cards and counts, reports and metrics, so dashboards keep working whatever the buttons are called.
+- **Deadline outcome (review, owner 2026-12-02):** an optional "No decision by the deadline" outcome with its own line (for example "escalate to the controller") or run end. Without it, the deadline behaves as today. This closes Swyft Demo gap G20 (no ESCALATED outcome).
+- **Escalation and reassign properties (G13):** out of scope here. They stay with build-approval-routing, so this step doesn't grow.
 
 **2.2 Outcomes are lines on the canvas.** An approval step with a form draws one labelled line per outcome, like a decision's Yes and No. A danger style does not imply ending: "Suspected fraud" can route to "block the vendor, notify security".
 
@@ -41,7 +52,9 @@ The `approval.human` step has two properties, `AssigneeRule` and `SlaWindowMinut
 
 **2.8 Rules that stay or are added.**
 - Separate approver: the person who started the run cannot decide it.
-- The Platform API validates every submitted value against the form's schema and the chosen outcome's required inputs; the client is never trusted.
+- The Platform API validates every submitted value against the form's schema and the chosen outcome's required inputs; the client is never trusted. The validator is built in-house for the supported subset, with no third-party JSON Schema library (owner rule: minimise libraries). Imported schemas are mapped onto that subset.
+- **Queue-started runs (review, owner 2026-12-02):** an outcome that ends the run Completed sets the queue item to success, with the outcome key as its Result. An outcome that ends the run Cancelled sets a Business failure (not retried), with the outcome key and note as the reason.
+- Comments and notes are plain text: no links or markup are rendered, and run-added notes are treated as untrusted text.
 - Every decision writes an audit record (outcome, note, non-sensitive values, who, when, from where); sensitive values never reach the audit trail or telemetry.
 - Assignee rule, deadline and escalation work as today.
 - **Orchestration:** the approval result changes from a fixed decision to a payload carrying the outcome key; the orchestration branches on the outcome key. This is a versioned orchestration change; runs started before it replay unchanged.
@@ -55,15 +68,18 @@ The `approval.human` step has two properties, `AssigneeRule` and `SlaWindowMinut
 - **Cost:** a form editor and renderer; a schema validator on the server; a versioned orchestration change; migration of the approval read model to outcomes; the assistant's suggestion path.
 - **Not in phase 1:** shared form templates, conditional fields, attachments, several approvers (any or all), approval by email or mobile.
 
-## 4. Open questions
+## 4. Open questions (resolved, owner 2026-12-02)
 
-1. Is "ends the run as Completed" needed in phase 1, or only Cancelled?
-2. Comment visibility: everyone who can see the task (proposed), or only assignees and the run's starter?
-3. Should the assistant's suggestion be available to business builders, or only developers?
+1. "Ends the run as Completed" **is in phase 1** (for example "No action needed").
+2. Comments are visible to **everyone who can see the task**.
+3. The assistant's suggestion is available to **business builders too** (it arrives in 17.4b).
 
-## 5. Build order (proposed)
+## 5. Build order (split in review, owner 2026-12-02)
 
-1. Form model and validation (schema subset, outcome rules), approval read model with outcomes and comments, audit records.
-2. Versioned orchestration change: outcome payload and branching; built-in Approve / Reject form for existing steps.
-3. Studio: Context, Inputs, Outcomes editor, labelled outcome lines, publish checks, import, copy, export, assistant suggestion.
-4. Console approval page: form renderer and comment thread (Swyft Desktop gets it for free).
+**17.4a, before the AP demo:**
+1. Form model and the in-house validator (schema subset, outcome rules, categories, the deadline outcome); the approval read model with outcomes, categories and comments; audit records; sensitive-value hiding.
+2. The versioned orchestration change: outcome payload and branching, with a built-in Approve / Reject form for existing steps.
+3. Studio: a simple Context, Inputs and Outcomes editor, labelled outcome lines and publish checks.
+4. Console approval page: the form renderer, notes and comment thread (Swyft Desktop gets it for free).
+
+**17.4b, after the AP demo:** import (Swyft form file, JSON Schema), copy from another workflow, export, and the assistant's "Suggest from this workflow".

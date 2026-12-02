@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-12-02T04:58:04.079Z",
+  "updated": "2026-12-02T05:05:58.758Z",
   "steps": [
     {
       "step": 1,
@@ -184,7 +184,7 @@
       "chunks": [
         "MERGED (90c69873) build-scale-baseline part 1: async NLog, Runner concurrency settings, binding cache"
       ],
-      "note": "Owner 2026-11-30: re-scoped. Part 2 (load test with a fake model, ADR 0008 audit scaling, measured database-split decision) runs right after the multi-machine work (ADR 0005). No database split now; connection strings are already per area."
+      "note": "Owner 2026-11-30: re-scoped. Part 2 (load test with a fake model, audit scaling ADR (to be written), measured database-split decision) runs right after the multi-machine work (ADR 0005). No database split now; connection strings are already per area."
     },
     {
       "step": 16,
@@ -232,9 +232,10 @@
       "step": 17.4,
       "label": "Approval forms and custom outcomes",
       "chunks": [
-        "(new) build-approval-forms"
+        "(new) build-approval-forms part a (17.4a, before the AP demo): form model and in-house validator, outcome categories, deadline outcome, outcome lines and the versioned orchestration change, simple Studio editor, approval page renderer with notes and comments, sensitive values hidden",
+        "(new) build-approval-forms part b (17.4b, after the AP demo): import (Swyft form file, JSON Schema), copy from another workflow, export, assistant suggestion"
       ],
-      "note": "Owner 2026-12-01: ADR 0009 accepted, mockup approved (https://claude.ai/artifact/AofFp8myZreN3wx7PCaxat), moved before the AP demo. Context fields bound from earlier steps, inputs the approver fills in (sensitive flag), custom outcome buttons that each follow a labelled line or end the run with a chosen status, notes per outcome, comment thread, typed step output; build by assistant suggestion, file import, copy or blank; versioned with the workflow; built-in Approve/Reject form keeps today's behaviour; versioned orchestration change. Brief to write before it starts."
+      "note": "Owner 2026-12-01: ADR 0009 accepted, mockup approved (https://claude.ai/artifact/AofFp8myZreN3wx7PCaxat), moved before the AP demo. Context fields bound from earlier steps, inputs the approver fills in (sensitive flag), custom outcome buttons that each follow a labelled line or end the run with a chosen status, notes per outcome, comment thread, typed step output; build by assistant suggestion, file import, copy or blank; versioned with the workflow; built-in Approve/Reject form keeps today's behaviour; versioned orchestration change. Brief to write before it starts. Review 2026-12-02 (owner accepted): split into 17.4a before the demo and 17.4b after; outcome categories feed dashboards; optional deadline outcome closes G20; sensitive values hidden in the Console; queue item mapping; G13 stays with build-approval-routing."
     },
     {
       "step": 18,
@@ -270,6 +271,38 @@
         "build-deployment-target"
       ],
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it. Multi-Runner follow-ups (owner 2026-11-26): (a) machine configuration, which decides where runs execute and is designed together with this; (b) keep a run's browser steps on the Runner that opened the browser (today a browser lives in one Runner process; one agent step keeps one browser); (c) a test with two or more Runner instances sharing one queue (no double processing, parallel throughput, crash of one Runner); (d) parallel browser work is about Runners x MaxSessionsPerRunner (4), so queue trigger concurrency should match."
+    },
+    {
+      "step": 20.1,
+      "label": "Execution machines (ADR 0005 plus amendment A1)",
+      "chunks": [
+        "(new) build-execution-machines: enrolment and machine identity, machine groups per project, placement by the engines a machine reports (A1), attended machines assigned to users (several per user), resume rule after waits (attended runs wait for their machine; unattended resume only when no user session or personal login is needed), Ran on taken from enrolment"
+      ],
+      "note": "Owner 2026-12-02: made explicit so Swyft Desktop has a concrete predecessor (formerly only notes on step 20 and an owner-discussion entry). The owner reviews the build design first (ADR 0005 entry)."
+    },
+    {
+      "step": 20.2,
+      "label": "Scale baseline part 2",
+      "chunks": [
+        "build-scale-baseline part 2: load test with a fake model (200 runs, 50 agents, 500-item loop, 500 queue items, several Runners), docs/performance-baseline.md, audit scaling ADR (to be written; audit outbox), measured enterprise database layout decision"
+      ],
+      "note": "Owner 2026-11-30: runs right after the multi-machine work; placed here 2026-12-02."
+    },
+    {
+      "step": 20.5,
+      "label": "Swyft Desktop (ADR 0008)",
+      "chunks": [
+        "(new) build-swyft-desktop: WebView2 shell (system-browser sign-in, token handling per ADR 0008 2.2), Console desktop view, Start on this machine (server checks the attended machine assignment), run ownership, Runner session helper for desktop engine and Windows sign-in, tray notifications, installer"
+      ],
+      "note": "Owner 2026-12-02: after sign-in (step 20) and machines (20.1). ADR 0008 reviewed 2026-12-02: session helper instead of running the Runner in the user's session; personal logins moved to 20.6."
+    },
+    {
+      "step": 20.6,
+      "label": "Personal logins (ADR 0008 phase 2)",
+      "chunks": [
+        "(new) build-personal-logins: user-scoped Credential assets, Broker owner check for attended runs, approval by the user plus a project admin, connections declare whether personal logins are allowed"
+      ],
+      "note": "Owner 2026-12-02: phase 2 of ADR 0008."
     },
     {
       "step": 21,
@@ -364,10 +397,6 @@
     {
       "id": "project-export-import",
       "note": "Owner 2026-11-29: move the three demo projects (Swyft Demo, Feature Checks, Agents) to master at the end; doubles as the test of migrating projects between installations (ties to ADR 0006)."
-    },
-    {
-      "id": "scale-baseline-part-2",
-      "note": "After ADR 0005 multi-machine runs: load test (200 runs, 50 agents, 500-item loop, 500 queue items, several Runners), docs/performance-baseline.md, ADR 0008 audit scaling, and the enterprise database layout decision with numbers."
     }
   ],
   "ownerDiscussions": [
@@ -378,9 +407,9 @@
     "Grid sort, filter and hide columns (parked 2026-11-18: avoid adding a grid library; revisit later, hand-built or behind one component)",
     "Run retention: runs never deleted, only purged or archived by date (owner E5, later)",
     "Deterministic agents (parked 2026-11-19, after the AP milestone, when the product matures): small rule-based agents with no LLM, built by an SME or developer (e.g. invoice fetch and update rules), versioned and discoverable like agents, pinned in workflows and callable by LLM agents for a specific rule. Owner keeps the name 'deterministic agent'. Agreed conditions: one Agent object with Kind = Reasoning or Deterministic; kind badge shown everywhere (Agent Hub, Studio, run timeline, audit); no-model rule enforced at publish; LLM agents call them through the existing tool-calling path (same caps, allow-list, audit); typed input and output contracts required (ADR 0002); usage and cost reports show the kind; declarative rules first (decision tables, conditions, connector operations as steps), sandboxed developer code later, after network boundaries. Next step when picked up: ADR 0004.",
-    "Execution machines (ADR 0005, option B accepted 2026-11-19, after the AP milestone with build-deployment-target; owner reviews the build design first): central orchestration, machines never hold SQL connection strings; every runner carries every engine; a run is assigned to one machine and runs there in one session (mailbox, browser, database, report); machine groups assigned per project and environment; non-Prod machines may be shared across tenants, Prod gets its own; ephemeral machines end on a wait and resume on a fresh one; Admin-only move within the group; per-machine enrolment and identity; triggers and run requests say Run on a machine or any machine in the group; LLM calls via a central route. The sub-workflow environment bug (a Prod run resolves a sub-workflow's Dev version) is fixed separately, now.",
+    "Execution machines (ADR 0005, option B accepted 2026-11-19, after the AP milestone with build-deployment-target; owner reviews the build design first): central orchestration, machines never hold SQL connection strings; every runner carries every engine; a run is assigned to one machine and runs there in one session (mailbox, browser, database, report); machine groups assigned per project and environment; non-Prod machines may be shared across tenants, Prod gets its own; ephemeral machines end on a wait and resume on a fresh one; Admin-only move within the group; per-machine enrolment and identity; triggers and run requests say Run on a machine or any machine in the group; LLM calls via a central route. The sub-workflow environment bug (a Prod run resolves a sub-workflow's Dev version) is fixed separately, now. Scheduled as step 20.1 (owner 2026-12-02).",
     "tenant-admin-vs-project-admin: split admin rights into Tenant Admin and Project Admin (owner 2026-11-25, not immediate; schedule after Keycloak sign-in and before the deployment target)",
-    "Swyft Desktop (ADR 0008, accepted in direction 2026-12-01; mockup approved 2026-12-01; personal logins and run ownership in section 2.4b): a WebView2 shell over the Console for attended machines, no separate UI and no redeploy for Console changes; system-browser sign-in (Keycloak, PKCE); Start on this machine via the Platform API as the user, machine id read from the local Runner; My runs, My approvals, This machine, tray notifications. After build-identity-provider and the ADR 0005 machine work (incl. amendment A1)."
+    "Swyft Desktop (ADR 0008, accepted in direction 2026-12-01; mockup approved 2026-12-01; personal logins and run ownership in section 2.4b): a WebView2 shell over the Console for attended machines, no separate UI and no redeploy for Console changes; system-browser sign-in (Keycloak, PKCE); Start on this machine via the Platform API as the user, machine id read from the local Runner; My runs, My approvals, This machine, tray notifications. After build-identity-provider and the ADR 0005 machine work (incl. amendment A1). Scheduled as steps 20.5 and 20.6 (owner 2026-12-02); reviewed 2026-12-02."
   ],
   "milestone": "AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target.",
   "frozen": [
