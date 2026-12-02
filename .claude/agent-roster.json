@@ -521,6 +521,18 @@
       "tier": "10",
       "status": "Pending Merge",
       "assignedAgent": "Backend Architect (performance)"
+    },
+    {
+      "id": "build-capabilities-17a",
+      "tier": "17",
+      "status": "Completed",
+      "assignedAgent": "Backend Architect (capabilities)"
+    },
+    {
+      "id": "build-capabilities-17b",
+      "tier": "17",
+      "status": "In Progress",
+      "assignedAgent": "Backend Architect (capabilities run time)"
     }
   ],
   "agents": [
