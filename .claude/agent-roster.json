@@ -531,8 +531,14 @@
     {
       "id": "build-capabilities-17b",
       "tier": "17",
-      "status": "In Progress",
+      "status": "Completed",
       "assignedAgent": "Backend Architect (capabilities run time)"
+    },
+    {
+      "id": "build-capabilities-17d",
+      "tier": "17",
+      "status": "In Progress",
+      "assignedAgent": "Frontend Architect (capabilities screens)"
     }
   ],
   "agents": [
