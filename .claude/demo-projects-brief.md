@@ -93,7 +93,7 @@ Filled from the Swyft Demo build report (2026-11-29) and kept current.
 | # | Gap | Nearest honest version today | Suggested fix |
 |---|---|---|---|
 | G1 | No step writes a CSV file | Reporter email body carries the count and items as text; Runs > Queues > Export CSV | A "Write table to file" step (rows to a CSV artifact) that Send email can attach |
-| G2 | A performer run cannot read the dispatcher run's PDF (document reading allows only the current run's files) | Extract step on "Continue if this step fails" | queue.add_item grants performer runs read access to named artifacts of the adding run |
+| G2 | SCHEDULED as step 17.5 (owner 2026-12-02, design .claude/g2-queue-item-attachments-proposal.md): a performer run cannot read the dispatcher run's PDF (document reading allows only the current run's files) | Extract step on "Continue if this step fails" | queue.add_item grants performer runs read access to named artifacts of the adding run |
 | G3 | The demo portal is read-only, so "update ERP" has no target | Portal step reads and verifies with a screenshot | A portal or mock-ERP "mark matched" action with a REST connection |
 | G4 | No TLS SMTP in the dev lab; plain SMTP is allowed only on port 25 and nothing listens there | Reporter send not exercised | Publish GreenMail SMTP on a TLS port with a dev pin in `email-test-server.ps1` |
 | G5 | The shared DemoLab login can write, so project links that run queries are refused (by design) | DB step not linked | A read-only project login for DemoLab backed by `demolab_reader` |

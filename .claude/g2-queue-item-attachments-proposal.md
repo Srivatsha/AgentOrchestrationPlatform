@@ -1,7 +1,7 @@
 <!-- File: g2-queue-item-attachments-proposal.md. Design proposal for Swyft Demo gap G2 (a performer run cannot read the dispatcher run's PDF). Read-only study, 2026-12-02; awaits the owner's decision. Not scheduled. -->
 # G2 proposal: performer runs read files the adding run attached to a queue item
 
-Status: proposal, 2026-12-02. This is a read-only study of master. It needs the owner's go-ahead before it becomes a chunk (`build-queue-item-attachments`, about 4 builder-days).
+Status: accepted by the owner 2026-12-02; scheduled as queue step 17.5, before the AP demo. This is a read-only study of master. It needs the owner's go-ahead before it becomes a chunk (`build-queue-item-attachments`, about 4 builder-days).
 
 ## 1. Today
 - **One read rule:** `RunArtifactScope.ResolveAsync` (`src/AgentRunner/AgentPlatform.AgentRunner.Infrastructure/AgentInvoke/RunArtifactScope.cs`), used by both `ReadDocumentRuntime` (documents and PDF) and `ReadTableNodeExecutor` (`file.read_table`).
