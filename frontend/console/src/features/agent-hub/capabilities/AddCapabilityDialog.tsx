@@ -1,7 +1,7 @@
 /**
  * File: AddCapabilityDialog.tsx
- * Added 2026-12-02 (build-capabilities-17d). The "Add a capability" dialog of the agent's Capabilities and tools tab. Steps in the form:
- * the capability, then a connection of the matching engine, then the actions it may use. Everything it offers comes from the server:
+ * Added 2026-12-02 (build-capabilities-17d). The "Add a connection" dialog of the agent's Tools tab. Steps in the form:
+ * the type, then a connection of the matching engine, then the actions it may use. Everything it offers comes from the server:
  * the capability list (names, descriptions, actions, which actions change data, which are turned off, which capabilities are not available
  * yet, whether a connection or secure text is supported) from `GET /api/v1/capability-types`, the connections from the connections routes
  * (joined to their definition's engine), and the stored logins from the Credential assets. No capability or action name is written here.
@@ -152,7 +152,7 @@ export function AddCapabilityDialog({ mode, types, connections, connectionsReada
     : null;
   const sentence = draft ? secondPersonSentence(secondPersonReasons([draft], types)) : null;
 
-  const heading = mode === 'add' ? 'Add a capability' : mode === 'edit' ? 'Edit capability' : 'Replace with a capability';
+  const heading = mode === 'add' ? 'Add a connection' : mode === 'edit' ? 'Edit connection' : 'Replace with a connection';
   const fieldErrors = (field: CapabilityField) =>
     (refusals[field] ?? []).length > 0 ? (
       <ul id={`${id}-${field}-errors`} role="alert" className="mt-1 list-disc pl-5 text-xs text-danger" data-testid={`refusal-${field}`}>
@@ -174,14 +174,14 @@ export function AddCapabilityDialog({ mode, types, connections, connectionsReada
       >
         {mode === 'replace' && replacingToolLabel && (
           <p className="text-sm text-ink-soft" data-testid="replace-note">
-            {`Replacing the older style tool "${replacingToolLabel}". Adding the capability takes the tool off this draft. Nothing is saved or published until you save the draft.`}
+            {`Replacing the older style tool "${replacingToolLabel}". Adding the connection takes the tool off this draft. Nothing is saved or published until you save the draft.`}
           </p>
         )}
         {fieldErrors('general')}
 
         <div>
           <label className="field-label" htmlFor={`${id}-capability`}>
-            Capability
+            Type
           </label>
           <select id={`${id}-capability`} className="field-input" value={capabilityKey} aria-describedby={describedBy('capability', type ? `${id}-capability-hint` : undefined)} disabled={mode === 'edit'} onChange={(e) => chooseCapability(e.target.value)}>
             {capabilityKey === '' && <option value="">Nothing left to add</option>}
@@ -193,7 +193,7 @@ export function AddCapabilityDialog({ mode, types, connections, connectionsReada
           </select>
           {type && (
             <p id={`${id}-capability-hint`} className="field-hint">
-              {!type.isAvailable ? 'This capability is not available on this platform yet, so it cannot be added.' : type.description}
+              {!type.isAvailable ? 'This type is not available on this platform yet, so it cannot be added.' : type.description}
             </p>
           )}
           {fieldErrors('capability')}
@@ -201,7 +201,7 @@ export function AddCapabilityDialog({ mode, types, connections, connectionsReada
 
         {blocked && (
           <Alert tone="warning" title="Already on this agent">
-            {`${type?.name} is already on this agent. A capability can use one connection only, so edit the existing one, or remove it first.`}
+            {`${type?.name} is already on this agent. A type can use one connection only, so edit the existing one, or remove it first.`}
           </Alert>
         )}
 
@@ -228,7 +228,7 @@ export function AddCapabilityDialog({ mode, types, connections, connectionsReada
         )}
         {type && !type.requiresConnection && (
           <p className="text-sm text-ink-soft" data-testid="no-connection-note">
-            This capability needs no connection.
+            This type needs no connection.
           </p>
         )}
 

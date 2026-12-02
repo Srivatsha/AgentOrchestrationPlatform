@@ -3,7 +3,7 @@
  * Added 2026-12-02 (build-capabilities-17d). The plain words and small rules the capability screens share, and nothing else:
  *  - the plain sentence for each server refusal code (`CAPABILITY_*` and `SECURE_TEXT_*`), falling back to the server's own message for any
  *    code not listed here (so a new server code is still shown, never swallowed);
- *  - which field of the Add a capability dialog a refusal's path belongs to, and which declaration it names;
+ *  - which field of the Add a connection dialog a refusal's path belongs to, and which declaration it names;
  *  - the "a second person must publish" decision, made from the server's capability list (a Write operation, or secure text), failing closed
  *    for a capability or operation the list does not know;
  *  - the one icon per engine, with a neutral fallback for an engine this file does not know.
@@ -24,19 +24,19 @@ export const SECURE_TEXT_OPERATION_KEY = 'type_into';
 
 /** The plain sentence for each refusal code the server can send for a capability declaration. Anything else shows the server's message. */
 const REFUSAL_WORDS: Readonly<Record<string, string>> = {
-  CAPABILITY_UNKNOWN: 'The platform does not offer this capability.',
-  CAPABILITY_NOT_AVAILABLE: 'This capability is not available on this platform yet.',
+  CAPABILITY_UNKNOWN: 'The platform does not offer this type.',
+  CAPABILITY_NOT_AVAILABLE: 'This type is not available on this platform yet.',
   CAPABILITY_OPERATION_DISABLED: 'An action you picked has been turned off. Untick it.',
-  CAPABILITY_DUPLICATE: 'This agent already uses this capability. A capability can use one connection only, so edit the existing one.',
-  CAPABILITY_CONNECTION_REQUIRED: 'Choose the connection this capability uses.',
-  CAPABILITY_CONNECTION_NOT_ALLOWED: 'This capability uses no connection. Leave the connection empty.',
+  CAPABILITY_DUPLICATE: 'This agent already uses this type. A type can use one connection only, so edit the existing one.',
+  CAPABILITY_CONNECTION_REQUIRED: 'Choose the connection this type uses.',
+  CAPABILITY_CONNECTION_NOT_ALLOWED: 'This type uses no connection. Leave the connection empty.',
   CAPABILITY_CONNECTION_NOT_FOUND: 'That connection was not found. Choose one from the list.',
   CAPABILITY_CONNECTION_INACTIVE: 'That connection is archived or not approved yet. Choose an approved connection.',
-  CAPABILITY_ENGINE_MISMATCH: 'That connection is the wrong kind for this capability. Choose one of the matching kind.',
+  CAPABILITY_ENGINE_MISMATCH: 'That connection is the wrong kind for this type. Choose one of the matching kind.',
   CAPABILITY_OPERATIONS_REQUIRED: 'Tick at least one action.',
-  CAPABILITY_OPERATION_UNKNOWN: 'One of the actions does not belong to this capability. Untick it.',
+  CAPABILITY_OPERATION_UNKNOWN: 'One of the actions does not belong to this type. Untick it.',
   CAPABILITY_OPERATION_DUPLICATE: 'An action is listed twice. Untick the repeat.',
-  SECURE_TEXT_NOT_SUPPORTED: 'This capability cannot sign in with a stored login.',
+  SECURE_TEXT_NOT_SUPPORTED: 'This type cannot sign in with a stored login.',
   SECURE_TEXT_NEEDS_TYPE: 'Signing in with a stored login needs the typing action. Tick it, or choose no login.',
   SECURE_TEXT_INVALID: 'Choose the stored login again.',
   OPERATION_NOT_AVAILABLE: 'One of the actions is not available on this platform yet. Untick it.',
@@ -53,7 +53,7 @@ export function capabilityRefusalMessage(code: string, serverMessage: string): s
   return REFUSAL_WORDS[code] ?? serverMessage;
 }
 
-/** The fields of the Add a capability dialog a refusal can belong to. `general` is a refusal that names no single field. */
+/** The fields of the Add a connection dialog a refusal can belong to. `general` is a refusal that names no single field. */
 export type CapabilityField = 'capability' | 'connection' | 'operations' | 'secureText' | 'general';
 
 /**

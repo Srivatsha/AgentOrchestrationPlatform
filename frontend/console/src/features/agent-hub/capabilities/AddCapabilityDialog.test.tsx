@@ -1,6 +1,6 @@
 /**
  * File: AddCapabilityDialog.test.tsx
- * Added 2026-12-02 (build-capabilities-17d). Tests the Add a capability dialog with the client interfaces faked: connections are filtered by the
+ * Added 2026-12-02 (build-capabilities-17d). Tests the Add a connection dialog with the client interfaces faked: connections are filtered by the
  * capability's engine (the engine comes from the server's list, so an invented engine works too), read actions are ticked by default and
  * actions that change data are labelled and unticked, a turned-off action is not offered, secure text appears only for a capability that supports
  * it and only while the typing action is ticked, Calculate has no connection field, a second declaration of the same capability is blocked, the
@@ -50,7 +50,7 @@ describe('AddCapabilityDialog: connections', () => {
     const connection = screen.getByLabelText(/^Connection/);
     expect(optionTexts(connection)).toEqual(['Choose a connection', 'Vendor Portal', 'Partner Portal']);
     expect(screen.getByLabelText(/^Connection \(approved Browser connections\)/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Capability'), { target: { value: 'datastore' } });
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'datastore' } });
     // Exactly one SQL connection: it is chosen for the person.
     expect(optionTexts(screen.getByLabelText(/^Connection/))).toEqual(['Choose a connection', 'DemoLab ERP']);
     expect((screen.getByLabelText(/^Connection/) as HTMLSelectElement).value).toBe(CONN_SQL);
@@ -59,7 +59,7 @@ describe('AddCapabilityDialog: connections', () => {
   it('filters by whatever engine the server lists for a capability it has never heard of', () => {
     const zetaConnection: ConnectionChoice = { connectionId: 'z1', name: 'Zeta box', engine: 'ZetaEngine', isUsable: true, credentialTargetType: null, credentialScopeName: null };
     mount({ types: [inventedCapability()], connections: [...CONNECTIONS, zetaConnection] });
-    expect(screen.getByLabelText('Capability')).toHaveValue('zeta');
+    expect(screen.getByLabelText('Type')).toHaveValue('zeta');
     expect(optionTexts(screen.getByLabelText(/^Connection/))).toEqual(['Choose a connection', 'Zeta box']);
     expect(screen.getByLabelText('Frobnicate')).toBeChecked();
     expect(screen.getByLabelText(/Defrobnicate/)).not.toBeChecked();
@@ -127,17 +127,17 @@ describe('AddCapabilityDialog: secure text', () => {
     const { listAssets } = mount();
     expect(screen.queryByLabelText(/Sign in with/)).not.toBeInTheDocument();
     expect(listAssets).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByLabelText(/^Type/));
+    fireEvent.click(screen.getByLabelText(/^TypeChanges data/));
     const login = await screen.findByLabelText(/Sign in with/);
     expect(screen.getByText('You choose the login here. The agent never sees or picks it.')).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText(/^Type/));
+    fireEvent.click(screen.getByLabelText(/^TypeChanges data/));
     expect(login).not.toBeInTheDocument();
   });
 
   it('offers only Credential assets of this project or shared, matching the chosen connection, and sends the name', async () => {
     const { onSave } = mount();
     fireEvent.change(screen.getByLabelText(/^Connection/), { target: { value: CONN_BROWSER } });
-    fireEvent.click(screen.getByLabelText(/^Type/));
+    fireEvent.click(screen.getByLabelText(/^TypeChanges data/));
     const login = await screen.findByLabelText(/Sign in with/);
     await waitFor(() => expect(optionTexts(login)).toEqual(['None', 'Portal login (shared Credential asset)', 'Project login (Credential asset)']));
     fireEvent.change(login, { target: { value: 'Portal login' } });
@@ -149,7 +149,7 @@ describe('AddCapabilityDialog: secure text', () => {
   it('drops the chosen login when typing is unticked', async () => {
     const { onSave } = mount({ mode: 'edit', initial: declared({ allowedOperations: ['navigate', 'type_into'], secureTextAssetName: 'Portal login' }) });
     await screen.findByLabelText(/Sign in with/);
-    fireEvent.click(screen.getByLabelText(/^Type/));
+    fireEvent.click(screen.getByLabelText(/^TypeChanges data/));
     expect(screen.queryByLabelText(/Sign in with/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ secureTextAssetName: null }));
@@ -157,7 +157,7 @@ describe('AddCapabilityDialog: secure text', () => {
 
   it('is never offered for SQL, even with every action ticked', () => {
     mount();
-    fireEvent.change(screen.getByLabelText('Capability'), { target: { value: 'datastore' } });
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'datastore' } });
     expect(screen.queryByLabelText(/Sign in with/)).not.toBeInTheDocument();
   });
 });
@@ -165,7 +165,7 @@ describe('AddCapabilityDialog: secure text', () => {
 describe('AddCapabilityDialog: Calculate and the one-connection rule', () => {
   it('has no connection field for a capability that needs none, and saves a null connection', () => {
     const { onSave } = mount();
-    fireEvent.change(screen.getByLabelText('Capability'), { target: { value: 'maths' } });
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'maths' } });
     expect(screen.queryByLabelText(/^Connection/)).not.toBeInTheDocument();
     expect(screen.getByTestId('no-connection-note')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -174,18 +174,18 @@ describe('AddCapabilityDialog: Calculate and the one-connection rule', () => {
 
   it('blocks a second declaration of a capability the agent already uses, and greys out one that is not available', () => {
     mount({ others: [declared()] });
-    const option = (text: RegExp) => within(screen.getByLabelText('Capability')).getByRole('option', { name: text }) as HTMLOptionElement;
+    const option = (text: RegExp) => within(screen.getByLabelText('Type')).getByRole('option', { name: text }) as HTMLOptionElement;
     expect(option(/Browser/)).toBeDisabled();
     expect(option(/Browser/).textContent).toContain('already added');
     expect(option(/Mainframe/)).toBeDisabled();
     expect(option(/Mainframe/).textContent).toContain('not available yet');
     // The first capability still free is chosen instead.
-    expect(screen.getByLabelText('Capability')).toHaveValue('datastore');
+    expect(screen.getByLabelText('Type')).toHaveValue('datastore');
   });
 
   it('explains and refuses when a pre-filled capability is already on the agent', () => {
     mount({ mode: 'replace', replacingToolLabel: 'Click it v1', others: [declared()], initial: { capabilityKey: 'webby', connectionId: CONN_BROWSER, allowedOperations: ['navigate'] } });
-    expect(screen.getByText(/A capability can use one connection only/)).toBeInTheDocument();
+    expect(screen.getByText(/A type can use one connection only/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Replace' })).toBeDisabled();
   });
 });
@@ -207,10 +207,10 @@ describe('AddCapabilityDialog: server refusals', () => {
 describe('AddCapabilityDialog: accessibility', () => {
   it('is a labelled modal dialog, moves focus inside, and every control has a label', () => {
     mount();
-    const dialog = screen.getByRole('dialog', { name: 'Add a capability' });
+    const dialog = screen.getByRole('dialog', { name: 'Add a connection' });
     expect(dialog).toHaveAttribute('aria-modal', 'true');
     expect(dialog.contains(document.activeElement)).toBe(true);
-    expect(screen.getByLabelText('Capability')).toHaveFocus();
+    expect(screen.getByLabelText('Type')).toHaveFocus();
     expect(within(dialog).getByRole('group', { name: 'Actions the agent may use' })).toBeInTheDocument();
     for (const box of within(dialog).getAllByRole('checkbox')) expect(box).toHaveAccessibleName();
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument();
@@ -226,6 +226,6 @@ describe('AddCapabilityDialog: accessibility', () => {
 
   it('has a different heading for edit and for replace', () => {
     mount({ mode: 'edit', initial: declared() });
-    expect(screen.getByRole('dialog', { name: 'Edit capability' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Edit connection' })).toBeInTheDocument();
   });
 });

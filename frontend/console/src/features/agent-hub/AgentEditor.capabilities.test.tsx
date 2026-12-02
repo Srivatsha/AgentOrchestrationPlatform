@@ -92,7 +92,7 @@ describe('AgentEditor: capabilities tab', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
     fireEvent.click(await screen.findByRole('button', { name: /A connection/ }));
     fireEvent.change(await screen.findByLabelText(/^Connection/), { target: { value: CONN_BROWSER } });
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a capability' })).getByRole('button', { name: 'Add' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a connection' })).getByRole('button', { name: 'Add' }));
     expect(agentClient.saveAgentDraft).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(agentClient.saveAgentDraft).toHaveBeenCalledTimes(1));
@@ -120,7 +120,7 @@ describe('AgentEditor: capabilities tab', () => {
   });
 });
 
-describe('AgentEditor: Replace with a capability changes the draft only', () => {
+describe('AgentEditor: Replace with a connection changes the draft only', () => {
   /** A tool client whose pinned tool runs against the SQL connection. */
   const sqlToolClient = () => fakeToolClient({ getToolVersion: vi.fn().mockResolvedValue(toolVersion({ toolVersionId: TOOL_V1, connectionId: CONN_SQL, definitionOperationKey: 'read_table', isDefinitionBacked: true })) });
 
@@ -128,8 +128,8 @@ describe('AgentEditor: Replace with a capability changes the draft only', () => 
     const { agentClient } = mount(clientWith(undefined), sqlToolClient(), [...PUBLISHER]);
     await screen.findByRole('heading', { name: 'Triage agent' });
     openTab('Tools');
-    fireEvent.click(await screen.findByRole('button', { name: 'Replace lookup_order v1' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Replace with a capability' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace lookup_order v1 with a connection' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Replace with a connection' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Replace' }));
 
     // The working copy changed: capability in, tool out. Nothing was sent anywhere.
@@ -152,7 +152,7 @@ describe('AgentEditor: Replace with a capability changes the draft only', () => 
     const { agentClient } = mount(clientWith(undefined), sqlToolClient());
     await screen.findByRole('heading', { name: 'Triage agent' });
     openTab('Tools');
-    fireEvent.click(await screen.findByRole('button', { name: 'Replace lookup_order v1' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace lookup_order v1 with a connection' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
     expect(agentClient.saveAgentDraft).not.toHaveBeenCalled();

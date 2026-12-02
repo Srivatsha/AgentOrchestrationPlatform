@@ -5,8 +5,8 @@
  * "SQL on DemoLab ERP · Read a table, Approved query", and single tools (REST API tools and older agents' tools) as rows such as
  * "demolaberp_read_invoices v1 · single tool". Actions that change data are bold in the warning colour and end "(changes data)"; a turned-off
  * action is marked; a stored login is named; a connection the platform cannot run yet is greyed out with the reason. ONE Add button asks
- * "What should this agent use?" with two choices: a connection (the Add a capability dialog) or a REST API tool (the Published, non-archived
- * tool versions the page passes in). An older style tool offers Replace, which pre-fills the dialog and, when added, takes the tool off the DRAFT.
+ * "What should this agent use?" with two choices: a connection (the Add a connection dialog) or a REST API tool (the Published, non-archived
+ * tool versions the page passes in). An older style tool offers "Replace with a connection", which pre-fills the dialog and, when added, takes the tool off the DRAFT.
  * Nothing here saves or publishes: edits go to the page's working copy and are saved with Save draft.
  *
  * The component holds no capability name, action, description or read or write label: they all come from the list passed by the server.
@@ -69,7 +69,7 @@ export interface CapabilitiesTabProps {
 type DialogState = { mode: 'add' } | { mode: 'edit'; index: number } | { mode: 'replace'; tool: PinnedTool; initial: Partial<AgentCapability> };
 
 /** The fields a row's refusal can be listed under, with their plain label. */
-const FIELD_LABELS: Readonly<Record<CapabilityField, string>> = { capability: 'Connection type', connection: 'Connection', operations: 'Actions', secureText: 'Sign in with', general: 'This row' };
+const FIELD_LABELS: Readonly<Record<CapabilityField, string>> = { capability: 'Type', connection: 'Connection', operations: 'Actions', secureText: 'Sign in with', general: 'This row' };
 
 /**
  * Works out what an older style tool corresponds to.
@@ -195,8 +195,8 @@ export function CapabilitiesTab({ capabilities, onChange, readOnly, agentProject
                   {!readOnly && (
                     <span className="ml-auto whitespace-nowrap">
                       {older && (
-                        <Button variant="ghost" size="sm" aria-label={`Replace ${tool.label}`} title="Use the connection directly instead of this single tool" onClick={() => startReplace(tool)}>
-                          Replace
+                        <Button variant="ghost" size="sm" aria-label={`Replace ${tool.label} with a connection`} title="Use the connection directly instead of this single tool" onClick={() => startReplace(tool)}>
+                          Replace with a connection
                         </Button>
                       )}
                       <Button variant="danger-text" size="sm" aria-label={`Remove ${tool.label}`} onClick={() => onRemoveTool(tool.versionId)}>

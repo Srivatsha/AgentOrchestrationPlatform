@@ -147,12 +147,12 @@ describe('CapabilitiesTab: the one Add button', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     fireEvent.click(await screen.findByRole('button', { name: /A connection/ }));
     fireEvent.change(await screen.findByLabelText(/^Connection/), { target: { value: CONN_BROWSER } });
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a capability' })).getByRole('button', { name: 'Add' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a connection' })).getByRole('button', { name: 'Add' }));
     expect(await screen.findByTestId('tools-list')).toBeInTheDocument();
     expect(rowOf('webby')).toHaveTextContent('on Vendor Portal');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Browser' }));
-    expect(screen.getByRole('dialog', { name: 'Edit capability' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Edit connection' })).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(/^Click/));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(rowOf('webby')).toHaveTextContent('Click (changes data)');
@@ -217,7 +217,7 @@ describe('CapabilitiesTab: Replace on an older style tool', () => {
   it('offers Replace only on a tool whose connection a connection type covers', async () => {
     renderHub(<Harness initial={[]} tools={[sqlTool, httpTool]} />, { clients: capabilityClients() });
     const list = await screen.findByTestId('tools-list');
-    expect(await within(list).findByRole('button', { name: 'Replace Read PO header v2' })).toBeInTheDocument();
+    expect(await within(list).findByRole('button', { name: 'Replace Read PO header v2 with a connection' })).toBeInTheDocument();
     expect(within(list).queryByRole('button', { name: /Replace Post to mock ERP/ })).not.toBeInTheDocument();
     expect(within(list).getByRole('button', { name: 'Remove Post to mock ERP v1' })).toBeInTheDocument();
   });
@@ -227,10 +227,10 @@ describe('CapabilitiesTab: Replace on an older style tool', () => {
     const onChange = vi.fn();
     const onAddTool = vi.fn();
     renderHub(<Harness initial={[]} tools={[sqlTool]} onReplaceTool={onReplaceTool} onChange={onChange} onAddTool={onAddTool} />, { clients: capabilityClients() });
-    fireEvent.click(await screen.findByRole('button', { name: 'Replace Read PO header v2' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Replace with a capability' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace Read PO header v2 with a connection' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Replace with a connection' });
     expect(within(dialog).getByTestId('replace-note')).toHaveTextContent('Nothing is saved or published until you save the draft');
-    expect(within(dialog).getByLabelText('Capability')).toHaveValue('datastore');
+    expect(within(dialog).getByLabelText('Type')).toHaveValue('datastore');
     expect(within(dialog).getByLabelText(/^Connection/)).toHaveValue(CONN_SQL);
     expect(within(dialog).getByLabelText('Describe')).toBeChecked();
     expect(within(dialog).getByLabelText('Read table')).toBeChecked();
