@@ -58,8 +58,9 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddScoped<ICallerContextAccessor>(sp => sp.GetRequiredService<CallerContextAccessor>());
 
         services.AddScoped<CatalogCallerGuard>();
-        // build-capabilities-17a: capability declarations are judged by the registry-based service over three reads (connection facts in the caller's tenant, operation availability, the secure-text asset check registered below).
+        // build-capabilities-17a: capability declarations are judged by the service over the capability list in ref.CapabilityCodes/ref.CapabilityOperations (a cached singleton reader) and three more reads (connection facts in the caller's tenant, operation availability, the secure-text asset check registered below).
         services.TryAddSingleton<IConnectorAvailabilityReader>(_ => new SqlConnectorAvailabilityReader(connectionString));
+        services.AddSingleton<ICapabilityCatalogReader>(_ => new SqlCapabilityCatalogReader(connectionString));
         services.AddScoped<ICapabilityConnectionReader>(_ => new SqlCapabilityConnectionReader(connectionString));
         services.AddScoped<ICapabilityDeclarationService, CapabilityDeclarationService>();
         services.AddSingleton<ICapabilityTypeReader, CapabilityTypeReader>();

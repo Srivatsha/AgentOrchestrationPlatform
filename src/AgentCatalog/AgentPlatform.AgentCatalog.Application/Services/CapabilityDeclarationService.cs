@@ -1,8 +1,9 @@
 // File: CapabilityDeclarationService.cs
 // build-capabilities-17a. Judges the capabilities an agent version declares ("may use Browser on Vendor Portal"), on draft save and again at publish, with stable
-// plain-language codes. Two layers:
-//   * Shape (pure, no database): known capability, one declaration per capability (so ONE connection per capability), a connection exactly when the capability uses one
-//     (calculate is refused a connection), at least one operation, every operation an operation of that capability, secure text only on browser together with type_into.
+// plain-language codes. The capability list (types, operations, Read/Write class, enabled flag, secure-text support) is DATA read from ref.CapabilityCodes and ref.CapabilityOperations through
+// the cached ICapabilityCatalogReader (owner, 2026-12-02); code adds only "has a run-time adapter" (a row without one is refused as CAPABILITY_NOT_AVAILABLE). Two layers:
+//   * Shape (no per-declaration reads): known capability with an adapter, one declaration per capability (so ONE connection per capability), a connection exactly when the capability uses one
+//     (calculate is refused a connection), at least one operation, every operation an operation of that capability and enabled (a disabled one cannot be newly declared), secure text only where the capability supports it, together with type_into.
 //   * Facts (reads): the connection exists in the CALLER'S tenant (another tenant's id is "not found", never "forbidden"), is Active, has the capability's engine type; every
 //     allowed operation is Available in connectors.ConnectorOperations (the same rule and codes tool pins use); the secure-text Credential asset name resolves through the very
 //     check browser tools use (the asset must exist in the agent's project or the shared assets, be a Credential asset, and match the connection's credential pair).
@@ -27,13 +28,25 @@ public interface ICapabilityDeclarationService
     /// <param name="cancellationToken">Cancels the reads.</param>
     /// <exception cref="AgentCatalogValidationException">Every problem found, each with a stable code, a masked path and fixed text; the exception's own code is the first problem's.</exception>
     Task ValidateAsync(Guid tenantId, Guid? agentProjectId, IReadOnlyList<CapabilityDeclaration>? declarations, CancellationToken cancellationToken);
+
+    /// <summary>Decides whether the declarations make a version need a second person to publish: an allowed operation is a Write in ref.CapabilityOperations (or not in it), or secure text is set.</summary>
+    /// <param name="declarations">The declarations; null or empty needs no checker.</param>
+    /// <param name="cancellationToken">Cancels the read of the capability list.</param>
+    /// <returns>True when maker-checker applies (fail closed for an unknown capability or operation).</returns>
+    Task<bool> RequiresCheckerAsync(IReadOnlyList<CapabilityDeclaration>? declarations, CancellationToken cancellationToken);
 }
 
-/// <summary>The default declaration check over the capability registry and three read ports.</summary>
+/// <summary>The default declaration check over the capability list and four read ports.</summary>
 public sealed class CapabilityDeclarationService : ICapabilityDeclarationService
 {
-    /// <summary>Code: the capability key is not in the registry.</summary>
+    /// <summary>Code: the capability key is not in the capability list.</summary>
     public const string UnknownCode = "CAPABILITY_UNKNOWN";
+
+    /// <summary>Code: the capability is in the list but the platform has no run-time adapter for it yet.</summary>
+    public const string NotAvailableCode = "CAPABILITY_NOT_AVAILABLE";
+
+    /// <summary>Code: the operation exists but is disabled, so it cannot be newly declared.</summary>
+    public const string OperationDisabledCode = "CAPABILITY_OPERATION_DISABLED";
 
     /// <summary>Code: the same capability is declared twice (a version may use a capability on one connection only).</summary>
     public const string DuplicateCode = "CAPABILITY_DUPLICATE";
@@ -74,16 +87,20 @@ public sealed class CapabilityDeclarationService : ICapabilityDeclarationService
     /// <summary>The longest Credential asset name a declaration may carry (the column width).</summary>
     public const int MaxSecureTextAssetNameLength = 200;
 
+    private readonly ICapabilityCatalogReader _catalog;
     private readonly ICapabilityConnectionReader _connections;
     private readonly IConnectorAvailabilityReader _availability;
     private readonly ISecureTextAssetCheck _secureText;
 
     /// <summary>Creates the service.</summary>
+    /// <param name="catalog">Reads the capability list (cached).</param>
     /// <param name="connections">Reads connection facts in the caller's tenant.</param>
     /// <param name="availability">Reads whether a connector operation is Available.</param>
     /// <param name="secureText">Checks a Credential asset name against the connection's credential pair.</param>
-    public CapabilityDeclarationService(ICapabilityConnectionReader connections, IConnectorAvailabilityReader availability, ISecureTextAssetCheck secureText)
+    public CapabilityDeclarationService(
+        ICapabilityCatalogReader catalog, ICapabilityConnectionReader connections, IConnectorAvailabilityReader availability, ISecureTextAssetCheck secureText)
     {
+        _catalog = catalog;
         _connections = connections;
         _availability = availability;
         _secureText = secureText;
@@ -93,7 +110,7 @@ public sealed class CapabilityDeclarationService : ICapabilityDeclarationService
     /// <remarks>
     /// Steps:
     /// 1. Nothing declared is acceptable.
-    /// 2. Judge the shape of every declaration (no database); collect the problems.
+    /// 2. Load the capability list (cached; a failed read throws, so nothing is accepted unchecked), then judge the shape of every declaration against it; collect the problems.
     /// 3. Read the facts of the named connections in the caller's tenant in one query.
     /// 4. For each declaration whose shape is sound: connection found, Active, right engine; every operation Available in the catalog (connection-less capabilities are not looked up);
     ///    the secure-text asset resolves for the agent's project and the connection.
@@ -106,11 +123,12 @@ public sealed class CapabilityDeclarationService : ICapabilityDeclarationService
             return;
         }
 
+        var catalog = await _catalog.GetAsync(cancellationToken).ConfigureAwait(false);
         var problems = new List<ValidationDetail>();
         var soundIndexes = new List<int>();
         for (var i = 0; i < declarations.Count; i++)
         {
-            if (CheckShape(declarations, i, problems))
+            if (CheckShape(catalog, declarations, i, problems))
             {
                 soundIndexes.Add(i);
             }
@@ -124,7 +142,7 @@ public sealed class CapabilityDeclarationService : ICapabilityDeclarationService
         foreach (var i in soundIndexes)
         {
             var declaration = declarations[i];
-            var capability = CapabilityRegistry.Find(declaration.CapabilityKey)!;
+            var capability = catalog.Find(declaration.CapabilityKey)!;
             var path = $"capabilities[{i}]";
             var connectionUsable = true;
             if (capability.RequiresConnection)
@@ -175,27 +193,52 @@ public sealed class CapabilityDeclarationService : ICapabilityDeclarationService
         }
     }
 
-    /// <summary>Judges one declaration's shape without reading anything.</summary>
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Nothing declared needs no checker.
+    /// 2. Load the cached capability list.
+    /// 3. Any declaration that sets secure text, names an unknown capability, or allows a Write (or unlisted) operation needs a checker.
+    /// </remarks>
+    public async Task<bool> RequiresCheckerAsync(IReadOnlyList<CapabilityDeclaration>? declarations, CancellationToken cancellationToken)
+    {
+        if (declarations is null || declarations.Count == 0)
+        {
+            return false;
+        }
+
+        var catalog = await _catalog.GetAsync(cancellationToken).ConfigureAwait(false);
+        return declarations.Any(d => CapabilityRegistry.RequiresChecker(catalog.Find(d.CapabilityKey), d.AllowedOperations ?? Array.Empty<string>(), d.SecureTextAssetName));
+    }
+
+    /// <summary>Judges one declaration's shape against the loaded capability list, without reading anything else.</summary>
+    /// <param name="catalog">The loaded capability list.</param>
     /// <param name="all">Every declaration (to find a repeated capability).</param>
     /// <param name="index">The declaration to judge.</param>
     /// <param name="problems">Receives the problems found.</param>
     /// <returns>True when the shape is sound (the fact checks may run).</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Unknown key, or a key declared earlier, is refused.
+    /// 1. Unknown key, a key with no run-time adapter, or a key declared earlier, is refused.
     /// 2. A connection must be present exactly when the capability uses one.
-    /// 3. At least one operation, each an operation of the capability, none repeated.
-    /// 4. Secure text only where supported, only with type_into, non-blank and within the column width.
+    /// 3. At least one operation, each an operation of the capability and enabled, none repeated.
+    /// 4. Secure text only where the list says the capability supports it, only with type_into, non-blank and within the column width.
     /// </remarks>
-    private static bool CheckShape(IReadOnlyList<CapabilityDeclaration> all, int index, List<ValidationDetail> problems)
+    private static bool CheckShape(CapabilityCatalog catalog, IReadOnlyList<CapabilityDeclaration> all, int index, List<ValidationDetail> problems)
     {
         var before = problems.Count;
         var declaration = all[index];
         var path = $"capabilities[{index}]";
-        var capability = declaration is null ? null : CapabilityRegistry.Find(declaration.CapabilityKey);
+        var capability = declaration is null ? null : catalog.Find(declaration.CapabilityKey);
         if (capability is null)
         {
             problems.Add(new ValidationDetail(UnknownCode, path + ".capabilityKey", "This capability is not offered by the platform."));
+            return false;
+        }
+
+        if (!capability.IsAvailable)
+        {
+            problems.Add(new ValidationDetail(NotAvailableCode, path + ".capabilityKey", "This capability is not available on this platform yet."));
             return false;
         }
 
@@ -223,9 +266,13 @@ public sealed class CapabilityDeclarationService : ICapabilityDeclarationService
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var operation in operations)
         {
-            if (operation is null || capability.FindOperation(operation) is null)
+            if (operation is null || capability.FindOperation(operation) is not { } found)
             {
                 problems.Add(new ValidationDetail(OperationUnknownCode, path + ".allowedOperations", "An allowed operation does not belong to this capability."));
+            }
+            else if (!found.IsEnabled)
+            {
+                problems.Add(new ValidationDetail(OperationDisabledCode, path + ".allowedOperations", "An allowed operation is switched off. Remove it."));
             }
             else if (!seen.Add(operation))
             {

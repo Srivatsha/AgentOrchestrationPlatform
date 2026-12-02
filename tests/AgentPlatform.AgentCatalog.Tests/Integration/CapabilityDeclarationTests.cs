@@ -1,7 +1,9 @@
 // File: CapabilityDeclarationTests.cs
-// build-capabilities-17a. Real-database tests of capability declarations on agent versions (migration 0082), with the real SQL stores and services:
-//   * Registry: every operation key the code registry names exists in connectors.ConnectorOperations and is Available (calculate has no connector rows, by design), ref.CapabilityCodes agrees
-//     with the registry, and the Read/Write classes are the agreed ones.
+// build-capabilities-17a. Real-database tests of capability declarations on agent versions (migrations 0082 and 0083), with the real SQL stores and services:
+//   * Capability list as data (owner, 2026-12-02): the list, the operations, their Read/Write class, descriptions and secure-text support come from ref.CapabilityCodes and ref.CapabilityOperations
+//     through the real cached reader (tests read the seeded rows and never insert or change a ref row); every connector-backed operation exists in connectors.ConnectorOperations and is Available
+//     (calculate has no connector rows, by design). The cases that need a changed list (a disabled operation, a row with no adapter, a different Write class) use a test double at the reader seam
+//     only (StubCatalog); the real SQL path keeps its own tests.
 //   * Validation: wrong tenant, inactive connection, wrong engine, unknown operation, an operation the catalog marks not Available, two declarations of one capability, a connection on calculate,
 //     missing connection, secure-text rules.
 //   * Maker-checker: a declared write operation (or secure text) needs a second person to publish; the author is refused; a read-only declaration is unchanged.
@@ -94,14 +96,24 @@ public sealed class CapabilityDeclarationTests
     // Registry
     // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-    /// <summary>Every operation the registry names for a connector-backed capability exists in connectors.ConnectorOperations and is Available (and the availability reader agrees).</summary>
-    /// <remarks>calculate is connection-less and its engine (Expressions) has no connector rows: it is registered in code only, so it is asserted to have no connector type and no catalog rows.</remarks>
+    /// <summary>The real capability list, read from the tables through the real cached reader.</summary>
+    /// <returns>The loaded list.</returns>
+    private static Task<CapabilityCatalog> CatalogAsync() => RealCapabilityCatalog.GetAsync(default);
+
+    /// <summary>Every operation the list names for a connector-backed capability exists in connectors.ConnectorOperations and is Available (and the availability reader agrees).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Load the list from the tables.
+    /// 2. For each capability that has a connector type, look each operation up in connectors.ConnectorOperations and require Available.
+    /// 3. calculate is connection-less and its engine (Expressions) has no connector rows: it is asserted to have no connector type and no catalog rows.
+    /// </remarks>
     [Fact]
-    public async Task Every_registered_operation_exists_and_is_Available()
+    public async Task Every_listed_operation_exists_and_is_Available()
     {
         await MainTenantAsync();
+        var catalog = await CatalogAsync();
         var reader = new SqlConnectorAvailabilityReader(ConnectionString);
-        foreach (var capability in CapabilityRegistry.All.Where(c => c.ConnectorType is not null))
+        foreach (var capability in catalog.Types.Where(c => c.ConnectorType is not null))
         {
             foreach (var operation in capability.Operations)
             {
@@ -113,44 +125,71 @@ public sealed class CapabilityDeclarationTests
             }
         }
 
-        var calculate = CapabilityRegistry.Find(CapabilityRegistry.Calculate)!;
+        var calculate = catalog.Find(CapabilityRegistry.Calculate)!;
         Assert.Null(calculate.ConnectorType);
         Assert.False(calculate.RequiresConnection);
         Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectorOperations WHERE OperationKey = N'evaluate' AND ConnectorType IN (N'Expressions', N'Calculate');"));
     }
 
-    /// <summary>ref.CapabilityCodes holds exactly the registry's keys, engines and connection requirement.</summary>
+    /// <summary>The list the reader returns is exactly the rows of ref.CapabilityCodes and ref.CapabilityOperations (types, engines, connection need, secure text, class, enabled flag).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Load the list through the real reader.
+    /// 2. Compare the type count and each type's row with a SELECT on ref.CapabilityCodes.
+    /// 3. Compare the operation count and each operation's row (class, enabled) with a SELECT on ref.CapabilityOperations.
+    /// 4. Every key the seed ships has an adapter in code, so none is flagged not available.
+    /// </remarks>
     [Fact]
-    public async Task Reference_table_matches_the_registry()
+    public async Task The_list_comes_from_the_tables()
     {
         await MainTenantAsync();
-        foreach (var capability in CapabilityRegistry.All)
+        var catalog = await CatalogAsync();
+
+        Assert.Equal(await ScalarAsync("SELECT COUNT(*) FROM ref.CapabilityCodes;"), catalog.Types.Count);
+        Assert.Equal(await ScalarAsync("SELECT COUNT(*) FROM ref.CapabilityOperations;"), catalog.Types.Sum(t => t.Operations.Count));
+        foreach (var capability in catalog.Types)
         {
             Assert.Equal(1, await ScalarAsync(
-                "SELECT COUNT(*) FROM ref.CapabilityCodes WHERE CapabilityKey = @K AND RequiresConnection = @R AND ISNULL(EngineType, N'') = @E;",
-                ("@K", capability.Key), ("@R", capability.RequiresConnection), ("@E", capability.EngineType ?? string.Empty)));
-        }
+                "SELECT COUNT(*) FROM ref.CapabilityCodes WHERE CapabilityKey = @K AND RequiresConnection = @R AND ISNULL(EngineType, N'') = @E AND SupportsSecureText = @S AND DisplayName = @N;",
+                ("@K", capability.Key), ("@R", capability.RequiresConnection), ("@E", capability.EngineType ?? string.Empty), ("@S", capability.SupportsSecureText), ("@N", capability.DisplayName)));
+            foreach (var operation in capability.Operations)
+            {
+                Assert.Equal(1, await ScalarAsync(
+                    "SELECT COUNT(*) FROM ref.CapabilityOperations WHERE CapabilityKey = @K AND OperationKey = @O AND IsWrite = @W AND IsEnabled = @E AND Description = @D;",
+                    ("@K", capability.Key), ("@O", operation.Key), ("@W", operation.IsWrite), ("@E", operation.IsEnabled), ("@D", operation.Description)));
+            }
 
-        Assert.Equal(CapabilityRegistry.All.Count, await ScalarAsync("SELECT COUNT(*) FROM ref.CapabilityCodes;"));
+            Assert.True(capability.IsAvailable, $"{capability.Key} is seeded and has an adapter in code.");
+        }
     }
 
-    /// <summary>Click and type_into are Write; every other registered operation is Read; sql is read-only; the type listing carries the same classes.</summary>
+    /// <summary>The seeded data carries the agreed classes: click and type_into are Write, every other operation is Read, sql is read-only, only browser supports secure text; the listing carries the same.</summary>
+    /// <remarks>Steps: 1. Load the list. 2. Check the seeded classes and order. 3. Map it through the listing reader and check the Read/Write text.</remarks>
     [Fact]
-    public void Operation_classes_are_the_agreed_ones()
+    public async Task Seeded_operation_classes_are_the_agreed_ones()
     {
-        var browser = CapabilityRegistry.Find("browser")!;
+        await MainTenantAsync();
+        var catalog = await CatalogAsync();
+        var browser = catalog.Find("browser")!;
         Assert.Equal(new[] { "click", "type_into" }, browser.Operations.Where(o => o.IsWrite).Select(o => o.Key).OrderBy(k => k).ToArray());
-        Assert.All(CapabilityRegistry.Find("sql")!.Operations, o => Assert.False(o.IsWrite));
-        Assert.All(CapabilityRegistry.Find("calculate")!.Operations, o => Assert.False(o.IsWrite));
+        Assert.All(catalog.Find("sql")!.Operations, o => Assert.False(o.IsWrite));
+        Assert.All(catalog.Find("calculate")!.Operations, o => Assert.False(o.IsWrite));
+        Assert.Equal(new[] { "browser" }, catalog.Types.Where(t => t.SupportsSecureText).Select(t => t.Key).ToArray());
 
-        var listed = new CapabilityTypeReader().List();
+        var listed = await new CapabilityTypeReader(RealCapabilityCatalog).ListAsync(default);
         Assert.Equal(new[] { "browser", "sql", "calculate" }, listed.Select(t => t.Key).ToArray());
         Assert.Equal("Write", listed[0].Operations.Single(o => o.Key == "click").SideEffect);
         Assert.Equal("Read", listed[1].Operations.Single(o => o.Key == "query").SideEffect);
         Assert.False(listed[2].RequiresConnection);
+        Assert.All(listed, t => Assert.True(t.IsAvailable));
     }
 
-    /// <summary>A write operation or secure text needs a checker; read-only operations do not; an unknown operation fails closed.</summary>
+    /// <summary>A write operation or secure text needs a checker; read-only operations do not; an unknown capability or operation fails closed (decided from the loaded list).</summary>
+    /// <param name="key">The capability key.</param>
+    /// <param name="operations">The operation keys.</param>
+    /// <param name="secureText">The secure-text asset name, or null.</param>
+    /// <param name="expected">The expected decision.</param>
+    /// <remarks>Steps: 1. Load the list. 2. Find the capability (null when unknown). 3. Ask the rule.</remarks>
     [Theory]
     [InlineData("browser", new[] { "open_browser", "get_text" }, null, false)]
     [InlineData("browser", new[] { "open_browser", "click" }, null, true)]
@@ -160,8 +199,31 @@ public sealed class CapabilityDeclarationTests
     [InlineData("calculate", new[] { "evaluate" }, null, false)]
     [InlineData("sql", new[] { "drop_table" }, null, true)]
     [InlineData("nope", new[] { "x" }, null, true)]
-    public void Registry_decides_whether_a_checker_is_needed(string key, string[] operations, string? secureText, bool expected) =>
-        Assert.Equal(expected, CapabilityRegistry.RequiresChecker(key, operations, secureText));
+    public async Task The_rule_decides_from_the_list_whether_a_checker_is_needed(string key, string[] operations, string? secureText, bool expected)
+    {
+        await MainTenantAsync();
+        var catalog = await CatalogAsync();
+        Assert.Equal(expected, CapabilityRegistry.RequiresChecker(catalog.Find(key), operations, secureText));
+    }
+
+    /// <summary>The reader serves its cache inside the refresh interval and reloads after it (no per-request query).</summary>
+    /// <remarks>Steps: 1. Read twice inside the interval and expect the same snapshot. 2. Advance a fake clock past the interval. 3. Expect a fresh snapshot with the same content.</remarks>
+    [Fact]
+    public async Task The_reader_caches_the_list_and_refreshes_after_the_interval()
+    {
+        await MainTenantAsync();
+        var clock = new FakeClock();
+        var reader = new SqlCapabilityCatalogReader(ConnectionString, TimeSpan.FromSeconds(30), clock);
+
+        var first = await reader.GetAsync(default);
+        clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.Same(first, await reader.GetAsync(default));
+
+        clock.Advance(TimeSpan.FromSeconds(30));
+        var reloaded = await reader.GetAsync(default);
+        Assert.NotSame(first, reloaded);
+        Assert.Equal(first.Types.Select(t => t.Key), reloaded.Types.Select(t => t.Key));
+    }
 
     // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
     // Round trip
@@ -267,13 +329,14 @@ public sealed class CapabilityDeclarationTests
             (await RefusedAsync(w.Author, agentId, Draft(new CapabilityDeclaration("browser", browser, Array.Empty<string>())))).Code);
     }
 
-    /// <summary>An operation the catalog does not mark Available is refused with OPERATION_NOT_AVAILABLE (a stand-in availability reader marks click Planned; the real one is covered by the registry test).</summary>
+    /// <summary>An operation the catalog does not mark Available is refused with OPERATION_NOT_AVAILABLE (a stand-in availability reader marks click Planned; the real one is covered by the list test).</summary>
+    /// <remarks>Steps: 1. Build a service with the stand-in availability reader. 2. Declare get_text and click. 3. Expect OPERATION_NOT_AVAILABLE.</remarks>
     [Fact]
     public async Task An_operation_that_is_not_Available_is_refused()
     {
         var w = await NewWorldAsync();
         var browser = await NewConnectionAsync(w.TenantId, "Browser", "playwright");
-        var service = new CapabilityDeclarationService(new SqlCapabilityConnectionReader(ConnectionString), new PlannedClick(), new SqlSecureTextAssetCheck(ConnectionString));
+        var service = new CapabilityDeclarationService(RealCapabilityCatalog, new SqlCapabilityConnectionReader(ConnectionString), new PlannedClick(), new SqlSecureTextAssetCheck(ConnectionString));
 
         var refusal = await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
             service.ValidateAsync(w.TenantId, null, new[] { new CapabilityDeclaration("browser", browser, new[] { "get_text", "click" }) }, default));
@@ -349,6 +412,65 @@ public sealed class CapabilityDeclarationTests
     }
 
     // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+    // The list is data: disabled operations, rows with no adapter (test double at the reader seam only)
+    // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>An operation switched off in the list cannot be newly declared; a published version that already holds it is unchanged.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Under the real list, save and publish (by a second person) a version that allows click.
+    /// 2. Under a stand-in list where click is disabled, a new draft allowing click is refused with CAPABILITY_OPERATION_DISABLED; get_text alone is accepted.
+    /// 3. The published version still reads back with click, and its frozen row is unchanged.
+    /// </remarks>
+    [Fact]
+    public async Task A_disabled_operation_is_refused_for_new_drafts_but_published_versions_keep_it()
+    {
+        var w = await NewWorldAsync();
+        var browser = await NewConnectionAsync(w.TenantId, "Browser", "playwright");
+        var publishedAgent = await NewAgentAsync(w.Author);
+        var publishedVersion = await w.Author.Agents.SaveDraftVersionAsync(publishedAgent, Draft(new CapabilityDeclaration("browser", browser, new[] { "get_text", "click" })), default);
+        await PublishAgentAsync(w.Checker, publishedVersion);
+
+        var disabled = new StubCatalog(t => t with { Operations = t.Operations.Select(o => o.Key == "click" ? o with { IsEnabled = false } : o).ToArray() });
+        var author = ActAs(w.TenantId, FixedUser(6), AdminCodes, capabilityCatalog: disabled);
+        var newAgent = await NewAgentAsync(author);
+
+        Assert.Equal(CapabilityDeclarationService.OperationDisabledCode,
+            (await RefusedAsync(author, newAgent, Draft(new CapabilityDeclaration("browser", browser, new[] { "get_text", "click" })))).Code);
+        Assert.NotEqual(Guid.Empty, await author.Agents.SaveDraftVersionAsync(newAgent, Draft(new CapabilityDeclaration("browser", browser, new[] { "get_text" })), default));
+
+        var kept = (await author.AgentReader.GetVersionAsync(w.TenantId, publishedVersion, default))!.Capabilities!.Single();
+        Assert.Contains("click", kept.AllowedOperations);
+        Assert.Equal("Published", await TextValueAsync("SELECT Status FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", publishedVersion)));
+    }
+
+    /// <summary>A row in the list with no run-time adapter is listed as not available and cannot be declared.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. A stand-in list adds a capability "teleport" (no adapter in code) with an operation "go".
+    /// 2. The listing marks it not available and every seeded capability available.
+    /// 3. Declaring it is refused with CAPABILITY_NOT_AVAILABLE; the real list refuses it as unknown.
+    /// </remarks>
+    [Fact]
+    public async Task A_row_without_an_adapter_is_listed_not_available_and_cannot_be_declared()
+    {
+        var w = await NewWorldAsync();
+        var noAdapter = new CapabilityType("teleport", "Teleport", "Not built yet.", false, null, null, false, CapabilityRegistry.HasAdapter("teleport"),
+            new[] { new CapabilityOperation("go", "Go", "Go somewhere.", false) });
+        var stub = new StubCatalog(addedType: noAdapter);
+        var author = ActAs(w.TenantId, FixedUser(6), AdminCodes, capabilityCatalog: stub);
+        var agentId = await NewAgentAsync(author);
+
+        var listed = await new CapabilityTypeReader(stub).ListAsync(default);
+        Assert.False(listed.Single(t => t.Key == "teleport").IsAvailable);
+        Assert.All(listed.Where(t => t.Key != "teleport"), t => Assert.True(t.IsAvailable));
+        Assert.Equal(CapabilityDeclarationService.NotAvailableCode,
+            (await RefusedAsync(author, agentId, Draft(new CapabilityDeclaration("teleport", null, new[] { "go" })))).Code);
+        Assert.Equal(CapabilityDeclarationService.UnknownCode,
+            (await RefusedAsync(w.Author, agentId, Draft(new CapabilityDeclaration("teleport", null, new[] { "go" })))).Code);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
     // Maker-checker
     // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -366,6 +488,60 @@ public sealed class CapabilityDeclarationTests
         Assert.Equal("Draft", await TextValueAsync("SELECT Status FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", versionId)));
 
         await PublishAgentAsync(w.Checker, versionId);
+        Assert.Equal("Published", await TextValueAsync("SELECT Status FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", versionId)));
+    }
+
+    /// <summary>IsWrite in the table drives second-person publish: when the list says get_text writes, its author cannot publish, and a different person can.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. A stand-in list marks get_text as a Write (the real list says Read).
+    /// 2. Save a draft that allows only get_text through an author using the stand-in list.
+    /// 3. The author is refused by maker-checker; nothing is published. A different person publishes it.
+    /// </remarks>
+    [Fact]
+    public async Task IsWrite_in_the_list_drives_second_person_publish()
+    {
+        var w = await NewWorldAsync();
+        var browser = await NewConnectionAsync(w.TenantId, "Browser", "playwright");
+        var writes = new StubCatalog(t => t with { Operations = t.Operations.Select(o => o.Key == "get_text" ? o with { IsWrite = true } : o).ToArray() });
+        var author = ActAs(w.TenantId, FixedUser(6), AdminCodes, capabilityCatalog: writes);
+        var checker = ActAs(w.TenantId, FixedUser(7), ApproverCodes, capabilityCatalog: writes);
+        var agentId = await NewAgentAsync(author);
+        var versionId = await author.Agents.SaveDraftVersionAsync(agentId, Draft(new CapabilityDeclaration("browser", browser, new[] { "get_text" })), default);
+
+        await Assert.ThrowsAsync<AgentCatalogMakerCheckerException>(() => PublishAgentAsync(author, versionId));
+        Assert.Equal("Draft", await TextValueAsync("SELECT Status FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", versionId)));
+
+        await PublishAgentAsync(checker, versionId);
+        Assert.Equal("Published", await TextValueAsync("SELECT Status FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", versionId)));
+    }
+
+    /// <summary>Secure text alone needs a second person: with no Write operation in the list, a declaration that sets secure text still cannot be published by its author (service level).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. A stand-in list marks type_into as a Read, so no operation of the declaration writes.
+    /// 2. Create a Credential asset matching the connection's login and save a draft with type_into and that secure text.
+    /// 3. The author is refused by maker-checker (secure text is the only reason); a different person publishes it.
+    /// </remarks>
+    [Fact]
+    public async Task Secure_text_alone_needs_a_second_person_to_publish()
+    {
+        var w = await NewWorldAsync();
+        var scope = FixedTestData.UniqueName("scope");
+        var browser = await NewConnectionAsync(w.TenantId, "Browser", "playwright", pair: ("Browser", scope));
+        var assetName = FixedTestData.UniqueName("login");
+        var assetId = await ProjectLinkTestSupport.NewCredentialAssetAsync(w.TenantId, null, "Browser", scope, name: assetName);
+        TrackRow("assets.Assets", "AssetId", assetId);
+        var readOnly = new StubCatalog(t => t with { Operations = t.Operations.Select(o => o with { IsWrite = false }).ToArray() });
+        var author = ActAs(w.TenantId, FixedUser(6), AdminCodes, capabilityCatalog: readOnly);
+        var checker = ActAs(w.TenantId, FixedUser(7), ApproverCodes, capabilityCatalog: readOnly);
+        var agentId = await NewAgentAsync(author);
+        var versionId = await author.Agents.SaveDraftVersionAsync(agentId, Draft(new CapabilityDeclaration("browser", browser, new[] { "type_into" }, assetName)), default);
+
+        await Assert.ThrowsAsync<AgentCatalogMakerCheckerException>(() => PublishAgentAsync(author, versionId));
+        Assert.Equal("Draft", await TextValueAsync("SELECT Status FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", versionId)));
+
+        await PublishAgentAsync(checker, versionId);
         Assert.Equal("Published", await TextValueAsync("SELECT Status FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", versionId)));
     }
 
@@ -407,6 +583,7 @@ public sealed class CapabilityDeclarationTests
     // Triggers, by raw SQL
     // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+    /// <summary>A raw insert of one capability row (no secure text), used by the trigger tests that bypass the services.</summary>
     private const string InsertCapabilitySql =
         "INSERT INTO agents.AgentVersionCapabilities (AgentVersionId, CapabilityKey, TenantId, ConnectionId, AllowedOperations, RequiresChecker) VALUES (@V, @K, @T, @C, @O, @R);";
 
@@ -475,6 +652,47 @@ public sealed class CapabilityDeclarationTests
         Assert.Equal("Published", await TextValueAsync("SELECT Status FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", versionId)));
     }
 
+    /// <summary>The maker-checker trigger derives the decision from ref.CapabilityOperations, not from the stored flag: a row stored with RequiresChecker = 0 that allows click still stops its author.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Save a read-only draft through the writer, then replace its row by raw SQL with click and RequiresChecker = 0.
+    /// 2. Publishing as the author is refused by the trigger (50348), though the flag says no checker.
+    /// 3. A different publisher is accepted.
+    /// </remarks>
+    [Fact]
+    public async Task The_maker_checker_trigger_does_not_trust_the_stored_flag()
+    {
+        var w = await NewWorldAsync();
+        var browser = await NewConnectionAsync(w.TenantId, "Browser", "playwright");
+        var agentId = await NewAgentAsync(w.Author);
+        var versionId = await w.Author.Agents.SaveDraftVersionAsync(agentId, Draft(new CapabilityDeclaration("browser", browser, new[] { "get_text" })), default);
+        await ExecAsync("UPDATE agents.AgentVersionCapabilities SET AllowedOperations = N'[\"click\"]', RequiresChecker = 0 WHERE AgentVersionId = @V;", ("@V", versionId));
+        const string publishSql = "UPDATE agents.AgentVersions SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME() WHERE AgentVersionId = @V;";
+
+        Assert.Equal(50348, (await ConnectorFrameworkSupport.FailsAsync(publishSql, ("@P", FixedUser(6)), ("@V", versionId))).Number);
+
+        await ExecAsync(publishSql, ("@P", FixedUser(7)), ("@V", versionId));
+        Assert.Equal("Published", await TextValueAsync("SELECT Status FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", versionId)));
+    }
+
+    /// <summary>The guard trigger refuses, in SQL itself, an operation that is not in ref.CapabilityOperations and secure text on a capability that does not support it (50350).</summary>
+    /// <remarks>Steps: 1. Save an empty draft and make a Relational connection. 2. Raw insert of an unlisted operation is refused. 3. Raw insert of secure text on sql is refused. 4. A listed read operation is accepted.</remarks>
+    [Fact]
+    public async Task The_guard_trigger_refuses_unlisted_operations_and_unsupported_secure_text()
+    {
+        var w = await NewWorldAsync();
+        var sql = await NewConnectionAsync(w.TenantId, "Relational", "SqlServer");
+        var agentId = await NewAgentAsync(w.Author);
+        var draft = await w.Author.Agents.SaveDraftVersionAsync(agentId, CatalogTestSupport.AgentDraft(), default);
+        const string secureSql = "INSERT INTO agents.AgentVersionCapabilities (AgentVersionId, CapabilityKey, TenantId, ConnectionId, AllowedOperations, SecureTextAssetName, RequiresChecker) VALUES (@V, @K, @T, @C, @O, @S, 1);";
+
+        Assert.Equal(50350, (await ConnectorFrameworkSupport.FailsAsync(InsertCapabilitySql, ("@V", draft), ("@K", "sql"), ("@T", w.TenantId), ("@C", sql), ("@O", "[\"drop_table\"]"), ("@R", true))).Number);
+        Assert.Equal(50350, (await ConnectorFrameworkSupport.FailsAsync(secureSql, ("@V", draft), ("@K", "sql"), ("@T", w.TenantId), ("@C", sql), ("@O", "[\"read_table\"]"), ("@S", "a-login"))).Number);
+
+        await ExecAsync(InsertCapabilitySql, ("@V", draft), ("@K", "sql"), ("@T", w.TenantId), ("@C", sql), ("@O", "[\"read_table\"]"), ("@R", false));
+        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersionCapabilities WHERE AgentVersionId = @V;", ("@V", draft)));
+    }
+
     // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
     // Stand-ins
     // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -489,6 +707,51 @@ public sealed class CapabilityDeclarationTests
         /// <returns>The facts.</returns>
         public Task<ConnectorAvailability> GetAsync(string connectorType, string? operationKey, CancellationToken cancellationToken) =>
             Task.FromResult(new ConnectorAvailability(connectorType, operationKey, operationKey == "click" ? "Planned" : "Available", true));
+    }
+
+    /// <summary>A test double at the capability-list reader seam: the real list from the tables, changed in memory (a disabled operation, a different class, an added row with no adapter). It never writes a ref row.</summary>
+    private sealed class StubCatalog : ICapabilityCatalogReader
+    {
+        private readonly Func<CapabilityType, CapabilityType>? _change;
+        private readonly CapabilityType? _added;
+
+        /// <summary>Creates the stand-in.</summary>
+        /// <param name="change">Applied to every real capability type, or null to leave them as read.</param>
+        /// <param name="addedType">A type appended to the list, or null.</param>
+        public StubCatalog(Func<CapabilityType, CapabilityType>? change = null, CapabilityType? addedType = null)
+        {
+            _change = change;
+            _added = addedType;
+        }
+
+        /// <summary>Reads the real list and applies the change.</summary>
+        /// <param name="cancellationToken">Cancels the read.</param>
+        /// <returns>The changed list.</returns>
+        public async Task<CapabilityCatalog> GetAsync(CancellationToken cancellationToken)
+        {
+            var real = await RealCapabilityCatalog.GetAsync(cancellationToken);
+            var types = real.Types.Select(t => _change is null ? t : _change(t)).ToList();
+            if (_added is not null)
+            {
+                types.Add(_added);
+            }
+
+            return new CapabilityCatalog(types);
+        }
+    }
+
+    /// <summary>A clock a test moves by hand.</summary>
+    private sealed class FakeClock : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 12, 2, 0, 0, 0, TimeSpan.Zero);
+
+        /// <summary>Moves the clock forward.</summary>
+        /// <param name="by">How far.</param>
+        public void Advance(TimeSpan by) => _now += by;
+
+        /// <summary>Gets the fake time.</summary>
+        /// <returns>The current fake time.</returns>
+        public override DateTimeOffset GetUtcNow() => _now;
     }
 
     /// <summary>A project validator that accepts every project (these tests use tenant-wide agents).</summary>

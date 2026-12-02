@@ -197,7 +197,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
     /// 3. If a Draft exists, update it in place and set AuthoredBy to the caller (the LAST saver is the author);
     ///    otherwise insert the next version number as a new Draft.
     /// 4. Replace the draft's tool links.
-    /// 5. Replace the draft's capability declarations (the writer already judged them; RequiresChecker is stored from the registry and the SQL triggers repeat the tenant, connection and publish rules).
+    /// 5. Replace the draft's capability declarations (the writer already judged them; RequiresChecker is derived in SQL from ref.CapabilityOperations.IsWrite and secure text, and the SQL triggers repeat the tenant, connection and publish rules).
     /// </remarks>
     public Task<Guid> SaveDraftAsync(Guid tenantId, Guid agentId, Guid authorUserId, AgentDraft draft, CancellationToken cancellationToken) =>
         SqlCatalogSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
@@ -321,10 +321,14 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                 await using var capability = SqlCatalogSupport.Command(
                     connection, transaction,
                     @"INSERT INTO agents.AgentVersionCapabilities (AgentVersionId, CapabilityKey, TenantId, ConnectionId, AllowedOperations, SecureTextAssetName, RequiresChecker)
-                      VALUES (@V, @K, @T, @C, @O, @S, @R);",
+                      VALUES (@V, @K, @T, @C, @O, @S,
+                             CASE WHEN @S IS NOT NULL OR EXISTS (
+                                 SELECT 1 FROM OPENJSON(@O) j
+                                 WHERE NOT EXISTS (SELECT 1 FROM ref.CapabilityOperations co
+                                                   WHERE co.CapabilityKey = @K AND co.OperationKey = j.[value] COLLATE Latin1_General_BIN2 AND co.IsWrite = 0))
+                                  THEN 1 ELSE 0 END);",
                     ("@V", versionId), ("@K", declaration.CapabilityKey), ("@T", tenantId), ("@C", declaration.ConnectionId),
-                    ("@O", System.Text.Json.JsonSerializer.Serialize(declaration.AllowedOperations)), ("@S", declaration.SecureTextAssetName),
-                    ("@R", declaration.RequiresChecker));
+                    ("@O", System.Text.Json.JsonSerializer.Serialize(declaration.AllowedOperations)), ("@S", declaration.SecureTextAssetName));
                 await capability.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -517,7 +521,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
             var (names, idParameters) = SqlCatalogSupport.InList("c", rows.Select(r => r.Id).ToArray());
             await using var capabilityCommand = SqlCatalogSupport.Command(
                 connection, transaction,
-                $"SELECT AgentVersionId, CapabilityKey, ConnectionId, AllowedOperations, SecureTextAssetName FROM agents.AgentVersionCapabilities WHERE AgentVersionId IN ({names}) ORDER BY CapabilityKey;",
+                $"SELECT AgentVersionId, CapabilityKey, ConnectionId, AllowedOperations, SecureTextAssetName, RequiresChecker FROM agents.AgentVersionCapabilities WHERE AgentVersionId IN ({names}) ORDER BY CapabilityKey;",
                 idParameters);
             await using var capabilityReader = await capabilityCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await capabilityReader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -532,7 +536,10 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                     capabilityReader.GetString(1),
                     capabilityReader.IsDBNull(2) ? null : capabilityReader.GetGuid(2),
                     System.Text.Json.JsonSerializer.Deserialize<string[]>(capabilityReader.GetString(3)) ?? Array.Empty<string>(),
-                    capabilityReader.IsDBNull(4) ? null : capabilityReader.GetString(4)));
+                    capabilityReader.IsDBNull(4) ? null : capabilityReader.GetString(4))
+                {
+                    RequiresChecker = capabilityReader.GetBoolean(5),
+                });
             }
         }
 

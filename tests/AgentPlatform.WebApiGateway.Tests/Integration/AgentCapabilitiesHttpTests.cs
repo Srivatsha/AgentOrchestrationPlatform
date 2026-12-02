@@ -1,10 +1,11 @@
 // File: AgentCapabilitiesHttpTests.cs
 // build-capabilities-17a. HTTP-level behavior of capability declarations on agent versions, against the real Gateway host, real tokens, real personas and the real SQL stores:
-//   * GET /api/v1/capability-types lists the registry (browser, sql, calculate) with Read/Write operation classes, for a signed-in user, and refuses anonymous callers;
+//   * GET /api/v1/capability-types lists the capability list read from the database (ref.CapabilityCodes and ref.CapabilityOperations: browser, sql, calculate) with Read/Write operation classes,
+//     enabled and available flags, for a signed-in user, and refuses anonymous callers;
 //   * a draft save with capabilities round-trips through GET version and GET agent detail (camelCase: capabilityKey, connectionId, allowedOperations, secureTextAssetName, requiresChecker);
 //   * refusals are 400 with the stable code in the body (another tenant's connection, wrong engine, a connection on calculate);
 //   * maker-checker over HTTP: a version declaring click cannot be published by its author (409) and is published by a different Approver (204); a read-only version is published by its author;
-//   * a foreign tenant's agent and a project the caller cannot reach answer exactly like a missing agent (same 404 title) for the save and read routes.
+//   * a foreign tenant's agent and a project the caller cannot reach answer exactly like a missing agent (same 404 title) for the save (with or without capabilities), read and publish routes.
 // Fixed test data only: the held Test Settings tenant (and Test Isolation as the foreign tenant) through HeldTenants; connection and agent names carry the "tst-" style unique names.
 
 using System.Net;
@@ -99,7 +100,8 @@ public sealed class AgentCapabilitiesHttpTests : IClassFixture<AuthAndHealthInte
     /// <returns>The raw body, so a test can look for the code anywhere in it.</returns>
     private static Task<string> BodyAsync(HttpResponseMessage response) => response.Content.ReadAsStringAsync();
 
-    /// <summary>The capability-types route lists the registry for a user and refuses an anonymous caller.</summary>
+    /// <summary>The capability-types route lists the list from the database for a user and refuses an anonymous caller.</summary>
+    /// <remarks>Steps: 1. Sign in as a Viewer and read the route. 2. Check order, engine, connection need, Read/Write class, name, enabled and available flags. 3. An anonymous call is 401.</remarks>
     [Fact]
     public async Task CapabilityTypes_ListsTheRegistry_AndNeedsSignIn()
     {
@@ -117,12 +119,18 @@ public sealed class AgentCapabilitiesHttpTests : IClassFixture<AuthAndHealthInte
         Assert.Equal("Write", browser.GetProperty("operations").EnumerateArray().Single(o => o.GetProperty("key").GetString() == "click").GetProperty("sideEffect").GetString());
         Assert.Equal("Read", browser.GetProperty("operations").EnumerateArray().Single(o => o.GetProperty("key").GetString() == "get_text").GetProperty("sideEffect").GetString());
         Assert.False(items[2].GetProperty("requiresConnection").GetBoolean());
+        Assert.True(browser.GetProperty("isAvailable").GetBoolean());
+        Assert.True(browser.GetProperty("supportsSecureText").GetBoolean());
+        var click = browser.GetProperty("operations").EnumerateArray().Single(o => o.GetProperty("key").GetString() == "click");
+        Assert.True(click.GetProperty("isEnabled").GetBoolean());
+        Assert.False(string.IsNullOrWhiteSpace(click.GetProperty("name").GetString()));
 
         using var anonymous = _factory.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/capability-types")).StatusCode);
     }
 
     /// <summary>A draft with capabilities comes back from the version read and the agent detail, and the next save replaces it.</summary>
+    /// <remarks>Steps: 1. Save browser and calculate declarations. 2. Read the version and the agent detail. 3. Save with none and read again: cleared.</remarks>
     [Fact]
     public async Task Draft_WithCapabilities_RoundTrips()
     {
@@ -152,6 +160,7 @@ public sealed class AgentCapabilitiesHttpTests : IClassFixture<AuthAndHealthInte
     }
 
     /// <summary>Another tenant's connection, a wrong-engine connection and a connection on calculate are 400 with the stable code, and nothing is saved.</summary>
+    /// <remarks>Steps: 1. Arrange a foreign, a wrong-engine and an own connection. 2. Save each bad declaration and expect 400 with its code. 3. The agent has no version.</remarks>
     [Fact]
     public async Task Draft_WithBadDeclarations_Is400_WithStableCodes()
     {
@@ -181,6 +190,7 @@ public sealed class AgentCapabilitiesHttpTests : IClassFixture<AuthAndHealthInte
     }
 
     /// <summary>A declared click needs a second person: the author is refused (409) and a different Approver publishes (204); a read-only version is published by its author.</summary>
+    /// <remarks>Steps: 1. Save a click declaration and see requiresChecker. 2. The author's publish is 409; the Approver's is 204. 3. A read-only version is published by its author (204).</remarks>
     [Fact]
     public async Task WriteOperation_NeedsASecondPerson_ReadOnlyDoesNot()
     {
@@ -201,7 +211,13 @@ public sealed class AgentCapabilitiesHttpTests : IClassFixture<AuthAndHealthInte
         Assert.Equal(HttpStatusCode.NoContent, (await PublishAsync(admin, readingVersion)).StatusCode);
     }
 
-    /// <summary>A foreign tenant's agent and an unreachable project's agent answer exactly like a missing agent for the capability save and the version read.</summary>
+    /// <summary>A foreign tenant's agent and an unreachable project's agent answer exactly like a missing agent for the capability save, the version read and the publish.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Arrange a tenant-wide agent and a project agent (the Author is not a member), each with a calculate version.
+    /// 2. A foreign Admin, and the Author, are answered with the missing agent's 404 title for saves (with and without capabilities) and version reads.
+    /// 3. The Approver, who cannot reach the project, gets the same 404 when publishing the project version; the owner still reads it and publishes it (204).
+    /// </remarks>
     [Fact]
     public async Task ForeignTenantAndForeignProject_Return_TheSame404_AsMissing()
     {
@@ -209,6 +225,7 @@ public sealed class AgentCapabilitiesHttpTests : IClassFixture<AuthAndHealthInte
         using var admin = await held.Tenant.ClientAsync(_factory, "Admin");
         using var strangerAdmin = await held.Other!.ClientAsync(_factory, "Admin");
         using var author = await held.Tenant.ClientAsync(_factory, "Author");
+        using var approver = await held.Tenant.ClientAsync(_factory, "Approver");
         var projectId = Guid.NewGuid();
         await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U);",
             ("@P", projectId), ("@T", held.Tenant.TenantId), ("@N", FixedTestData.UniqueName("capproj")), ("@U", held.Tenant.Users["Admin"]));
@@ -219,6 +236,7 @@ public sealed class AgentCapabilitiesHttpTests : IClassFixture<AuthAndHealthInte
         var tenantVersion = await SaveOkAsync(admin, tenantAgent, calc);
         var missing = Guid.NewGuid();
 
+        // Reads the status and the problem title of a response, so two refusals can be compared for sameness.
         async Task<(HttpStatusCode Status, string Title)> Title(HttpResponseMessage response) =>
             (response.StatusCode, (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("title").GetString()!);
 
@@ -226,11 +244,16 @@ public sealed class AgentCapabilitiesHttpTests : IClassFixture<AuthAndHealthInte
         Assert.Equal(HttpStatusCode.NotFound, absent.Status);
         Assert.Equal(absent, await Title(await SaveDraftAsync(strangerAdmin, tenantAgent, calc)));
         Assert.Equal(absent, await Title(await SaveDraftAsync(author, projectAgent, calc)));
+        Assert.Equal(absent, await Title(await SaveDraftAsync(author, projectAgent)));
+        Assert.Equal(absent, await Title(await SaveDraftAsync(strangerAdmin, tenantAgent)));
         Assert.Equal(absent, await Title(await strangerAdmin.GetAsync($"/api/v1/agents/versions/{tenantVersion}")));
         Assert.Equal(absent, await Title(await author.GetAsync($"/api/v1/agents/versions/{projectVersion}")));
 
-        // The owner is unaffected: the declarations are still there.
+        Assert.Equal(absent, await Title(await PublishAsync(approver, projectVersion)));
+
+        // The owner is unaffected: the declarations are still there, and the publish was not done by the refused call.
         Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"/api/v1/agents/versions/{projectVersion}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PublishAsync(admin, projectVersion)).StatusCode);
     }
 
     /// <summary>Executes one parameterized statement.</summary>

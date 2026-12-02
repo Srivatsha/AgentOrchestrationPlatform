@@ -138,7 +138,7 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     ///    pinned tool version Published, not archived and with a provider-safe name, refuse the author when any tool writes or
     ///    needs a credential scope (maker-checker), and refuse the publisher when they authored any pinned tool version that
     ///    writes or needs a credential scope.
-    /// 3b. Declared capabilities are judged again before the transaction, and a declared write operation or secure text joins the maker-checker rule (the author cannot publish).
+    /// 3b. Declared capabilities are judged again before the transaction, and a declared write operation (per ref.CapabilityOperations) or secure text joins the maker-checker rule (the author cannot publish).
     /// 4. The store sets Published, PublishedBy and PublishedAt; a SQL trigger repeats these rules.
     /// 5. When the version pins a definition-backed tool AND any Write tool, add the non-blocking warning READ_AND_WRITE_TOOLS_COMBINED, log it, and return it (S4 / C45).
     /// </remarks>
@@ -157,9 +157,12 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
 
         // Declared capabilities are judged again now (a connection may have been archived since the draft was saved). The draft's row version is compared under the lock by the store,
         // so the declarations judged here are the ones published.
+        // Whether they need a second person is decided from the capability list in the database (ref.CapabilityOperations.IsWrite), read now; the SQL trigger derives it again from the same table.
+        var capabilitiesNeedChecker = false;
         if (versionForIntent is { Capabilities.Count: > 0 })
         {
             await RequireCapabilitiesAsync(tenantId, versionForIntent.ProjectId, versionForIntent.Capabilities!, cancellationToken).ConfigureAwait(false);
+            capabilitiesNeedChecker = await _capabilities!.RequiresCheckerAsync(versionForIntent.Capabilities, cancellationToken).ConfigureAwait(false);
         }
 
         try
@@ -207,7 +210,6 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
 
                 // A declared write operation (browser click, type_into) or secure text needs a second person to publish, like a Write tool (owner decision 3, build-capabilities-17a).
                 var toolsNeedChecker = tools.Any(t => MakerCheckerRule.ToolRequiresChecker(t.SideEffect == ToolSideEffect.Write, t.CredentialScopeName));
-                var capabilitiesNeedChecker = (version.Capabilities ?? Array.Empty<CapabilityDeclaration>()).Any(c => c.RequiresChecker);
                 if (MakerCheckerRule.IsViolation(userId, version.AuthoredBy, toolsNeedChecker || capabilitiesNeedChecker))
                 {
                     throw toolsNeedChecker

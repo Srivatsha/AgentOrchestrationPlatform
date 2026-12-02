@@ -15,9 +15,8 @@ public sealed record CapabilityDeclaration(
     IReadOnlyList<string> AllowedOperations,
     string? SecureTextAssetName = null)
 {
-    /// <summary>True when this declaration makes the version need a second person to publish (a write operation or secure text).</summary>
-    public bool RequiresChecker => AgentPlatform.AgentCatalog.Domain.Rules.CapabilityRegistry.RequiresChecker(
-        CapabilityKey, AllowedOperations ?? Array.Empty<string>(), SecureTextAssetName);
+    /// <summary>True when this declaration makes the version need a second person to publish (a write operation or secure text). Set by the store from the saved row, which derives it from ref.CapabilityOperations.IsWrite; declarations built by callers leave it false and the services decide with <see cref="AgentPlatform.AgentCatalog.Domain.Rules.CapabilityRegistry.RequiresChecker"/> over the loaded list.</summary>
+    public bool RequiresChecker { get; init; }
 }
 
 /// <summary>What the declaration check learns about a connection, in the caller's tenant only.</summary>
@@ -44,6 +43,7 @@ public interface ICapabilityConnectionReader
 /// <param name="Engine">The engine type a connection must have, or null when the capability uses no connection.</param>
 /// <param name="RequiresConnection">True when a declaration must name a connection.</param>
 /// <param name="SupportsSecureText">True when a Credential asset name may be fixed for typing a login.</param>
+/// <param name="IsAvailable">True when the platform has a run-time adapter for it; false means it is listed but cannot be declared.</param>
 /// <param name="Operations">The operations with their class.</param>
 public sealed record CapabilityTypeInfo(
     string Key,
@@ -52,10 +52,22 @@ public sealed record CapabilityTypeInfo(
     string? Engine,
     bool RequiresConnection,
     bool SupportsSecureText,
+    bool IsAvailable,
     IReadOnlyList<CapabilityOperationInfo> Operations);
 
 /// <summary>One operation of a capability type.</summary>
 /// <param name="Key">The operation key.</param>
+/// <param name="Name">The display name.</param>
 /// <param name="SideEffect">"Read" or "Write".</param>
 /// <param name="Description">A short description of the action.</param>
-public sealed record CapabilityOperationInfo(string Key, string SideEffect, string Description);
+/// <param name="IsEnabled">False means new declarations of the operation are refused.</param>
+public sealed record CapabilityOperationInfo(string Key, string Name, string SideEffect, string Description, bool IsEnabled);
+
+/// <summary>Reads the capability list (types and operations) from ref.CapabilityCodes and ref.CapabilityOperations. This is the one seam the declaration check, the maker-checker decision and the listing route share.</summary>
+public interface ICapabilityCatalogReader
+{
+    /// <summary>Gets the capability list. Implementations cache it per process and refresh it on a short interval, so callers may call this once per request without a per-request query.</summary>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The list; never null. When the list cannot be read the call throws, so callers fail closed.</returns>
+    Task<AgentPlatform.AgentCatalog.Domain.Rules.CapabilityCatalog> GetAsync(CancellationToken cancellationToken);
+}
