@@ -1,13 +1,13 @@
 /**
  * File: CapabilitiesTab.tsx
- * Added 2026-12-02 (build-capabilities-17d). The "Capabilities and tools" tab of an agent version page. It shows, from the server's
- * capability list (`GET /api/v1/capability-types`), the capabilities this version may use as a table: capability, connection, the actions
- * allowed (actions that change data in bold with the warning colour, a turned-off action marked, a stored login named), with Edit and Remove
- * on a draft. A notice says "A second person must publish this version" when any allowed action changes data or a login is set. A
- * capability the platform cannot run yet is shown greyed out with the reason. Below the table the version's tools are listed; an
- * older style tool (one that runs against a connection a capability now covers) offers "Replace with a capability", which pre-fills the
- * Add a capability dialog and, when the person adds it, takes the tool off the DRAFT. Nothing here saves or publishes: edits go to the
- * page's working copy and are saved with Save draft, so a replace can be undone by leaving without saving.
+ * Added 2026-12-02 (build-capabilities-17d); reshaped in review revision 1 into the agent page's ONE "Tools" tab. It shows ONE list of everything the
+ * agent version may use: connections (Browser, SQL or Calculate, read from the server's list `GET /api/v1/capability-types`) as rows such as
+ * "SQL on DemoLab ERP · Read a table, Approved query", and single tools (REST API tools and older agents' tools) as rows such as
+ * "demolaberp_read_invoices v1 · single tool". Actions that change data are bold in the warning colour and end "(changes data)"; a turned-off
+ * action is marked; a stored login is named; a connection the platform cannot run yet is greyed out with the reason. ONE Add button asks
+ * "What should this agent use?" with two choices: a connection (the Add a capability dialog) or a REST API tool (the Published, non-archived
+ * tool versions the page passes in). An older style tool offers Replace, which pre-fills the dialog and, when added, takes the tool off the DRAFT.
+ * Nothing here saves or publishes: edits go to the page's working copy and are saved with Save draft.
  *
  * The component holds no capability name, action, description or read or write label: they all come from the list passed by the server.
  * Refusals from the last failed save are shown under the row they belong to, per field, and again beside the field when the row is edited.
@@ -17,6 +17,7 @@ import type { ApiErrorItem } from '@/shared/api/errors';
 import type { AgentCapability, CapabilityType } from '@/shared/api/ICapabilityTypesClient';
 import type { ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
 import { Alert, Button, Section } from '@/shared/ui';
+import { Dialog } from '@/shared/ui/Dialog';
 import { HubLoadNotice } from '../HubParts';
 import { AddCapabilityDialog, defaultOperations, type AddCapabilityMode } from './AddCapabilityDialog';
 import { engineIcon, findOperation, isWriteOperation, refusalsFor, secondPersonReasons, secondPersonSentence, type CapabilityField } from './capabilityWords';
@@ -29,6 +30,15 @@ export interface PinnedTool {
   label: string;
   /** The tool version, once read (decides whether it is an older style tool). */
   definition?: ToolVersionDefinition;
+  /** Plain warnings for the row (not Published, archived). */
+  notices?: readonly string[];
+}
+
+/** A Published, non-archived tool version the person may add. */
+export interface AddableTool {
+  versionId: string;
+  /** The tool's name and version, as the page words it. */
+  label: string;
 }
 
 /** Props of {@link CapabilitiesTab}. */
@@ -43,6 +53,12 @@ export interface CapabilitiesTabProps {
   agentProjectId: string | null;
   /** The tools pinned to the working copy. */
   tools: readonly PinnedTool[];
+  /** The Published, non-archived tool versions that can still be added. */
+  addableTools: readonly AddableTool[];
+  /** Pins a tool version to the working copy. */
+  onAddTool(toolVersionId: string): void;
+  /** Takes a tool version off the working copy. */
+  onRemoveTool(toolVersionId: string): void;
   /** Replaces an older style tool: add this capability and take the tool off the draft, in ONE change. */
   onReplaceTool(toolVersionId: string, capability: AgentCapability): void;
   /** Problems the last failed save listed for the capabilities (their paths start with `capabilities[`). */
@@ -53,7 +69,7 @@ export interface CapabilitiesTabProps {
 type DialogState = { mode: 'add' } | { mode: 'edit'; index: number } | { mode: 'replace'; tool: PinnedTool; initial: Partial<AgentCapability> };
 
 /** The fields a row's refusal can be listed under, with their plain label. */
-const FIELD_LABELS: Readonly<Record<CapabilityField, string>> = { capability: 'Capability', connection: 'Connection', operations: 'Actions', secureText: 'Sign in with', general: 'This capability' };
+const FIELD_LABELS: Readonly<Record<CapabilityField, string>> = { capability: 'Connection type', connection: 'Connection', operations: 'Actions', secureText: 'Sign in with', general: 'This row' };
 
 /**
  * Works out what an older style tool corresponds to.
@@ -74,29 +90,31 @@ export function olderStyleOf(tool: PinnedTool, types: readonly CapabilityType[],
 /**
  * The tab.
  * @param props See {@link CapabilitiesTabProps}.
- * @returns The Capabilities card, the Tools card and the dialog when open.
+ * @returns The one Tools card (a single list), the Add chooser and the connection dialog when open.
  * @remarks
  * Steps:
- * 1. Load the capability list and the connections; until the list is read show its notice (loading, no permission, or a failure with Retry) instead of a table.
- * 2. Draw one row per declaration from the list: names, actions with their class, the connection by name, any stored login by name, and a reason when the capability is not available; under it any server refusals.
- * 3. Show the second-person notice from the list (a Write action or a login anywhere).
- * 4. Add opens the dialog (disabled when nothing is left to add); Edit opens it for that row; Remove drops the row from the working copy.
- * 5. List the pinned tools; for an older style tool offer Replace, which opens the dialog pre-filled from the tool's connection (and its action when the list has one of that key). Saving the dialog hands the capability and the tool to the page in one call; nothing is saved or published here.
+ * 1. Load the capability list and the connections; until the list is read show its notice (loading, no permission, or a failure with Retry) instead of the connection rows. Tool rows never wait for it.
+ * 2. Draw one row per connection: name, "on" the connection's name, the allowed actions (writes bold and marked "changes data"), any stored login, a reason when not available; under it any server refusals.
+ * 3. Draw one row per single tool: "name vN · single tool", its notices, Remove, and Replace for an older style one.
+ * 4. Show the second-person notice from the list (a Write action or a login anywhere).
+ * 5. Add opens the chooser; the connection choice opens the dialog; the tool choice shows the Published tool versions. Edit and Remove change the working copy only.
+ * 6. Replace opens the dialog pre-filled from the tool's connection (and its action when the list has one of that key). Saving it hands the connection and the tool to the page in one call; nothing is saved or published here.
  */
-export function CapabilitiesTab({ capabilities, onChange, readOnly, agentProjectId, tools, onReplaceTool, serverErrors }: CapabilitiesTabProps) {
+export function CapabilitiesTab({ capabilities, onChange, readOnly, agentProjectId, tools, addableTools, onAddTool, onRemoveTool, onReplaceTool, serverErrors }: CapabilitiesTabProps) {
   const data = useCapabilityData();
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [chooser, setChooser] = useState<'closed' | 'choose' | 'tool'>('closed');
   const types = data.types.status === 'ready' ? data.types.data : [];
   const connections = data.connections.items;
   const reasons = useMemo(() => secondPersonReasons(capabilities, types), [capabilities, types]);
   const sentence = secondPersonSentence(reasons);
-  const canAddAny = types.some((t) => t.isAvailable && !capabilities.some((c) => c.capabilityKey === t.key));
-  const connectionName = (c: AgentCapability): string => {
+  const canAddConnection = types.some((t) => t.isAvailable && !capabilities.some((c) => c.capabilityKey === t.key));
+  const connectionName = (c: AgentCapability): string | null => {
     const type = types.find((t) => t.key === c.capabilityKey);
-    if (type && !type.requiresConnection) return 'No connection';
-    if (!c.connectionId) return 'No connection chosen';
+    if (type && !type.requiresConnection) return null;
+    if (!c.connectionId) return 'no connection chosen';
     const found = connections.find((x) => x.connectionId.toLowerCase() === c.connectionId?.toLowerCase());
-    return found?.name ?? (data.connections.readable ? 'A connection that is no longer available' : 'A connection you cannot see');
+    return found?.name ?? (data.connections.readable ? 'a connection that is no longer available' : 'a connection you cannot see');
   };
 
   /** Replaces the declaration at an index. */
@@ -126,54 +144,70 @@ export function CapabilitiesTab({ capabilities, onChange, readOnly, agentProject
   const dialogMode: AddCapabilityMode | null = dialog ? dialog.mode : null;
   const dialogInitial = dialog?.mode === 'edit' ? capabilities[dialog.index] : dialog?.mode === 'replace' ? dialog.initial : undefined;
   const dialogRefusals = editing !== null ? refusalsFor(serverErrors, editing) : undefined;
+  const typesReady = data.types.status === 'ready';
+  const empty = capabilities.length === 0 && tools.length === 0;
 
   return (
     <>
       <Section
-        title="Capabilities"
-        description="What this agent may use, on one fixed connection each. You choose the connection and the actions here; the agent cannot pick another."
+        title="Tools"
+        description="Everything this agent may use. A connection is used on one fixed connection, chosen here; the agent cannot pick another. A single tool is pinned at the version shown."
         headingLevel={2}
         actions={
-          !readOnly && data.types.status === 'ready' ? (
-            <Button variant="primary" size="sm" disabled={!canAddAny} onClick={() => setDialog({ mode: 'add' })} title={canAddAny ? undefined : 'Every available capability is already added'}>
-              Add capability
+          !readOnly ? (
+            <Button variant="primary" size="sm" onClick={() => setChooser('choose')}>
+              Add
             </Button>
           ) : undefined
         }
       >
-        <HubLoadNotice loading={data.types.status === 'loading'} error={data.types.status === 'error' ? data.types.error : null} noun="the capability list" onRetry={data.reloadTypes} />
-        {data.types.status === 'ready' && capabilities.length === 0 && <p className="text-sm text-ink-soft">No capabilities yet. This agent can only use its tools.</p>}
-        {data.types.status === 'ready' && capabilities.length > 0 && (
-          <div className="overflow-x-auto rounded-md border border-line bg-surface">
-            <table className="data-table" data-testid="capabilities-table">
-              <caption className="sr-only">Capabilities this version may use</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Capability</th>
-                  <th scope="col">Connection</th>
-                  <th scope="col">Actions</th>
-                  <th scope="col">
-                    <span className="sr-only">Change</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {capabilities.map((cap, index) => (
-                  <CapabilityRows
-                    key={cap.capabilityKey}
-                    cap={cap}
-                    type={types.find((t) => t.key === cap.capabilityKey)}
-                    connection={connectionName(cap)}
-                    readOnly={readOnly}
-                    errors={refusalsFor(serverErrors, index)}
-                    onEdit={() => setDialog({ mode: 'edit', index })}
-                    onRemove={() => onChange(capabilities.filter((_, i) => i !== index))}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <HubLoadNotice loading={data.types.status === 'loading'} error={data.types.status === 'error' ? data.types.error : null} noun="the list of connection types" onRetry={data.reloadTypes} />
+        {empty && typesReady && <p className="text-sm text-ink-soft">Nothing yet. The agent can only reply with text.</p>}
+        {(capabilities.length > 0 && typesReady) || tools.length > 0 ? (
+          <ul className="flex flex-col gap-1" data-testid="tools-list">
+            {typesReady &&
+              capabilities.map((cap, index) => (
+                <CapabilityRow
+                  key={`cap-${cap.capabilityKey}`}
+                  cap={cap}
+                  type={types.find((t) => t.key === cap.capabilityKey)}
+                  connection={connectionName(cap)}
+                  readOnly={readOnly}
+                  errors={refusalsFor(serverErrors, index)}
+                  onEdit={() => setDialog({ mode: 'edit', index })}
+                  onRemove={() => onChange(capabilities.filter((_, i) => i !== index))}
+                />
+              ))}
+            {tools.map((tool) => {
+              const older = typesReady ? olderStyleOf(tool, types, connections) : null;
+              return (
+                <li key={`tool-${tool.versionId}`} data-testid={`tool-row-${tool.versionId}`} className="flex flex-wrap items-center gap-2 rounded-sm border border-line bg-surface px-2 py-1 text-sm">
+                  <span>
+                    <span className="font-semibold text-ink">{tool.label}</span>
+                    <span className="text-ink-soft">{' · single tool'}</span>
+                    {(tool.notices ?? []).map((n) => (
+                      <span key={n} className="ml-2 text-xs text-warning">
+                        {n}
+                      </span>
+                    ))}
+                  </span>
+                  {!readOnly && (
+                    <span className="ml-auto whitespace-nowrap">
+                      {older && (
+                        <Button variant="ghost" size="sm" aria-label={`Replace ${tool.label}`} title="Use the connection directly instead of this single tool" onClick={() => startReplace(tool)}>
+                          Replace
+                        </Button>
+                      )}
+                      <Button variant="danger-text" size="sm" aria-label={`Remove ${tool.label}`} onClick={() => onRemoveTool(tool.versionId)}>
+                        Remove
+                      </Button>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
         {sentence && (
           <Alert tone="warning">
             <span data-testid="second-person-notice">
@@ -183,30 +217,26 @@ export function CapabilitiesTab({ capabilities, onChange, readOnly, agentProject
         )}
       </Section>
 
-      <Section title="Tools" description="The tools pinned to this version. Add or remove them on the Tools tab." headingLevel={2}>
-        {tools.length === 0 ? (
-          <p className="text-sm text-ink-soft">No tools on this version.</p>
-        ) : (
-          <ul className="flex flex-col gap-2" data-testid="capability-tools">
-            {tools.map((tool) => {
-              const older = data.types.status === 'ready' ? olderStyleOf(tool, types, connections) : null;
-              return (
-                <li key={tool.versionId} className="flex flex-wrap items-center gap-3 text-sm">
-                  <span className="font-semibold text-ink">{tool.label}</span>
-                  {older && <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink-soft">Older style</span>}
-                  {older && !readOnly && (
-                    <Button variant="ghost" size="sm" className="ml-auto" aria-label={`Replace ${tool.label} with a capability`} onClick={() => startReplace(tool)}>
-                      Replace with a capability
-                    </Button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Section>
+      {chooser !== 'closed' && (
+        <AddChooser
+          step={chooser}
+          canAddConnection={typesReady && canAddConnection}
+          connectionHint={!typesReady ? 'The list of connection types is not available.' : canAddConnection ? 'Browser, SQL or Calculate. You choose the connection and what the agent may do.' : 'Every connection type available is already added.'}
+          addableTools={addableTools}
+          onConnection={() => {
+            setChooser('closed');
+            setDialog({ mode: 'add' });
+          }}
+          onToolStep={() => setChooser('tool')}
+          onPickTool={(id) => {
+            onAddTool(id);
+            setChooser('closed');
+          }}
+          onClose={() => setChooser('closed')}
+        />
+      )}
 
-      {dialog && dialogMode && data.types.status === 'ready' && (
+      {dialog && dialogMode && typesReady && (
         <AddCapabilityDialog
           mode={dialogMode}
           types={types}
@@ -226,71 +256,110 @@ export function CapabilitiesTab({ capabilities, onChange, readOnly, agentProject
 }
 
 /**
- * One capability's table row, plus a row under it for any refusals.
- * @param props The declaration, its type from the list (undefined when the list does not know it), the connection's name, and the row's callbacks and refusals.
- * @returns One or two table rows.
+ * The Add chooser: what should this agent use, a connection or a REST API tool.
+ * @param props The step, what each choice allows, the addable tool versions and the callbacks.
+ * @returns A dialog (focus moves in and returns on close) with two choices, or the Published tool picker.
  */
-function CapabilityRows({ cap, type, connection, readOnly, errors, onEdit, onRemove }: { cap: AgentCapability; type: CapabilityType | undefined; connection: string; readOnly: boolean; errors: Record<CapabilityField, string[]>; onEdit(): void; onRemove(): void }) {
+function AddChooser({ step, canAddConnection, connectionHint, addableTools, onConnection, onToolStep, onPickTool, onClose }: { step: 'choose' | 'tool'; canAddConnection: boolean; connectionHint: string; addableTools: readonly AddableTool[]; onConnection(): void; onToolStep(): void; onPickTool(versionId: string): void; onClose(): void }) {
+  return (
+    <Dialog title="What should this agent use?" onClose={onClose} widthClass="max-w-md">
+      {step === 'choose' ? (
+        <div className="flex flex-col gap-3">
+          <button type="button" className="rounded-md border border-line bg-surface p-3 text-left hover:bg-surface-2 disabled:opacity-60" disabled={!canAddConnection} onClick={onConnection}>
+            <span className="block font-semibold text-ink">A connection</span>
+            <span className="block text-sm text-ink-soft">{connectionHint}</span>
+          </button>
+          <button type="button" className="rounded-md border border-line bg-surface p-3 text-left hover:bg-surface-2" onClick={onToolStep}>
+            <span className="block font-semibold text-ink">A REST API tool</span>
+            <span className="block text-sm text-ink-soft">A single tool pinned at a Published version.</span>
+          </button>
+        </div>
+      ) : (
+        <div className="max-w-md">
+          <label className="field-label" htmlFor="agent-add-tool">
+            Add a tool
+          </label>
+          <select
+            id="agent-add-tool"
+            className="field-input"
+            value=""
+            onChange={(e) => {
+              if (e.target.value) onPickTool(e.target.value);
+            }}
+          >
+            <option value="">{addableTools.length === 0 ? 'No more Published tools to add' : 'Choose a Published tool version'}</option>
+            {addableTools.map((t) => (
+              <option key={t.versionId} value={t.versionId}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+          <p className="field-hint">Only Published versions of tools that are not archived are offered.</p>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+/**
+ * One connection's row in the list, plus any refusals under it.
+ * @param props The declaration, its type from the list (undefined when the list does not know it), the connection's name (null when it needs none), and the row's callbacks and refusals.
+ * @returns One list item.
+ */
+function CapabilityRow({ cap, type, connection, readOnly, errors, onEdit, onRemove }: { cap: AgentCapability; type: CapabilityType | undefined; connection: string | null; readOnly: boolean; errors: Record<CapabilityField, string[]>; onEdit(): void; onRemove(): void }) {
   const Icon = engineIcon(type?.engine);
-  const name = type?.name ?? 'Unknown capability';
+  const name = type?.name ?? 'Unknown connection type';
   const unavailable = type === undefined || !type.isAvailable;
   const muted = unavailable ? 'text-ink-muted' : '';
   const reads = cap.allowedOperations.filter((k) => !isWriteOperation(findOperation(type, k)));
   const writes = cap.allowedOperations.filter((k) => isWriteOperation(findOperation(type, k)));
-  const label = (key: string) => {
+  const label = (key: string, write: boolean) => {
     const op = findOperation(type, key);
-    return `${op?.name ?? key}${op && !op.isEnabled ? ' (turned off)' : ''}`;
+    return `${op?.name ?? key}${op && !op.isEnabled ? ' (turned off)' : ''}${write ? ' (changes data)' : ''}`;
   };
   const problems = (Object.keys(errors) as CapabilityField[]).filter((f) => errors[f].length > 0);
   return (
-    <>
-      <tr data-testid={`capability-row-${cap.capabilityKey}`} data-unavailable={unavailable ? 'true' : undefined}>
-        <td className={`font-semibold ${muted}`}>
-          <span className="inline-flex items-center gap-2">
+    <li data-testid={`capability-row-${cap.capabilityKey}`} data-unavailable={unavailable ? 'true' : undefined} className="rounded-sm border border-line bg-surface px-2 py-1 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={muted}>
+          <span className="inline-flex items-center gap-2 align-middle">
             <Icon size={16} />
-            {name}
+            <span className="font-semibold">{name}</span>
           </span>
-          {unavailable && (
-            <span className="block text-xs font-normal text-ink-soft" data-testid="unavailable-reason">
-              {type === undefined ? 'The platform does not offer this capability.' : 'Not available on this platform yet, so it cannot be published.'}
-            </span>
-          )}
-        </td>
-        <td className={muted}>{connection}</td>
-        <td className={muted}>
-          {reads.map((k) => label(k)).join(', ')}
-          {reads.length > 0 && writes.length > 0 && ' · '}
+          {connection ? ` on ${connection}` : ''}
+          {' · '}
+          {reads.map((k) => label(k, false)).join(', ')}
+          {reads.length > 0 && writes.length > 0 && ', '}
           {writes.length > 0 && (
             <strong className="text-warning" data-testid="write-actions">
-              {writes.map((k) => label(k)).join(', ')}
+              {writes.map((k) => label(k, true)).join(', ')}
             </strong>
           )}
           {cap.secureTextAssetName ? ` · Sign in with "${cap.secureTextAssetName}"` : ''}
-        </td>
-        <td className="text-right whitespace-nowrap">
-          {!readOnly && (
-            <>
-              {type?.requiresConnection === true && type.isAvailable && (
-                <Button variant="ghost" size="sm" aria-label={`Edit ${name}`} onClick={onEdit}>
-                  Edit
-                </Button>
-              )}
-              <Button variant="danger-text" size="sm" aria-label={`Remove ${name}`} onClick={onRemove}>
-                Remove
+        </span>
+        {!readOnly && (
+          <span className="ml-auto whitespace-nowrap">
+            {type?.requiresConnection === true && type.isAvailable && (
+              <Button variant="ghost" size="sm" aria-label={`Edit ${name}`} onClick={onEdit}>
+                Edit
               </Button>
-            </>
-          )}
-        </td>
-      </tr>
-      {problems.length > 0 && (
-        <tr>
-          <td colSpan={4} className="bg-danger-tint">
-            <ul role="alert" className="list-disc pl-5 text-sm text-danger" data-testid={`capability-errors-${cap.capabilityKey}`}>
-              {problems.flatMap((f) => errors[f].map((m) => <li key={`${f}-${m}`}>{`${FIELD_LABELS[f]}: ${m}`}</li>))}
-            </ul>
-          </td>
-        </tr>
+            )}
+            <Button variant="danger-text" size="sm" aria-label={`Remove ${name}`} onClick={onRemove}>
+              Remove
+            </Button>
+          </span>
+        )}
+      </div>
+      {unavailable && (
+        <p className="text-xs text-ink-soft" data-testid="unavailable-reason">
+          {type === undefined ? 'The platform does not offer this connection type.' : 'Not available on this platform yet, so it cannot be published.'}
+        </p>
       )}
-    </>
+      {problems.length > 0 && (
+        <ul role="alert" className="mt-1 list-disc bg-danger-tint pl-5 text-sm text-danger" data-testid={`capability-errors-${cap.capabilityKey}`}>
+          {problems.flatMap((f) => errors[f].map((m) => <li key={`${f}-${m}`}>{`${FIELD_LABELS[f]}: ${m}`}</li>))}
+        </ul>
+      )}
+    </li>
   );
 }

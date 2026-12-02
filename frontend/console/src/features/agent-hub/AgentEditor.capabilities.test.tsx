@@ -1,9 +1,9 @@
 /**
  * File: AgentEditor.capabilities.test.tsx
- * Added 2026-12-02 (build-capabilities-17d). Tests the agent page's Capabilities and tools tab end to end with the client interfaces faked:
+ * Added 2026-12-02 (build-capabilities-17d). Tests the agent page's single Tools tab (connections and single tools in one list) end to end with the client interfaces faked:
  * the declared capabilities travel with every Save draft (the server REPLACES a draft's declarations on save, so leaving them out would clear them),
  * removing the last one sends an empty list, an agent that never had any sends none (unchanged behaviour), a refused capability opens the tab with
- * the problem under its row, and "Replace with a capability" changes only the draft in the page: the tool comes off and the capability goes in only
+ * the problem under its row, and Replace changes only the draft in the page: the tool comes off and the capability goes in only
  * when the person saves the draft, and nothing is ever published.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -36,14 +36,19 @@ function mount(agentClient: ReturnType<typeof fakeAgentClient>, toolClient = fak
 }
 
 describe('AgentEditor: capabilities tab', () => {
-  it('has a Capabilities and tools tab with a count, and shows the declared capabilities from the version', async () => {
+  it('has ONE Tools tab whose count is connections plus single tools, and shows the declared connections from the version', async () => {
     mount(clientWith([declared(), declared({ capabilityKey: 'maths', connectionId: null, allowedOperations: ['evaluate'] })]));
     await screen.findByRole('heading', { name: 'Triage agent' });
-    expect(screen.getByRole('tab', { name: /^Capabilities and tools/ })).toHaveTextContent('2');
-    openTab('Capabilities and tools');
-    const table = await screen.findByTestId('capabilities-table');
-    expect(within(table).getByText('Browser')).toBeInTheDocument();
-    expect(within(table).getByText('Calculate')).toBeInTheDocument();
+    // Two declared connections plus the one pinned single tool (lookup_order v1).
+    expect(screen.getByRole('tab', { name: /^Tools/ })).toHaveTextContent('3');
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Basics', 'Instructions', 'Input and output', 'Tools3', 'Limits', 'Advanced']);
+    expect(screen.queryByRole('tab', { name: /Capabilities/ })).not.toBeInTheDocument();
+    openTab('Tools');
+    const list = await screen.findByTestId('tools-list');
+    expect(within(list).getByText('Browser')).toBeInTheDocument();
+    expect(within(list).getByText('Calculate')).toBeInTheDocument();
+    expect(within(list).getByText(/lookup_order v1/)).toBeInTheDocument();
+    expect(list).toHaveTextContent('single tool');
   });
 
   it('sends the declared capabilities with every save, even when only the instructions changed (a save without them would clear them)', async () => {
@@ -65,7 +70,7 @@ describe('AgentEditor: capabilities tab', () => {
   it('sends an empty list when the last capability is removed, so the server clears it', async () => {
     const { agentClient } = mount(clientWith([declared()]));
     await screen.findByRole('heading', { name: 'Triage agent' });
-    openTab('Capabilities and tools');
+    openTab('Tools');
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Browser' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(agentClient.saveAgentDraft).toHaveBeenCalledTimes(1));
@@ -83,23 +88,24 @@ describe('AgentEditor: capabilities tab', () => {
   it('adds a capability on the tab and saves it with the draft', async () => {
     const { agentClient } = mount(clientWith(undefined));
     await screen.findByRole('heading', { name: 'Triage agent' });
-    openTab('Capabilities and tools');
-    fireEvent.click(await screen.findByRole('button', { name: 'Add capability' }));
+    openTab('Tools');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    fireEvent.click(await screen.findByRole('button', { name: /A connection/ }));
     fireEvent.change(await screen.findByLabelText(/^Connection/), { target: { value: CONN_BROWSER } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a capability' })).getByRole('button', { name: 'Add' }));
     expect(agentClient.saveAgentDraft).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(agentClient.saveAgentDraft).toHaveBeenCalledTimes(1));
     expect(agentClient.saveAgentDraft.mock.calls[0][1].capabilities).toEqual([{ capabilityKey: 'webby', connectionId: CONN_BROWSER, allowedOperations: ['navigate', 'read_text'], secureTextAssetName: null }]);
   });
 
-  it('opens the tab and lists the problem under its row when the server refuses a capability', async () => {
+  it('opens the Tools tab and lists the problem under its row when the server refuses a connection', async () => {
     const refused = new ApiError('The request is invalid.', 400, 'validation', 'CAPABILITY_CONNECTION_INACTIVE');
     refused.errors = [{ code: 'CAPABILITY_CONNECTION_INACTIVE', path: 'capabilities[0].connectionId', message: 'server words' }];
     const { agentClient } = mount(clientWith([declared()], { saveAgentDraft: vi.fn().mockRejectedValue(refused) }));
     fireEvent.change(await screen.findByLabelText('Instructions'), { target: { value: 'Changed.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
-    expect(await screen.findByText(/A capability was not accepted, so nothing was saved/)).toBeInTheDocument();
+    expect(await screen.findByText(/A connection was not accepted, so nothing was saved/)).toBeInTheDocument();
     expect(await screen.findByTestId('capability-errors-webby')).toHaveTextContent('Connection: That connection is archived or not approved yet');
     expect(agentClient.saveAgentDraft).toHaveBeenCalledTimes(1);
   });
@@ -107,9 +113,9 @@ describe('AgentEditor: capabilities tab', () => {
   it('is read-only without agents.manage', async () => {
     mount(clientWith([declared()]), fakeToolClient(), [PERMISSIONS.agentsView]);
     await screen.findByRole('heading', { name: 'Triage agent' });
-    openTab('Capabilities and tools');
-    await screen.findByTestId('capabilities-table');
-    expect(screen.queryByRole('button', { name: 'Add capability' })).not.toBeInTheDocument();
+    openTab('Tools');
+    await screen.findByTestId('tools-list');
+    expect(screen.queryByRole('button', { name: 'Add' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove Browser' })).not.toBeInTheDocument();
   });
 });
@@ -121,13 +127,13 @@ describe('AgentEditor: Replace with a capability changes the draft only', () => 
   it('keeps the tool and saves nothing until Save draft, never publishes, and removes the tool on save', async () => {
     const { agentClient } = mount(clientWith(undefined), sqlToolClient(), [...PUBLISHER]);
     await screen.findByRole('heading', { name: 'Triage agent' });
-    openTab('Capabilities and tools');
-    fireEvent.click(await screen.findByRole('button', { name: /^Replace lookup_order v1 with a capability/ }));
+    openTab('Tools');
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace lookup_order v1' }));
     const dialog = await screen.findByRole('dialog', { name: 'Replace with a capability' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Replace' }));
 
     // The working copy changed: capability in, tool out. Nothing was sent anywhere.
-    expect(await screen.findByTestId('capabilities-table')).toHaveTextContent('DemoLab ERP');
+    expect(await screen.findByTestId('tools-list')).toHaveTextContent('DemoLab ERP');
     expect(screen.queryByRole('button', { name: /^Replace lookup_order/ })).not.toBeInTheDocument();
     expect(agentClient.saveAgentDraft).not.toHaveBeenCalled();
     expect(agentClient.publishAgentVersion).not.toHaveBeenCalled();
@@ -145,8 +151,8 @@ describe('AgentEditor: Replace with a capability changes the draft only', () => 
   it('puts nothing in the draft when the dialog is cancelled', async () => {
     const { agentClient } = mount(clientWith(undefined), sqlToolClient());
     await screen.findByRole('heading', { name: 'Triage agent' });
-    openTab('Capabilities and tools');
-    fireEvent.click(await screen.findByRole('button', { name: /^Replace lookup_order v1 with a capability/ }));
+    openTab('Tools');
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace lookup_order v1' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
     expect(agentClient.saveAgentDraft).not.toHaveBeenCalled();

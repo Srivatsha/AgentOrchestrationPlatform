@@ -37,9 +37,9 @@
  * Updated 2026-11-25 (build-starter-agents phase 2, revision 2): a publish refused with TOOLS_NOT_PUBLISHED or TOOLS_NOT_IN_DRAFT shows the server's
  * message and each named tool as a link to the tool. When the agent detail lists intended tools (from a template) that are now Published but not in
  * the draft, the draft's tool selection is pre-filled with them (once, after the pinned tools' names are known) and a note says to save to keep them.
- * Updated 2026-12-02 (build-capabilities-17d): a "Capabilities and tools" tab (CapabilitiesTab) edits the version's declared capabilities in the working copy;
+ * Updated 2026-12-02 (build-capabilities-17d): the one "Tools" tab (CapabilitiesTab: connections and single tools in one list, one Add button) edits the version's declared capabilities in the working copy;
  * Save draft sends them with the draft (the server REPLACES a draft's declarations on every save, so they are always sent when there are any or there were any),
- * a refused capability is shown on that tab beside its row and field, and "Replace with a capability" swaps an older style tool for a capability in the draft only.
+ * a refused capability is shown on that tab beside its row and field, and "Replace" swaps an older style tool for a capability in the draft only.
  */
 import { Link, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -356,7 +356,9 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
   const onUsageCount = useCallback((count: number, truncated: boolean) => setUsage({ count, truncated }), []);
   const [action, setAction] = useState<'save' | 'publish' | 'archive' | null>(null);
   const busy = action !== null;
-  const [tab, setTab] = useState('basics');
+  const [tab, setTabRaw] = useState('basics');
+  /** Selects a tab. The old `capabilities` tab id (a link or test written before the two tabs became one) lands on the single Tools tab. */
+  const setTab = (id: string) => setTabRaw(id === 'capabilities' ? 'tools' : id);
   const [waitingForOther, setWaitingForOther] = useState(false);
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
@@ -496,10 +498,10 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
             setTab('io');
             errors.push(`A schema was not accepted, so nothing was saved. See the problems under the schema editors.${split.other.length > 0 ? ` ${split.other.map((o) => o.message).join(' ')}` : ''}`);
           } else if (e instanceof ApiError && e.errors.some((x) => x.path.startsWith('capabilities['))) {
-            // A capability was refused: nothing was saved. Show each problem beside its row and field on the Capabilities and tools tab.
+            // A connection was refused: nothing was saved. Show each problem beside its row and field on the Tools tab.
             setCapabilityErrors(e.errors.filter((x) => x.path.startsWith('capabilities[')));
-            setTab('capabilities');
-            errors.push('A capability was not accepted, so nothing was saved. See the problems on the Capabilities and tools tab.');
+            setTab('tools');
+            errors.push('A connection was not accepted, so nothing was saved. See the problems on the Tools tab.');
           } else {
             const failed = describeCatalogFailure(e, 'save this draft');
             errors.push(failed.message);
@@ -575,8 +577,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
     { id: 'basics', label: 'Basics' },
     { id: 'instructions', label: 'Instructions' },
     { id: 'io', label: 'Input and output' },
-    { id: 'tools', label: 'Tools', count: form.toolVersionIds.length },
-    { id: 'capabilities', label: 'Capabilities and tools', count: form.capabilities.length || undefined },
+    { id: 'tools', label: 'Tools', count: form.capabilities.length + form.toolVersionIds.length },
     { id: 'limits', label: 'Limits' },
     { id: 'advanced', label: 'Advanced' },
   ];
@@ -801,72 +802,26 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
         {panel(
           'tools',
           'Tools',
-          <Section title="Tools" description="The tools this agent may call. Each is pinned at the version shown." headingLevel={2}>
-            <fieldset className="flex flex-col gap-2" disabled={readOnly}>
-              <legend className="field-label">Tools this agent may call</legend>
-              {form.toolVersionIds.length === 0 ? (
-                <p className="text-sm text-ink-soft">No tools. The agent can only reply with text.</p>
-              ) : (
-                <ul className="flex flex-col gap-1">
-                  {form.toolVersionIds.map((id) => {
-                    const tv = toolNames.get(id.toLowerCase());
-                    return (
-                      <li key={id} className="flex items-center justify-between gap-2 rounded-sm border border-line bg-surface px-2 py-1 text-sm">
-                        <span>
-                          {toolLabel(id)}
-                          {tv && tv.status !== 'Published' && <span className="ml-2 text-xs text-warning">not Published</span>}
-                          {tv?.isArchived && <span className="ml-2 text-xs text-warning">this tool is archived: publishing is refused</span>}
-                        </span>
-                        {!readOnly && (
-                          <Button size="sm" variant="danger-text" aria-label={`Remove ${toolLabel(id)}`} onClick={() => set('toolVersionIds', form.toolVersionIds.filter((x) => x !== id))}>
-                            Remove
-                          </Button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {!readOnly && (
-                <div className="max-w-md">
-                  <label className="field-label" htmlFor="agent-add-tool">
-                    Add a tool
-                  </label>
-                  <select
-                    id="agent-add-tool"
-                    className="field-input"
-                    value=""
-                    onChange={(e) => {
-                      if (e.target.value) set('toolVersionIds', [...form.toolVersionIds, e.target.value]);
-                    }}
-                  >
-                    <option value="">{addable.length === 0 ? 'No more Published tools to add' : 'Choose a Published tool version'}</option>
-                    {addable.map((t) => (
-                      <option key={t.versionId} value={t.versionId}>{`${t.name} v${t.versionNumber}`}</option>
-                    ))}
-                  </select>
-                  <p className="field-hint">Only Published versions of tools that are not archived are offered.</p>
-                </div>
-              )}
-            </fieldset>
-          </Section>,
-        )}
-        {panel(
-          'capabilities',
-          'Capabilities and tools',
-          tab !== 'capabilities' ? null : (
+          tab !== 'tools' ? null : (
             <CapabilitiesTab
               capabilities={form.capabilities}
               readOnly={readOnly}
               agentProjectId={agent.projectId}
-              tools={form.toolVersionIds.map((id) => ({ versionId: id, label: toolLabel(id), definition: toolNames.get(id.toLowerCase()) }))}
+              tools={form.toolVersionIds.map((id) => {
+                const tv = toolNames.get(id.toLowerCase());
+                const notices = [tv && tv.status !== 'Published' ? 'not Published' : null, tv?.isArchived ? 'this tool is archived: publishing is refused' : null].filter((n): n is string => n !== null);
+                return { versionId: id, label: toolLabel(id), definition: tv, notices };
+              })}
+              addableTools={addable.map((t) => ({ versionId: t.versionId, label: `${t.name} v${t.versionNumber}` }))}
               serverErrors={capabilityErrors}
               onChange={(next) => {
                 setCapabilityErrors([]);
                 set('capabilities', next);
               }}
+              onAddTool={(versionId) => set('toolVersionIds', [...form.toolVersionIds, versionId])}
+              onRemoveTool={(versionId) => set('toolVersionIds', form.toolVersionIds.filter((x) => x !== versionId))}
               onReplaceTool={(toolVersionId, capability) => {
-                // Draft only: the capability goes in and the tool comes off the working copy. Saving the draft keeps both changes; nothing is published.
+                // Draft only: the connection goes in and the tool comes off the working copy. Saving the draft keeps both changes; nothing is published.
                 setCapabilityErrors([]);
                 setForm((f) => ({ ...f, capabilities: [...f.capabilities, capability], toolVersionIds: f.toolVersionIds.filter((x) => x !== toolVersionId) }));
               }}

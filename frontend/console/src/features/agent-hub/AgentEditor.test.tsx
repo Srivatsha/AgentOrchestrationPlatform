@@ -129,9 +129,11 @@ describe('AgentEditor: save and validate', () => {
       listTools: vi.fn().mockResolvedValue([TOOL_SUMMARY, { ...TOOL_SUMMARY, toolId: 't9', name: 'send_mail', latestPublishedVersionId: TOOL_V2, latestPublishedVersionNumber: 4 }, { ...TOOL_SUMMARY, toolId: 't8', name: 'never_published', latestPublishedVersionId: null, latestPublishedVersionNumber: null }]),
     });
     const { agentClient } = mount(AUTHOR, fakeAgentClient(), tools);
-    await screen.findByText('lookup_order v1');
+    await screen.findByRole('heading', { name: 'Triage agent' });
     openTab('Tools');
-    const select = screen.getByLabelText('Add a tool');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    fireEvent.click(await screen.findByRole('button', { name: /A REST API tool/ }));
+    const select = await screen.findByLabelText('Add a tool');
     const names = within(select).getAllByRole('option').map((o) => o.textContent);
     expect(names).toContain('send_mail v4');
     expect(names).not.toContain('never_published v1');
@@ -241,7 +243,7 @@ describe('AgentEditor: tenant maximum for the caps', () => {
   it('a non-administrator never calls the settings route and sees no tenant maximum', async () => {
     const { agentClient } = mount(PUBLISHER);
     await screen.findByRole('heading', { name: 'Triage agent' });
-    await screen.findByText('lookup_order v1');
+    await screen.findByTestId('status-chip');
     expect(agentClient.getToolCallSettings).not.toHaveBeenCalled();
     expect(screen.queryByTestId('tenant-max-response')).not.toBeInTheDocument();
   });
