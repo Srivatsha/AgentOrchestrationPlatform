@@ -17,6 +17,9 @@
 // GET /api/v1/agents/{agentId}/usage (build-library-console) is a read needing agents.view: the workflow versions that pin
 // the agent, with workflows in projects the caller cannot reach silently omitted, and a truncated flag when the reader's cap was reached.
 // List and read withhold the project NAME of an agent whose project the caller cannot reach (security review, build-library-console).
+// build-capabilities-17a: the draft body and the version reads carry "capabilities" ([{ capabilityKey, connectionId, allowedOperations[], secureTextAssetName? }]). Every draft save (with or without
+// capabilities), and the read or publish of a version that has them, need the caller to reach the agent's project (otherwise the same 404); the detail read hides them from a caller who cannot.
+// The save audit records only a count and a needs-a-second-person flag. A declared write operation or secure text makes the author unable to publish (409 MAKER_CHECKER).
 // The tenant, owner and author are never request fields. A missing record and another tenant's record
 // return the identical 404. Running an agent is build-agent-invoke, not here.
 
@@ -25,6 +28,7 @@ using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using System.Security.Claims;
 using AgentPlatform.AgentCatalog.Application.Models;
+using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.WebApiGateway.Api.Contracts;
@@ -51,6 +55,7 @@ public sealed class AgentsController : CatalogControllerBase
     private readonly AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy _access;
     private readonly IAgentUsageReader _usage;
     private readonly CallerProjectAccess _projectAccess;
+    private readonly ICapabilityDeclarationService _capabilities;
     private readonly AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader _projectReader;
 
     /// <summary>Creates the controller.</summary>
@@ -62,6 +67,7 @@ public sealed class AgentsController : CatalogControllerBase
     /// <param name="access">Answers whether the caller is a tenant administrator (the settings routes' extra rule).</param>
     /// <param name="usage">Finds the workflow versions that pin an agent version (the "where used" read).</param>
     /// <param name="projectAccess">The caller's project access, used to omit workflows in projects the caller cannot reach.</param>
+    /// <param name="capabilities">Decides, from the capability list in the database, whether a declaration needs a second person to publish (for the audit record).</param>
     /// <param name="projectReader">Resolves the project name shown beside each workflow in the usage list (required: a missing reader must fail at startup, not silently drop project names).</param>
     public AgentsController(
         IAgentCatalogReader reader,
@@ -72,8 +78,10 @@ public sealed class AgentsController : CatalogControllerBase
         AgentPlatform.ProjectsService.Application.Interfaces.IProjectAccessPolicy access,
         IAgentUsageReader usage,
         CallerProjectAccess projectAccess,
+        ICapabilityDeclarationService capabilities,
         AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader projectReader)
     {
+        _capabilities = capabilities;
         _projectReader = projectReader ?? throw new ArgumentNullException(nameof(projectReader));
         _usage = usage;
         _projectAccess = projectAccess;
@@ -120,7 +128,18 @@ public sealed class AgentsController : CatalogControllerBase
     public Task<IActionResult> Get(Guid agentId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
         var detail = await _reader.GetAgentAsync(_tenant.Current.Value, agentId, cancellationToken).ConfigureAwait(false);
-        return detail is null ? NotFoundProblem() : Ok(detail with { Agent = await MaskProjectNameAsync(detail.Agent, cancellationToken).ConfigureAwait(false) });
+        if (detail is null)
+        {
+            return NotFoundProblem();
+        }
+
+        // build-capabilities-17a: declared capabilities name connections, so a caller who cannot reach the agent's project sees the versions without them.
+        if (!await _projectAccess.CanAccessAsync(detail.Agent.ProjectId, cancellationToken).ConfigureAwait(false))
+        {
+            detail = detail with { Versions = detail.Versions.Select(v => v with { Capabilities = Array.Empty<CapabilityDeclaration>() }).ToArray() };
+        }
+
+        return Ok(detail with { Agent = await MaskProjectNameAsync(detail.Agent, cancellationToken).ConfigureAwait(false) });
     });
 
     /// <summary>Hides the project NAME of an agent whose project the caller cannot reach (security review, build-library-console).</summary>
@@ -199,7 +218,8 @@ public sealed class AgentsController : CatalogControllerBase
     public Task<IActionResult> GetVersion(Guid agentVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
         var version = await _reader.GetVersionAsync(_tenant.Current.Value, agentVersionId, cancellationToken).ConfigureAwait(false);
-        if (version is null)
+        // A version that declares capabilities is read only by a caller who can reach the agent's project; otherwise the same 404 as a missing version.
+        if (version is null || (version.Capabilities is { Count: > 0 } && !await _projectAccess.CanAccessAsync(version.ProjectId, cancellationToken).ConfigureAwait(false)))
         {
             return NotFoundProblem();
         }
@@ -230,13 +250,29 @@ public sealed class AgentsController : CatalogControllerBase
     [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
     public Task<IActionResult> SaveDraft(Guid agentId, [FromBody] SaveAgentDraftHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
     {
+        var declarations = (request.Capabilities ?? Array.Empty<CapabilityDeclarationHttpDto>())
+            .Select(c => c is null
+                ? new CapabilityDeclaration(string.Empty, null, Array.Empty<string>())
+                : new CapabilityDeclaration(c.CapabilityKey ?? string.Empty, c.ConnectionId, c.AllowedOperations ?? Array.Empty<string>(), c.SecureTextAssetName))
+            .ToArray();
+        // Saving a draft needs the agent's project, like renaming does, whether or not it declares capabilities (a save with none replaces, and so clears, earlier declarations):
+        // a missing agent, another tenant's and one in a project the caller cannot reach are the same 404.
+        var existing = await _reader.GetAgentAsync(_tenant.Current.Value, agentId, cancellationToken).ConfigureAwait(false);
+        if (existing is null || !await _projectAccess.CanAccessAsync(existing.Agent.ProjectId, cancellationToken).ConfigureAwait(false))
+        {
+            return NotFoundProblem();
+        }
+
+        HttpContext.AuditFacts().Set("capabilityCount", declarations.Length)
+            .Set("capabilitiesNeedChecker", await _capabilities.RequiresCheckerAsync(declarations, cancellationToken).ConfigureAwait(false));
         var agentVersionId = await _writer.SaveDraftVersionAsync(
             agentId,
             new AgentDraft(
                 request.SystemInstructions ?? string.Empty, request.ModelAlias, request.MaxIterations, request.MaxContextTokens,
                 request.ToolVersionIds ?? Array.Empty<Guid>(),
                 request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode,
-                request.InputSchemaJson, request.OutputSchemaJson, request.ToolResultWindow),
+                request.InputSchemaJson, request.OutputSchemaJson, request.ToolResultWindow,
+                declarations),
             cancellationToken).ConfigureAwait(false);
         return Ok(new { agentVersionId });
     });
@@ -253,6 +289,13 @@ public sealed class AgentsController : CatalogControllerBase
     [Authorize(Policy = AuthorizationPolicyNames.CanPublishAgent)]
     public Task<IActionResult> Publish(Guid agentVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
+        // A version that declares capabilities names connections, so publishing it needs the agent's project, like reading it does: otherwise the same 404 as a missing version.
+        var declared = await _reader.GetVersionAsync(_tenant.Current.Value, agentVersionId, cancellationToken).ConfigureAwait(false);
+        if (declared is { Capabilities.Count: > 0 } && !await _projectAccess.CanAccessAsync(declared.ProjectId, cancellationToken).ConfigureAwait(false))
+        {
+            return NotFoundProblem();
+        }
+
         var result = await _writer.PublishVersionAsync(agentVersionId, ReadIfMatchToken(), cancellationToken).ConfigureAwait(false);
         return result.Warnings.Count == 0 ? NoContent() : Ok(new { warnings = result.Warnings.Select(w => new { code = w.Code, message = w.Message }) });
     });

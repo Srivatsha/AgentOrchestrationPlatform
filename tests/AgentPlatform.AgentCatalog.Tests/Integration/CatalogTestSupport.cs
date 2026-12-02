@@ -390,7 +390,8 @@ internal static class CatalogTestSupport
     /// <param name="engines">A stand-in engine source for the tool store's pin validation (so a test does not depend on which engines a Runner registered in a shared database); null uses the real catalog source.</param>
     /// <param name="recorder">A test world's recorder of the agents and tools this actor creates (they are also reported to the process-wide recorder that removes them by id); null records to the process-wide one only.</param>
     /// <param name="scope">A test world's private view of the tool catalog (the template tests): its tools are stored under a unique prefix and only they are visible to this actor; null is the plain shared catalog.</param>
-    public static Actor ActAs(Guid tenantId, Guid userId, IEnumerable<string> codes, AgentCatalogLimits? limits = null, AgentPlatform.AgentCatalog.Application.Connectors.IRegisteredEngineSource? engines = null, CatalogRecorder? recorder = null, ToolScope? scope = null)
+    /// <param name="capabilityCatalog">A test double at the capability-list reader seam (disabled operation, row with no adapter, a different Write class); null reads the real tables through the real cached reader.</param>
+    public static Actor ActAs(Guid tenantId, Guid userId, IEnumerable<string> codes, AgentCatalogLimits? limits = null, AgentPlatform.AgentCatalog.Application.Connectors.IRegisteredEngineSource? engines = null, CatalogRecorder? recorder = null, ToolScope? scope = null, ICapabilityCatalogReader? capabilityCatalog = null)
     {
         recorder ??= CatalogRecorder.Process;
         limits ??= new AgentCatalogLimits();
@@ -410,11 +411,22 @@ internal static class CatalogTestSupport
         return new Actor(
             tenantId,
             userId,
-            new RecordingAgentWriter(new AgentCatalogWriter(agentStore, projects, guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance), recorder),
+            new RecordingAgentWriter(new AgentCatalogWriter(agentStore, projects, guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance, CapabilitiesService(capabilityCatalog)), recorder),
             toolWriter,
             new AgentCatalogReader(agentStore),
             toolReader);
     }
+
+    private static readonly Lazy<SqlCapabilityCatalogReader> RealCatalog = new(() => new SqlCapabilityCatalogReader(ConnectionString));
+
+    /// <summary>The real cached capability-list reader over the test database (shared by the tests of this process).</summary>
+    public static ICapabilityCatalogReader RealCapabilityCatalog => RealCatalog.Value;
+
+    /// <summary>Builds the real capability declaration service (build-capabilities-17a) over the real SQL readers of the test database.</summary>
+    /// <param name="catalog">A test double at the list-reader seam, or null for the real reader of ref.CapabilityCodes and ref.CapabilityOperations.</param>
+    /// <returns>The service.</returns>
+    public static CapabilityDeclarationService CapabilitiesService(ICapabilityCatalogReader? catalog = null) =>
+        new(catalog ?? RealCapabilityCatalog, new SqlCapabilityConnectionReader(ConnectionString), new SqlConnectorAvailabilityReader(ConnectionString), new SqlSecureTextAssetCheck(ConnectionString));
 
     /// <summary>Builds the real agent template service (real stores, real writers, real engine source unless one is given) for a caller holding <paramref name="codes"/>.</summary>
     /// <param name="tenantId">The caller's tenant.</param>

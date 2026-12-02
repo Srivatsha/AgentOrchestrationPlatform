@@ -102,6 +102,12 @@ internal static class SqlCatalogSupport
         50325 or 50333 => new AgentCatalogConflictException("A published version cannot be deleted."),
         50326 or 50334 => new AgentCatalogConflictException("A version cannot be created already published."),
         50343 => new AgentCatalogValidationException("One or more tool versions were not found."),
+        // build-capabilities-17a: the capability declaration triggers (migration 0082).
+        50344 or 50345 => new AgentCatalogConflictException("A published version cannot be changed."),
+        50350 => new AgentCatalogValidationException("CAPABILITY_DECLARATION_INVALID", "A capability declaration is not allowed: secure text needs a capability that supports it, and every allowed operation must exist and be enabled."),
+        50346 or 50347 or 50349 => new AgentCatalogValidationException("CAPABILITY_CONNECTION_INVALID", "A capability's connection must belong to your tenant and match the capability."),
+        50348 => new AgentCatalogMakerCheckerException(
+            "The author of this version cannot publish it: it declares a capability that writes (click, type) or uses secure text, so a different person must publish it."),
         547 when ex.Message.Contains("CK_AgentVersions_", StringComparison.Ordinal) =>
             new AgentCatalogValidationException("The tool-call caps are out of range: per response 1 to 64, per node 1 to 1000, per response not above per node."),
         547 when ex.Message.Contains("ConnectorRegistry", StringComparison.Ordinal) =>

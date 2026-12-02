@@ -28,8 +28,9 @@
 --     checked first: an enabled delete trigger (or update trigger, on the three tables updated) that is NOT in the allowlist stops the run (THROW 50903) before any change.
 --
 -- Guard triggers of the platform (every DML trigger found in the migrations; D = fires on DELETE, U = UPDATE, I = INSERT; "paused" = this core pauses it):
---   agents.AgentVersions: TR_AgentVersions_PublishedNotDeletable (D, paused), _PublishedImmutable (U), _NotInsertedPublished (I), _PublisherAuthoredTool (U)
+--   agents.AgentVersions: TR_AgentVersions_PublishedNotDeletable (D, paused), _PublishedImmutable (U), _NotInsertedPublished (I), _PublisherAuthoredTool (U), _CapabilityMakerChecker (U)
 --   agents.AgentVersionTools: TR_AgentVersionTools_Guard (IUD, paused)
+--   agents.AgentVersionCapabilities: TR_AgentVersionCapabilities_Guard (IUD, paused; build-capabilities-17a, migration 0082)
 --   agents.ToolVersions: TR_ToolVersions_PublishedNotDeletable (D, paused), _PublishedImmutable (U), _NotInsertedPublished (I), _PublishGuard (U), _DefinitionPinGuard (IU)
 --   artifacts.Artifacts: TR_Artifacts_Guard (IU)                       queues.QueueItems: TR_QueueItems_InputMetadataImmutable (U)
 --   registry.WorkflowVersions: TR_WorkflowVersions_ImmutableGraphDocument (U)
@@ -111,7 +112,8 @@ BEGIN
     WHERE EXISTS (SELECT 1 FROM agents.ToolVersions tv WHERE tv.ConnectionId = c.ConnectionId AND tv.ToolId NOT IN (SELECT ToolId FROM #Tl))
        OR EXISTS (SELECT 1 FROM connectors.ConnectorDefinitions d WHERE d.OwnerConnectionId = c.ConnectionId AND d.DefinitionId NOT IN (SELECT DefinitionId FROM #Df))
        OR EXISTS (SELECT 1 FROM intake.Intakes i WHERE i.ConnectionId = c.ConnectionId)
-       OR EXISTS (SELECT 1 FROM intake.MailboxJobs j WHERE j.ConnectionId = c.ConnectionId);
+       OR EXISTS (SELECT 1 FROM intake.MailboxJobs j WHERE j.ConnectionId = c.ConnectionId)
+       OR EXISTS (SELECT 1 FROM agents.AgentVersionCapabilities vc JOIN agents.AgentVersions av ON av.AgentVersionId = vc.AgentVersionId WHERE vc.ConnectionId = c.ConnectionId AND av.AgentId NOT IN (SELECT AgentId FROM #Ag));
     SET @Changed += @@ROWCOUNT;
 
     -- A definition stays when a kept connection uses it, a kept tool version pins one of its versions, or a kept connection's submission names one of its versions.
@@ -161,7 +163,7 @@ INSERT #Cs SELECT s.SessionId FROM studio.ChatSessions s WHERE s.WorkflowId IN (
 -- In a dry run both only appear in result set 2; with @Apply = 1 either one stops the run before anything changes.
 DECLARE @Handled TABLE (Tbl nvarchar(256) NOT NULL PRIMARY KEY);
 INSERT @Handled (Tbl) VALUES
-    (N'agents.AgentVersionTools'), (N'agents.AgentTemplateTools'), (N'agents.AgentVersions'), (N'agents.ToolVersions'), (N'agents.Agents'), (N'agents.Tools'),
+    (N'agents.AgentVersionTools'), (N'agents.AgentVersionCapabilities'), (N'agents.AgentTemplateTools'), (N'agents.AgentVersions'), (N'agents.ToolVersions'), (N'agents.Agents'), (N'agents.Tools'),
     (N'studio.ChatMessages'), (N'studio.ChatSessionShares'), (N'studio.ChatSessions'), (N'studio.WorkflowComments'), (N'studio.WorkflowLayouts'),
     (N'registry.TriggerFireLog'), (N'registry.Triggers'), (N'registry.PromotionHistory'), (N'registry.WorkflowPromotions'), (N'registry.CredentialScopeDeclarations'),
     (N'registry.WorkflowVersions'), (N'registry.WorkflowDefinitions'),
@@ -185,6 +187,7 @@ DECLARE @Allowed TABLE (TriggerName nvarchar(256) NOT NULL PRIMARY KEY, TableNam
 INSERT @Allowed (TriggerName, TableName, ForUpdate) VALUES
     (N'agents.TR_AgentVersions_PublishedNotDeletable', N'agents.AgentVersions', 0),
     (N'agents.TR_AgentVersionTools_Guard', N'agents.AgentVersionTools', 0),
+    (N'agents.TR_AgentVersionCapabilities_Guard', N'agents.AgentVersionCapabilities', 0),
     (N'agents.TR_ToolVersions_PublishedNotDeletable', N'agents.ToolVersions', 0),
     (N'connectors.TR_ConnectionRevisions_NotDeletable', N'connectors.ConnectionRevisions', 0),
     (N'connectors.TR_ConnectorDefinitionVersions_NotDeletable', N'connectors.ConnectorDefinitionVersions', 0),
@@ -215,6 +218,7 @@ IF @Apply = 1
 BEGIN
     DISABLE TRIGGER agents.TR_AgentVersions_PublishedNotDeletable ON agents.AgentVersions;
     DISABLE TRIGGER agents.TR_AgentVersionTools_Guard ON agents.AgentVersionTools;
+    DISABLE TRIGGER agents.TR_AgentVersionCapabilities_Guard ON agents.AgentVersionCapabilities;
     DISABLE TRIGGER agents.TR_ToolVersions_PublishedNotDeletable ON agents.ToolVersions;
     DISABLE TRIGGER connectors.TR_ConnectionRevisions_NotDeletable ON connectors.ConnectionRevisions;
     DISABLE TRIGGER connectors.TR_ConnectorDefinitionVersions_NotDeletable ON connectors.ConnectorDefinitionVersions;
@@ -227,7 +231,10 @@ END;
 
 -- 5. Deletes, children first -------------------------------------------------------------------------------------------------------------------------------------------
 -- Each step is a pair on the SAME predicate: apply deletes and records @@ROWCOUNT, a dry run counts. Rows are chosen by key sets (or the tenant plus a key set), never by name.
--- 5a. Agent side: link rows, template links, agent versions, tool versions, agents, tools.
+-- 5a. Agent side: capability declarations, link rows, template links, agent versions, tool versions, agents, tools.
+IF @Apply = 1 BEGIN DELETE x FROM agents.AgentVersionCapabilities x WHERE x.AgentVersionId IN (SELECT Id FROM #AV); INSERT #Report (Tbl, [Rows]) VALUES (N'agents.AgentVersionCapabilities', @@ROWCOUNT); END
+ELSE INSERT #Report (Tbl, [Rows]) SELECT N'agents.AgentVersionCapabilities', COUNT_BIG(*) FROM agents.AgentVersionCapabilities x WHERE x.AgentVersionId IN (SELECT Id FROM #AV);
+
 IF @Apply = 1 BEGIN DELETE x FROM agents.AgentVersionTools x WHERE x.AgentVersionId IN (SELECT Id FROM #AV) OR x.ToolVersionId IN (SELECT Id FROM #TV); INSERT #Report (Tbl, [Rows]) VALUES (N'agents.AgentVersionTools', @@ROWCOUNT); END
 ELSE INSERT #Report (Tbl, [Rows]) SELECT N'agents.AgentVersionTools', COUNT_BIG(*) FROM agents.AgentVersionTools x WHERE x.AgentVersionId IN (SELECT Id FROM #AV) OR x.ToolVersionId IN (SELECT Id FROM #TV);
 
@@ -345,11 +352,12 @@ IF @Apply = 1 BEGIN DELETE x FROM connectors.ConnectorDefinitions x WHERE x.Tena
 ELSE INSERT #Report (Tbl, [Rows], Sample) SELECT N'connectors.ConnectorDefinitions', COUNT_BIG(*), (SELECT STRING_AGG(n.Name, N', ') FROM (SELECT TOP (3) Name FROM #Df ORDER BY Name) n) FROM connectors.ConnectorDefinitions x WHERE x.TenantId = @TenantId AND x.DefinitionId IN (SELECT DefinitionId FROM #Df);
 
 -- 6. Re-enable the guards (apply only) ----------------------------------------------------------------------------------------------------------------------------
--- Steps: ENABLE TRIGGER for the same ten triggers, still inside the caller's transaction; the caller commits (or rolls back, which also restores them).
+-- Steps: ENABLE TRIGGER for the same eleven triggers, still inside the caller's transaction; the caller commits (or rolls back, which also restores them).
 IF @Apply = 1
 BEGIN
     ENABLE TRIGGER agents.TR_AgentVersions_PublishedNotDeletable ON agents.AgentVersions;
     ENABLE TRIGGER agents.TR_AgentVersionTools_Guard ON agents.AgentVersionTools;
+    ENABLE TRIGGER agents.TR_AgentVersionCapabilities_Guard ON agents.AgentVersionCapabilities;
     ENABLE TRIGGER agents.TR_ToolVersions_PublishedNotDeletable ON agents.ToolVersions;
     ENABLE TRIGGER connectors.TR_ConnectionRevisions_NotDeletable ON connectors.ConnectionRevisions;
     ENABLE TRIGGER connectors.TR_ConnectorDefinitionVersions_NotDeletable ON connectors.ConnectorDefinitionVersions;

@@ -239,7 +239,8 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
         Def(QueueItemRequeued, "queues", Id("queueId"), Id("itemId")),
         Def(QueueItemsExported, "queues", Id("queueId"), AuditAttributeSpec.Integer("returned", loggable: true), AuditAttributeSpec.Integer("columns", loggable: true), Flag("truncated"), Flag("hasBatchFilter"), Code("filterStatus", 20), Code("filterCategory", 20)),
         Def(AgentCreated, "catalog", Id("agentId")),
-        Def(AgentDraftSaved, "catalog", Id("agentId")),
+        // build-capabilities-17a: a save that declares capabilities records how many and whether any needs a second person to publish (a count and a flag only: never connection ids, operation keys or asset names).
+        Def(AgentDraftSaved, "catalog", Id("agentId"), AuditAttributeSpec.Integer("capabilityCount", loggable: true), Flag("capabilitiesNeedChecker")),
         Def(AgentPublished, "catalog", Id("agentVersionId")),
         Def(AgentArchived, "catalog", Id("agentId")),
         Def(AgentUpdated, "catalog", Id("agentId")),

@@ -25,6 +25,7 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     private readonly AgentCatalogLimits _limits;
     private readonly ITenantAgentSettingsService _settings;
     private readonly ILogger<AgentCatalogWriter> _logger;
+    private readonly ICapabilityDeclarationService? _capabilities;
 
     /// <summary>Creates the writer.</summary>
     /// <param name="store">The persistence port.</param>
@@ -34,6 +35,7 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     /// <param name="limits">Configured bounds (for alias normalization and the platform tool-call defaults).</param>
     /// <param name="settings">The tenant's tool-call maximum, which a version's caps are validated against on save and on publish.</param>
     /// <param name="logger">Records publishes and refusals.</param>
+    /// <param name="capabilities">Judges capability declarations (build-capabilities-17a). Optional so older hand-built writers keep compiling; a writer without it REFUSES any declaration (fails closed) and saves agents with none.</param>
     public AgentCatalogWriter(
         IAgentCatalogStore store,
         IProjectValidator projects,
@@ -41,8 +43,10 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         CatalogValidation validation,
         AgentCatalogLimits limits,
         ITenantAgentSettingsService settings,
-        ILogger<AgentCatalogWriter> logger)
+        ILogger<AgentCatalogWriter> logger,
+        ICapabilityDeclarationService? capabilities = null)
     {
+        _capabilities = capabilities;
         _store = store;
         _projects = projects;
         _guard = guard;
@@ -80,6 +84,8 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     /// 2. Read the tenant's tool-call maximum; fill omitted caps with the platform default lowered to that maximum; treat a blank schema as none; validate the draft
     ///    content (limits, alias, tool list shape, caps against the tenant maximum, and the input and output contract schemas: JSON Schema subset,
     ///    no secret-like content, object-typed input root) and normalize the alias spelling.
+    /// 2b. When capabilities are declared (build-capabilities-17a): the agent must exist in the tenant (foreign = not found), then each declaration is judged (known capability, one connection each,
+    ///    connection in the tenant, Active and of the right engine, operations Available, secure text asset resolves); the declarations replace the draft's.
     /// 3. The store, in one transaction under a per-agent lock, finds the agent in the tenant, refuses an
     ///    archived one, checks every tool version belongs to the tenant (and the agent's project scope) and is neither
     ///    a Draft nor archived, then updates the existing draft or inserts the next version number, and sets AuthoredBy to the caller.
@@ -106,6 +112,16 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         };
         _validation.ValidateAgentDraft(normalized, tenantMaximum);
 
+        // Capability declarations (build-capabilities-17a): shape and facts are judged before the store opens its transaction; the SQL trigger repeats the tenant, presence and engine rules.
+        var declarations = (normalized.Capabilities ?? Array.Empty<CapabilityDeclaration>()).ToArray();
+        if (declarations.Length > 0)
+        {
+            var agent = await _store.FindAgentAsync(tenantId, agentId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+            await RequireCapabilitiesAsync(tenantId, agent.Agent.ProjectId, declarations, cancellationToken).ConfigureAwait(false);
+        }
+
+        normalized = normalized with { Capabilities = declarations };
+
         // The contract schemas (ADR 0002) were validated by ValidateAgentDraft above (and are validated again at publish): JSON Schema subset,
         // no secret-like content, an object-typed input root. A null schema (schema-less agent) always saves.
         return await _store.SaveDraftAsync(tenantId, agentId, userId, normalized, cancellationToken).ConfigureAwait(false);
@@ -122,6 +138,7 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     ///    pinned tool version Published, not archived and with a provider-safe name, refuse the author when any tool writes or
     ///    needs a credential scope (maker-checker), and refuse the publisher when they authored any pinned tool version that
     ///    writes or needs a credential scope.
+    /// 3b. Declared capabilities are judged again before the transaction, and a declared write operation (per ref.CapabilityOperations) or secure text joins the maker-checker rule (the author cannot publish).
     /// 4. The store sets Published, PublishedBy and PublishedAt; a SQL trigger repeats these rules.
     /// 5. When the version pins a definition-backed tool AND any Write tool, add the non-blocking warning READ_AND_WRITE_TOOLS_COMBINED, log it, and return it (S4 / C45).
     /// </remarks>
@@ -137,6 +154,17 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         var intended = versionForIntent is null
             ? Array.Empty<IntendedTool>()
             : (await _store.FindIntendedToolsAsync(tenantId, versionForIntent.AgentId, cancellationToken).ConfigureAwait(false)).ToArray();
+
+        // Declared capabilities are judged again now (a connection may have been archived since the draft was saved). The draft's row version is compared under the lock by the store,
+        // so the declarations judged here are the ones published.
+        // Whether they need a second person is decided from the capability list in the database (ref.CapabilityOperations.IsWrite), read now; the SQL trigger derives it again from the same table.
+        var capabilitiesNeedChecker = false;
+        if (versionForIntent is { Capabilities.Count: > 0 })
+        {
+            await RequireCapabilitiesAsync(tenantId, versionForIntent.ProjectId, versionForIntent.Capabilities!, cancellationToken).ConfigureAwait(false);
+            capabilitiesNeedChecker = await _capabilities!.RequiresCheckerAsync(versionForIntent.Capabilities, cancellationToken).ConfigureAwait(false);
+        }
+
         try
         {
             await _store.PublishAsync(tenantId, agentVersionId, userId, expected, (version, tools) =>
@@ -180,10 +208,14 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
                         "Every pinned tool version must exist in this tenant and be Published before the agent version can be published.");
                 }
 
-                var needsChecker = tools.Any(t => MakerCheckerRule.ToolRequiresChecker(t.SideEffect == ToolSideEffect.Write, t.CredentialScopeName));
-                if (MakerCheckerRule.IsViolation(userId, version.AuthoredBy, needsChecker))
+                // A declared write operation (browser click, type_into) or secure text needs a second person to publish, like a Write tool (owner decision 3, build-capabilities-17a).
+                var toolsNeedChecker = tools.Any(t => MakerCheckerRule.ToolRequiresChecker(t.SideEffect == ToolSideEffect.Write, t.CredentialScopeName));
+                if (MakerCheckerRule.IsViolation(userId, version.AuthoredBy, toolsNeedChecker || capabilitiesNeedChecker))
                 {
-                    throw new AgentCatalogMakerCheckerException();
+                    throw toolsNeedChecker
+                        ? new AgentCatalogMakerCheckerException()
+                        : new AgentCatalogMakerCheckerException(
+                            "The author of this version cannot publish it: it declares a capability that writes (click, type) or uses secure text, so a different person must publish it.");
                 }
 
                 if (tools.Any(t => MakerCheckerRule.IsPublisherAuthoredToolViolation(
@@ -236,6 +268,22 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
 
         return new AgentPublishResult(warnings.ToArray());
     }
+
+    /// <summary>Judges capability declarations; a writer built without the declaration service refuses any declaration (fail closed).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="projectId">The agent's project, or null.</param>
+    /// <param name="declarations">The declarations.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <exception cref="AgentCatalogValidationException">A declaration is refused (stable code, plain text).</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. No service wired means declarations cannot be judged: refuse with CAPABILITIES_UNAVAILABLE.
+    /// 2. Otherwise the declaration service checks shape and facts.
+    /// </remarks>
+    private Task RequireCapabilitiesAsync(Guid tenantId, Guid? projectId, IReadOnlyList<CapabilityDeclaration> declarations, CancellationToken cancellationToken) =>
+        _capabilities is null
+            ? throw new AgentCatalogValidationException("CAPABILITIES_UNAVAILABLE", "Capabilities cannot be checked on this host, so they cannot be saved.")
+            : _capabilities.ValidateAsync(tenantId, projectId, declarations, cancellationToken);
 
     /// <summary>Refuses a publish that would leave out tools a template use intended for the agent.</summary>
     /// <param name="intended">The agent's intended tools (empty when it was not made from a template).</param>
