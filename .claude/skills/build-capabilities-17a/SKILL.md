@@ -19,7 +19,7 @@ description: Queue step 17a (owner go-ahead 2026-12-01; design brief agreed 2026
 6. **The assistant context stays Console-only** (done in 17e).
 
 ## Scope
-1. **Capability registry in code.**
+1. **Capability list as data (owner, 2026-12-02: "coming from database rather than hard coded").** Capability types and their operations (names, descriptions, Read or Write, enabled) live in `ref.CapabilityCodes` and `ref.CapabilityOperations`, read through a cached reader. Code keeps only the set of capabilities that have a run-time adapter (like `ConnectorOperationRule.HasRuntime`); a row with no adapter is listed as not available. The fields below describe the data.
    - Each capability has: key, engine, operation keys, side-effect class (Read or Write) per operation, and a short action description.
    - Part 1 capabilities:
      - `browser`: open, navigate, click, type, read, extract_table, plus optional secure text;
