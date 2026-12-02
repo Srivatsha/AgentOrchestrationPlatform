@@ -68,6 +68,8 @@ public sealed class ProjectLinkAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Text("dataScope", 20, loggable: true),
             AuditAttributeSpec.Integer("operationCount", loggable: true),
             AuditAttributeSpec.Text("changeKind", 20, loggable: true),
+            // build-simple-approvals: a flag, present (true) only on a decision the requester gave to their own request while the tenant does not require a second person.
+            AuditAttributeSpec.Flag("selfApproved", loggable: true),
         };
         if (withJob)
         {

@@ -77,6 +77,11 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
         yield return new object[] { "PATCH", "/api/v1/agents/{AGENT}", Managers, NotManagers };
         yield return new object[] { "GET", "/api/v1/agents/settings", AdminOnly, NotAdmin };
         yield return new object[] { "PUT", "/api/v1/agents/settings", AdminOnly, NotAdmin };
+        // build-simple-approvals: the flag "Require a second person" is an agents.view read for everyone who can see the catalog; changing it needs agents.manage AND a tenant administrator.
+        yield return new object[] { "GET", "/api/v1/tenant/approval-settings", Everyone, NoneOnly };
+        yield return new object[] { "PUT", "/api/v1/tenant/approval-settings", AdminOnly, NotAdmin };
+        // build-capabilities-17a: the capability list is an agents.view read (it was missing from this matrix).
+        yield return new object[] { "GET", "/api/v1/capability-types", Everyone, NoneOnly };
         yield return new object[] { "GET", "/api/v1/tools", Everyone, NoneOnly };
         yield return new object[] { "GET", "/api/v1/tools/{TOOL}", Everyone, NoneOnly };
         yield return new object[] { "GET", "/api/v1/tools/versions/{RANDOM}", Everyone, NoneOnly };
@@ -125,6 +130,11 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
         if (path.EndsWith("/agents/settings", StringComparison.Ordinal))
         {
             return new { maxToolCallsPerResponse = 8, maxToolCallsPerNode = 32 };
+        }
+
+        if (path.EndsWith("/tenant/approval-settings", StringComparison.Ordinal))
+        {
+            return new { requireSecondPerson = true };
         }
 
         if (path.EndsWith("/draft", StringComparison.Ordinal) && path.Contains("/agents/", StringComparison.Ordinal))

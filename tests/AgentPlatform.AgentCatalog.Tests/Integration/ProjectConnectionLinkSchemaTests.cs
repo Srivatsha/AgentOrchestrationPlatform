@@ -139,13 +139,16 @@ public sealed class ProjectConnectionLinkSchemaTests : SettingsTenantTests
         Assert.Equal(0, await ScalarAsync("SELECT is_disabled FROM sys.triggers WHERE name = N'TR_ProjectConnectionLinkRevisions_InsertGuard';"));
     }
 
-    /// <summary>Maker-checker: the decider is never the requester (CHECK), and an Approved move needs a decider and a time.</summary>
+    /// <summary>
+    /// Maker-checker: the decider is never the requester while the tenant requires a second person (build-simple-approvals: the trigger 50526 now enforces it from the tenant setting; it was the CHECK before),
+    /// and an Approved move needs a decider and a time (CHECK).
+    /// </summary>
     [Fact]
     public async Task Decision_RequiresADifferentPersonAndTime()
     {
         var (w, _, _, r) = await PendingLinkAsync();
-        Assert.Equal(547, (await FailsAsync($"UPDATE {RevTable} SET Status = N'Approved', DecidedBy = RequestedBy, DecidedAt = SYSUTCDATETIME() WHERE RevisionId = @R;", ("@R", r))).Number);
-        Assert.Equal(547, (await FailsAsync($"UPDATE {RevTable} SET Status = N'Rejected', DecidedBy = RequestedBy, DecidedAt = SYSUTCDATETIME() WHERE RevisionId = @R;", ("@R", r))).Number);
+        Assert.Equal(50526, (await FailsAsync($"UPDATE {RevTable} SET Status = N'Approved', DecidedBy = RequestedBy, DecidedAt = SYSUTCDATETIME() WHERE RevisionId = @R;", ("@R", r))).Number);
+        Assert.Equal(50526, (await FailsAsync($"UPDATE {RevTable} SET Status = N'Rejected', DecidedBy = RequestedBy, DecidedAt = SYSUTCDATETIME() WHERE RevisionId = @R;", ("@R", r))).Number);
         Assert.Equal(547, (await FailsAsync($"UPDATE {RevTable} SET Status = N'Approved' WHERE RevisionId = @R;", ("@R", r))).Number);
         Assert.Equal(547, (await FailsAsync($"UPDATE {RevTable} SET DecisionComment = N'early' WHERE RevisionId = @R;", ("@R", r))).Number);
 

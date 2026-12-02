@@ -167,7 +167,7 @@ INSERT @Handled (Tbl) VALUES
     (N'studio.ChatMessages'), (N'studio.ChatSessionShares'), (N'studio.ChatSessions'), (N'studio.WorkflowComments'), (N'studio.WorkflowLayouts'),
     (N'registry.TriggerFireLog'), (N'registry.Triggers'), (N'registry.PromotionHistory'), (N'registry.WorkflowPromotions'), (N'registry.CredentialScopeDeclarations'),
     (N'registry.WorkflowVersions'), (N'registry.WorkflowDefinitions'),
-    (N'connectors.ConnectionTests'), (N'connectors.ConnectionSubmissions'), (N'connectors.ConnectionDraftContributors'), (N'connectors.DefinitionDraftContributors'),
+    (N'connectors.ConnectionTests'), (N'connectors.ConnectionSubmissionLinks'), (N'connectors.ConnectionSubmissions'), (N'connectors.ConnectionDraftContributors'), (N'connectors.DefinitionDraftContributors'),
     (N'connectors.RelationalQueryTestPayloads'), (N'connectors.RelationalIntrospectionJobs'), (N'connectors.SpecImportJobs'),
     (N'connectors.ProjectConnectionLinkOperations'), (N'connectors.ProjectConnectionLinkRevisions'), (N'connectors.ProjectConnectionLinks'),
     (N'connectors.MailboxConnectionDetails'), (N'connectors.RelationalConnectionDetails'), (N'connectors.ConnectionRevisions'), (N'connectors.Connections'),
@@ -297,6 +297,9 @@ ELSE INSERT #Report (Tbl, [Rows], Sample) SELECT N'registry.WorkflowDefinitions'
 IF @Apply = 1 BEGIN DELETE x FROM connectors.ConnectionTests x WHERE x.TenantId = @TenantId AND x.ConnectionId IN (SELECT ConnectionId FROM #Cn); INSERT #Report (Tbl, [Rows]) VALUES (N'connectors.ConnectionTests', @@ROWCOUNT); END
 ELSE INSERT #Report (Tbl, [Rows]) SELECT N'connectors.ConnectionTests', COUNT_BIG(*) FROM connectors.ConnectionTests x WHERE x.TenantId = @TenantId AND x.ConnectionId IN (SELECT ConnectionId FROM #Cn);
 
+-- build-simple-approvals (migration 0085): the tie rows of a submission to its first project link go first (they refer to both the submission and the link revision).
+IF @Apply = 1 BEGIN DELETE x FROM connectors.ConnectionSubmissionLinks x WHERE x.TenantId = @TenantId AND (x.RevisionId IN (SELECT Id FROM #LR) OR x.SubmissionId IN (SELECT s.SubmissionId FROM connectors.ConnectionSubmissions s WHERE s.TenantId = @TenantId AND (s.ConnectionId IN (SELECT ConnectionId FROM #Cn) OR s.DefinitionVersionId IN (SELECT Id FROM #DV)))); INSERT #Report (Tbl, [Rows]) VALUES (N'connectors.ConnectionSubmissionLinks', @@ROWCOUNT); END
+ELSE INSERT #Report (Tbl, [Rows]) SELECT N'connectors.ConnectionSubmissionLinks', COUNT_BIG(*) FROM connectors.ConnectionSubmissionLinks x WHERE x.TenantId = @TenantId AND (x.RevisionId IN (SELECT Id FROM #LR) OR x.SubmissionId IN (SELECT s.SubmissionId FROM connectors.ConnectionSubmissions s WHERE s.TenantId = @TenantId AND (s.ConnectionId IN (SELECT ConnectionId FROM #Cn) OR s.DefinitionVersionId IN (SELECT Id FROM #DV))));
 IF @Apply = 1 BEGIN DELETE x FROM connectors.ConnectionSubmissions x WHERE x.TenantId = @TenantId AND (x.ConnectionId IN (SELECT ConnectionId FROM #Cn) OR x.DefinitionVersionId IN (SELECT Id FROM #DV)); INSERT #Report (Tbl, [Rows]) VALUES (N'connectors.ConnectionSubmissions', @@ROWCOUNT); END
 ELSE INSERT #Report (Tbl, [Rows]) SELECT N'connectors.ConnectionSubmissions', COUNT_BIG(*) FROM connectors.ConnectionSubmissions x WHERE x.TenantId = @TenantId AND (x.ConnectionId IN (SELECT ConnectionId FROM #Cn) OR x.DefinitionVersionId IN (SELECT Id FROM #DV));
 

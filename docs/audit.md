@@ -363,7 +363,7 @@ AFTERWARDS. Read such a row together with its `identity.persona.revoked` attribu
 | platform | `platform.request.unaudited` (method, route, status, declaredType) |
 | auth | `auth.dev-token.issued` (userId, tenantId), `auth.tenant.switched` (tenantId) (Development only) |
 | projects | `projects.project.created/updated/archived/restored`, `projects.member.added` (userId, personaRoleId; **required**), `projects.member.removed` (userId) |
-| identity | `identity.persona.assigned` (**required**), `identity.persona.revoked` (userId, personaRoleId) |
+| identity | `identity.persona.assigned` (**required**), `identity.persona.revoked` (userId, personaRoleId), `identity.approval-settings.updated` (requireSecondPerson, the new value as a flag; section 6d) |
 | llm | `llm.provider-key.set` (**required**), `llm.provider-key.deleted`, `llm.project-key.set` (**required**), `llm.project-key.deleted` (providerId only, never the value), `llm.provider-key.viewed`, `llm.project-key.viewed`, `llm.route.created` (routeKind), `llm.route.updated/deleted` (routeKind, routeKey), `llm.settings.updated` |
 | secrets | `secrets.health.viewed` |
 | artifacts | `artifacts.artifact.downloaded` (artifactId; **required**), `artifacts.settings.updated`, `table.preview.read` (sizeBytes, format, rowCount, columnCount, skippedCount, errorCode; the Studio preview route; Granted **required**, Denied and Error best effort), `runner.file.table-read` (artifactId, sourceKind, intakeMessageId, format, sizeBytes, rowCount, columnCount, skippedCount, truncated; the Runner's service client; Granted **required**, Denied and Error best effort; never a file, sheet or header name or a value) |
@@ -425,6 +425,29 @@ next to `artifacts.artifact.downloaded`) and `registry.PromotionHistory` (the do
 
 **ADR 0005 machines (not built).** Machines a tenant registers will be the tenant's own and tenant-visible in the audit view; the
 platform's own hosts stay hidden from tenant Admins under CC-F08 (section 9).
+
+## 6d. Self-approved marker and the approval setting (`build-simple-approvals`, owner decision 2026-12-02)
+
+One approval per item, by any one other person. The tenant setting **"Require a second person"** (`tenancy.TenantApprovalSettings`,
+default ON for every tenant, seeded by migration 0085; no row also means ON) lets a tenant Admin allow the maker to approve their own
+item. **The marker:** every approval, publish or promotion that a maker gave to their own item (only possible while the setting is OFF)
+is written as the NORMAL record of that action (Granted) carrying the flag attribute `selfApproved = true`. The flag is absent (not
+false) on every ordinary approval. It is declared on these event types: `catalog.agent.published`, `catalog.tool.published`,
+`catalog.connector-definition.version-published`, `catalog.connection.revision-activated`, `connectors.connection.approved` (the wizard's
+one approval), `connectors.link.approved` (a project link request) and `workflows.version.promoted` / `workflows.workflow.rolled-back`.
+How it gets there: the one approval policy marks a per-request note when its rule answers "self-approved"; the Platform API's audit
+marker middleware copies it onto the request's audit facts after a successful answer (a refused or failed request is never marked); the
+connection approval and the link approval write their own records and put the flag on them directly. Only a flag is recorded: no
+identity beyond the caller columns every record has, no item name.
+
+**The setting's own change.** `PUT /api/v1/tenant/approval-settings` (tenant Admin only) writes `identity.approval-settings.updated`
+(category `identity`; attribute `requireSecondPerson`, the NEW value, a flag). A non-Admin attempt is a Denied record of the same type
+(`FORBIDDEN`). Reading the setting is not audited.
+
+**Connection and its first project link.** `connectors.connection.submitted` and `connectors.connection.submission-withdrawn` carry the
+tied link revision id as `linkRevisionId`; `connectors.connection.approved` carries it too (and `selfApproved` when it applies). A
+withdrawn or superseded submission withdraws the link revision inside the database (trigger), so the link request is closed with the
+submission; its Withdrawn state is visible in `connectors.ProjectConnectionLinkRevisions`.
 
 ## 7. Retention and purge
 

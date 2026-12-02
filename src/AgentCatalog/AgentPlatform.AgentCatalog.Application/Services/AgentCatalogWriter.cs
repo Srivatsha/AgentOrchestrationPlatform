@@ -4,7 +4,7 @@
 // and user only from the validated caller, validates project ids through IProjectValidator, and leaves
 // persistence to the store. Publish is the security-sensitive path: it runs its validation inside the
 // store's transaction on the locked draft (so the validated content is the published content), refuses
-// a self-publish when any pinned tool writes or needs a credential scope, and logs the outcome.
+// a self-publish when any pinned tool writes or needs a credential scope (unless the tenant turned "Require a second person" off, build-simple-approvals), and logs the outcome.
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
@@ -26,6 +26,7 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     private readonly ITenantAgentSettingsService _settings;
     private readonly ILogger<AgentCatalogWriter> _logger;
     private readonly ICapabilityDeclarationService? _capabilities;
+    private readonly IApprovalPolicy? _approvals;
 
     /// <summary>Creates the writer.</summary>
     /// <param name="store">The persistence port.</param>
@@ -36,6 +37,7 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     /// <param name="settings">The tenant's tool-call maximum, which a version's caps are validated against on save and on publish.</param>
     /// <param name="logger">Records publishes and refusals.</param>
     /// <param name="capabilities">Judges capability declarations (build-capabilities-17a). Optional so older hand-built writers keep compiling; a writer without it REFUSES any declaration (fails closed) and saves agents with none.</param>
+    /// <param name="approvals">The one approval policy (build-simple-approvals); null keeps the strict rule: a second person is required.</param>
     public AgentCatalogWriter(
         IAgentCatalogStore store,
         IProjectValidator projects,
@@ -44,8 +46,10 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         AgentCatalogLimits limits,
         ITenantAgentSettingsService settings,
         ILogger<AgentCatalogWriter> logger,
-        ICapabilityDeclarationService? capabilities = null)
+        ICapabilityDeclarationService? capabilities = null,
+        IApprovalPolicy? approvals = null)
     {
+        _approvals = approvals;
         _capabilities = capabilities;
         _store = store;
         _projects = projects;
@@ -135,9 +139,8 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     /// 2. The store locks the draft in the caller's tenant (missing or foreign = not found; not a draft = conflict) and
     ///    compares the row version under that lock (a stale token = conflict, nothing changed).
     /// 3. Inside that transaction: re-validate limits, alias and the tool-call caps against the tenant maximum read just before, require every
-    ///    pinned tool version Published, not archived and with a provider-safe name, refuse the author when any tool writes or
-    ///    needs a credential scope (maker-checker), and refuse the publisher when they authored any pinned tool version that
-    ///    writes or needs a credential scope.
+    ///    pinned tool version Published, not archived and with a provider-safe name, and, when any tool writes or needs a credential scope,
+    ///    judge the publisher with the one approval rule (refused only when they authored THIS version and the tenant requires a second person; a self-approval when it does not is marked for the audit record).
     /// 3b. Declared capabilities are judged again before the transaction, and a declared write operation (per ref.CapabilityOperations) or secure text joins the maker-checker rule (the author cannot publish).
     /// 4. The store sets Published, PublishedBy and PublishedAt; a SQL trigger repeats these rules.
     /// 5. When the version pins a definition-backed tool AND any Write tool, add the non-blocking warning READ_AND_WRITE_TOOLS_COMBINED, log it, and return it (S4 / C45).
@@ -148,6 +151,7 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.AgentsPublish).ConfigureAwait(false);
         var expected = RowVersionToken.Parse(expectedRowVersion);
         var tenantMaximum = (await _settings.GetAsync(tenantId, cancellationToken).ConfigureAwait(false)).ToLimits();
+        var requireSecondPerson = await _approvals.RequireSecondPersonOrStrictAsync(tenantId, cancellationToken).ConfigureAwait(false);
 
         // The tools a template use intended for this agent (empty for an agent not made from a template). A missing version is left to the store's not-found.
         var versionForIntent = await _store.FindVersionAsync(tenantId, agentVersionId, cancellationToken).ConfigureAwait(false);
@@ -210,19 +214,15 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
 
                 // A declared write operation (browser click, type_into) or secure text needs a second person to publish, like a Write tool (owner decision 3, build-capabilities-17a).
                 var toolsNeedChecker = tools.Any(t => MakerCheckerRule.ToolRequiresChecker(t.SideEffect == ToolSideEffect.Write, t.CredentialScopeName));
-                if (MakerCheckerRule.IsViolation(userId, version.AuthoredBy, toolsNeedChecker || capabilitiesNeedChecker))
+                // The one approval rule (build-simple-approvals): only the author of THIS agent version is refused, and only while the tenant requires a second person. The older rule that
+                // the publisher must not have authored a pinned tool is gone.
+                if ((toolsNeedChecker || capabilitiesNeedChecker)
+                    && _approvals.JudgeOrStrict(requireSecondPerson, userId, new[] { version.AuthoredBy }) == ApprovalVerdict.Refused)
                 {
                     throw toolsNeedChecker
                         ? new AgentCatalogMakerCheckerException()
                         : new AgentCatalogMakerCheckerException(
                             "The author of this version cannot publish it: it declares a capability that writes (click, type) or uses secure text, so a different person must publish it.");
-                }
-
-                if (tools.Any(t => MakerCheckerRule.IsPublisherAuthoredToolViolation(
-                        userId, t.AuthoredBy, t.SideEffect == ToolSideEffect.Write, t.CredentialScopeName)))
-                {
-                    throw new AgentCatalogMakerCheckerException(
-                        "You authored a pinned tool version that writes or needs a credential scope, so a different person must publish this agent version.");
                 }
 
                 warnings.Clear();

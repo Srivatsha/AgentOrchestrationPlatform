@@ -72,6 +72,7 @@ public sealed class ConnectionService : IConnectionService
     private readonly ICredentialHostPolicy? _hostPolicy;
     private readonly IConnectionWizardAudit? _discoveryAudit;
     private readonly ICredentialLoginMarkerReader? _markers;
+    private readonly IApprovalPolicy? _approvals;
 
     /// <summary>Creates the service.</summary>
     /// <param name="store">Persistence.</param>
@@ -82,10 +83,13 @@ public sealed class ConnectionService : IConnectionService
     /// <param name="hostPolicy">The destination binding rule, used only for the advisory "will the credential be used" answer recorded in the audit. Null records "Unknown".</param>
     /// <param name="discoveryAudit">Writes connectors.discovery.requested for a sample request (kind SampleRequest, host only). Null skips it.</param>
     /// <param name="markers">Reads the "login replaced" marker of a revision's credential pair (SE-L01). Null leaves the marker fields empty.</param>
+    /// <param name="approvals">The one approval policy (build-simple-approvals); null keeps the strict rule: a second person is required.</param>
     public ConnectionService(
         IConnectionStore store, BaseUrlPolicy baseUrlPolicy, CatalogCallerGuard guard, ILogger<ConnectionService> logger,
-        IConnectorTestAudit? testAudit = null, ICredentialHostPolicy? hostPolicy = null, IConnectionWizardAudit? discoveryAudit = null, ICredentialLoginMarkerReader? markers = null)
+        IConnectorTestAudit? testAudit = null, ICredentialHostPolicy? hostPolicy = null, IConnectionWizardAudit? discoveryAudit = null, ICredentialLoginMarkerReader? markers = null,
+        IApprovalPolicy? approvals = null)
     {
+        _approvals = approvals;
         _markers = markers;
         _discoveryAudit = discoveryAudit;
         _store = store;
@@ -226,6 +230,7 @@ public sealed class ConnectionService : IConnectionService
 
         var scopeAllowed = revision.CredentialScopeName is null
             || await _store.IsScopeAllowedAsync(tenantId, revision.CredentialTargetType!, revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
+        var requireSecondPerson = await _approvals.RequireSecondPersonOrStrictAsync(tenantId, cancellationToken).ConfigureAwait(false);
         try
         {
             await _store.ActivateRevisionAsync(tenantId, revisionId, userId, expected, locked =>
@@ -241,7 +246,8 @@ public sealed class ConnectionService : IConnectionService
                     throw new AgentCatalogValidationException("CONNECTION_INVALID", details);
                 }
 
-                if (locked.AuthoredBy == userId)
+                // The one approval rule (build-simple-approvals): the author is refused only while the tenant requires a second person.
+                if (_approvals.JudgeOrStrict(requireSecondPerson, userId, new[] { locked.AuthoredBy }) == ApprovalVerdict.Refused)
                 {
                     throw new ConnectorMakerCheckerException("The author of this revision cannot activate it: a different person with connectors.publish must review and activate it.");
                 }

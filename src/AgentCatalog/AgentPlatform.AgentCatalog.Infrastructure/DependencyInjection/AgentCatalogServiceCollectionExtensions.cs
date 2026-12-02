@@ -54,6 +54,13 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddScoped<ITenantAgentSettingsStore>(_ => new SqlTenantAgentSettingsStore(connectionString));
         services.AddScoped<ITenantAgentSettingsService, TenantAgentSettingsService>();
 
+        // build-simple-approvals: the tenant setting "Require a second person" (tenancy.TenantApprovalSettings), the one approval policy over it and the per-request self-approval note the host
+        // reads to mark an audit record "self-approved". TryAdd, so a host that also registers the Workflow Registry shares one note per request.
+        services.AddScoped<IApprovalSettingsStore>(_ => new SqlApprovalSettingsStore(connectionString));
+        services.TryAddScoped<AgentPlatform.AgentCatalog.Domain.Rules.SelfApprovalNote>();
+        services.AddScoped<IApprovalPolicy, ApprovalPolicy>();
+        services.AddScoped<ITenantApprovalSettingsService, TenantApprovalSettingsService>();
+
         services.AddScoped<CallerContextAccessor>();
         services.AddScoped<ICallerContextAccessor>(sp => sp.GetRequiredService<CallerContextAccessor>());
 

@@ -136,28 +136,26 @@ public sealed class AgentCatalogHardeningTests
         Assert.Equal(DefinitionStatus.Published, (await admin.AgentReader.GetVersionAsync(admin.TenantId, agentVersion, default))!.Status);
     }
 
-    /// <summary>The publisher of an agent is refused when they authored any pinned writing or credentialed tool, even though a different person authored the agent.</summary>
+    /// <summary>
+    /// build-simple-approvals (owner decision 2026-12-02): the author of a pinned writing or credentialed tool CAN publish an agent that pins it, when a different person authored the agent version
+    /// (the "authored a pinned tool, so cannot publish the agent" rule is gone).
+    /// </summary>
     /// <remarks>
     /// Steps:
     /// 1. The Admin authors a credentialed tool; an Approver publishes it.
     /// 2. The Author persona (a different person) authors the agent draft pinning it.
-    /// 3. The Admin, who authored the tool but not the agent, is refused; the agent stays a Draft.
-    /// 4. A different Approver publishes it.
+    /// 3. The Admin, who authored the tool but not the agent, publishes the agent: accepted.
     /// </remarks>
     [Fact]
-    public async Task AgentPublish_ByTheAuthorOfAPinnedCredentialedTool_IsRefused_EvenWhenAnotherPersonAuthoredTheAgent()
+    public async Task AgentPublish_ByTheAuthorOfAPinnedCredentialedTool_IsAllowed_WhenAnotherPersonAuthoredTheAgent()
     {
-        var (_, admin, author, approver, approver2) = await NewTenantAsync();
+        var (_, admin, author, approver, _) = await NewTenantAsync();
         var (_, toolVersion) = await NewToolDraftAsync(admin, ToolDraft(scope: "crm-read"));
         await PublishToolAsync(approver, toolVersion);
         var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("Other"), "d"), default);
         var agentVersion = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default);
 
-        var refused = await Assert.ThrowsAsync<AgentCatalogMakerCheckerException>(() => PublishAgentAsync(admin, agentVersion));
-        Assert.Contains("authored a pinned tool", refused.Message);
-        Assert.Equal(DefinitionStatus.Draft, (await admin.AgentReader.GetVersionAsync(admin.TenantId, agentVersion, default))!.Status);
-
-        await PublishAgentAsync(approver2, agentVersion);
+        await PublishAgentAsync(admin, agentVersion);
 
         Assert.Equal(DefinitionStatus.Published, (await admin.AgentReader.GetVersionAsync(admin.TenantId, agentVersion, default))!.Status);
     }
@@ -349,21 +347,23 @@ public sealed class AgentCatalogHardeningTests
         Assert.Equal(DefinitionStatus.Published, (await ToolVersionAsync(admin, versionId)).Status);
     }
 
-    /// <summary>SQL refuses an agent publish by the author of a pinned writing tool, whoever authored the agent.</summary>
+    /// <summary>
+    /// build-simple-approvals: SQL refuses an agent publish by the author of the AGENT VERSION (50324) when a pinned tool writes, but no longer by the author of a pinned tool: that trigger (50327) is gone.
+    /// </summary>
     [Fact]
-    public async Task Sql_RefusesAnAgentPublish_ByTheAuthorOfAPinnedWritingTool()
+    public async Task Sql_RefusesAnAgentPublish_ByTheAgentAuthor_ButNotByTheAuthorOfAPinnedWritingTool()
     {
-        var (_, admin, author, approver, approver2) = await NewTenantAsync();
+        var (_, admin, author, approver, _) = await NewTenantAsync();
         var (_, toolVersion) = await NewToolDraftAsync(admin, ToolDraft(write: true));
         await PublishToolAsync(approver, toolVersion);
         var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("SqlRule"), "d"), default);
         var agentVersion = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default);
         const string publish = "UPDATE agents.AgentVersions SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME() WHERE AgentVersionId = @V;";
 
-        var refused = await Assert.ThrowsAsync<SqlException>(() => ExecAsync(publish, ("@P", admin.UserId), ("@V", agentVersion)));
+        var refused = await Assert.ThrowsAsync<SqlException>(() => ExecAsync(publish, ("@P", author.UserId), ("@V", agentVersion)));
 
-        Assert.Equal(50327, refused.Number);
-        await ExecAsync(publish, ("@P", approver2.UserId), ("@V", agentVersion));
+        Assert.Equal(50324, refused.Number);
+        await ExecAsync(publish, ("@P", admin.UserId), ("@V", agentVersion));
         Assert.Equal(DefinitionStatus.Published, (await admin.AgentReader.GetVersionAsync(admin.TenantId, agentVersion, default))!.Status);
     }
 

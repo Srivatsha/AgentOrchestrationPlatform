@@ -51,8 +51,9 @@ public sealed class RegistryAuditEventTypes : IAuditEventTypeProvider
         Def(WorkflowDeleted),
         Def(VersionSaved),
         Def(VersionRestored),
-        Def(VersionPromoted, AuditAttributeSpec.Text("environment", 20, loggable: true)),
-        Def(WorkflowRolledBack, AuditAttributeSpec.Text("environment", 20, loggable: true)),
+        // build-simple-approvals: "selfApproved" is a flag, present (true) only on a promotion or rollback the author gave to their own version because the tenant does not require a second person.
+        Def(VersionPromoted, AuditAttributeSpec.Text("environment", 20, loggable: true), AuditAttributeSpec.Flag("selfApproved", loggable: true)),
+        Def(WorkflowRolledBack, AuditAttributeSpec.Text("environment", 20, loggable: true), AuditAttributeSpec.Flag("selfApproved", loggable: true)),
         Def(WebhookFired, AuditAttributeSpec.Identifier("triggerId", loggable: true), AuditAttributeSpec.Flag("fired", loggable: true)),
     };
 

@@ -300,9 +300,19 @@ public interface IProjectLinkLoginStore
 /// <param name="OperationCount">The number of operation keys, or null.</param>
 /// <param name="ChangeKind">The change kind, or null.</param>
 /// <param name="JobId">Slice L3: the link login check job (a login check request only), or null.</param>
+/// <param name="SelfApproved">build-simple-approvals: true when the decider is the requester and the tenant does not require a second person; recorded as the "selfApproved" flag of an approval.</param>
 public sealed record ProjectLinkAuditFacts(
     Guid? LinkId = null, Guid? RevisionId = null, Guid? ConnectionId = null, Guid? ProjectId = null, Guid? AssetId = null, string? TargetType = null, string? ScopeName = null,
-    string? DataScope = null, int? OperationCount = null, string? ChangeKind = null, Guid? JobId = null);
+    string? DataScope = null, int? OperationCount = null, string? ChangeKind = null, Guid? JobId = null, bool? SelfApproved = null);
+
+/// <summary>build-simple-approvals: what the link rules need to know about a connection that is still a Draft in the wizard (its first project link is validated against these facts at submission).</summary>
+/// <param name="Name">The connection's name.</param>
+/// <param name="TypeKey">The type key (rest-api, sql-server, browser, mailbox).</param>
+/// <param name="PairTargetType">The Draft revision's credential target type, or null.</param>
+/// <param name="PairScopeName">The Draft revision's credential scope name, or null.</param>
+/// <param name="MailboxProtocol">imap or graph for a mailbox draft, else null.</param>
+/// <param name="Operations">The operations of the Draft definition version's manifest (what a Selected data scope may pick).</param>
+public sealed record DraftLinkContext(string Name, string TypeKey, string? PairTargetType, string? PairScopeName, string? MailboxProtocol, IReadOnlyList<ConnectionOperation> Operations);
 
 /// <summary>Collects the audit facts of the current request and writes the REQUIRED record before a change (the host implements it over the audited-endpoint pipeline).</summary>
 public interface IProjectLinkAudit

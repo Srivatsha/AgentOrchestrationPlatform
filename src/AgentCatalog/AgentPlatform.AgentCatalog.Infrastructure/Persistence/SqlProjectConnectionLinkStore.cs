@@ -386,15 +386,27 @@ WHERE r.TenantId = @T";
         InTransactionAsync<int>(
             async (connection, transaction) =>
             {
-                await ExecuteAsync(
-                    connection, transaction,
-                    "INSERT INTO connectors.ProjectConnectionLinks (LinkId, TenantId, ConnectionId, ProjectId, Origin, CreatedBy) VALUES (@L, @T, @C, @P, N'Requested', @U);",
-                    cancellationToken, ("@L", request.LinkId), ("@T", request.TenantId), ("@C", request.ConnectionId), ("@P", request.ProjectId), ("@U", request.UserId)).ConfigureAwait(false);
-                await InsertRevisionAsync(
-                    connection, transaction, request.TenantId, request.LinkId, request.RevisionId, 1, ProjectLinkRules.ChangeCreate, request.UserId, request.Asset, request.DataScope, request.OperationKeys, request.AllowSend, cancellationToken).ConfigureAwait(false);
+                await InsertLinkWithFirstRevisionAsync(connection, transaction, request, cancellationToken).ConfigureAwait(false);
                 return 0;
             },
             cancellationToken);
+
+    /// <summary>Inserts a link row and its first Pending revision inside the caller's transaction (shared by the link request and by the connection submission that carries a first link).</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The caller's transaction.</param>
+    /// <param name="request">The new link.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A task.</returns>
+    /// <remarks>Steps: insert the link (origin Requested, created by the requester); insert revision 1 as a Pending Create request with its operation rows.</remarks>
+    internal static async Task InsertLinkWithFirstRevisionAsync(SqlConnection connection, SqlTransaction transaction, NewLinkRequest request, CancellationToken cancellationToken)
+    {
+        await ExecuteAsync(
+            connection, transaction,
+            "INSERT INTO connectors.ProjectConnectionLinks (LinkId, TenantId, ConnectionId, ProjectId, Origin, CreatedBy) VALUES (@L, @T, @C, @P, N'Requested', @U);",
+            cancellationToken, ("@L", request.LinkId), ("@T", request.TenantId), ("@C", request.ConnectionId), ("@P", request.ProjectId), ("@U", request.UserId)).ConfigureAwait(false);
+        await InsertRevisionAsync(
+            connection, transaction, request.TenantId, request.LinkId, request.RevisionId, 1, ProjectLinkRules.ChangeCreate, request.UserId, request.Asset, request.DataScope, request.OperationKeys, request.AllowSend, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <inheritdoc/>
     public Task AddRevisionAsync(NewRevisionRequest request, CancellationToken cancellationToken) =>
@@ -421,61 +433,86 @@ WHERE r.TenantId = @T";
         InTransactionAsync<int>(
             async (connection, transaction) =>
             {
-                // R2: the connection row first (the order connection approval and InsertLoginCheckAsync use), then the revision and the link.
-                await LockConnectionOfRevisionAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false);
-                var linkId = await LockRevisionAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false);
-                var link = await ReadLockedLinkAsync(connection, transaction, tenantId, linkId, cancellationToken).ConfigureAwait(false) ?? throw LinkChanged();
-                var detail =await ReadDetailAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false) ?? throw ProjectConnectionLinkException.TargetNotFound();
-                if (detail.Revision.Status != ProjectLinkRules.StatusPending)
-                {
-                    throw AlreadyDecided();
-                }
-
-                if (link.Approved != expectedApprovedRevisionId)
-                {
-                    throw LinkChanged();
-                }
-
-                var facts = await ReadConnectionAsync(connection, transaction, tenantId, detail.Link.ConnectionId, cancellationToken).ConfigureAwait(false);
-                var asset = detail.Revision.AssetId is { } assetId ? await ReadAssetAsync(connection, transaction, tenantId, assetId, cancellationToken).ConfigureAwait(false) : null;
-                var scope = detail.Revision.TargetType is { } type && detail.Revision.ScopeName is { } name
-                    ? await ReadScopeAsync(connection, transaction, tenantId, type, name, cancellationToken).ConfigureAwait(false)
-                    : new ScopeRegistrationFacts(false, null);
-                var operations = await ReadOperationsAsync(connection, transaction, tenantId, detail.Link.ConnectionId, cancellationToken).ConfigureAwait(false);
-                var verdict = facts is not null && IsRelational(facts.TypeKey) && detail.Revision.ScopeName is not null
-                    ? (await ReadEvidenceAsync(connection, transaction, tenantId, detail.Link.LinkId, detail.Link.ConnectionId, detail.Revision.TargetType, detail.Revision.ScopeName, cancellationToken).ConfigureAwait(false)).Verdict
-                    : LoginRightsVerdict.NoEvidence;
-                var reason = validate(new ApprovalSnapshot(detail, facts, asset, scope, operations.Select(o => o.Key).ToList(), operations, verdict));
-                if (reason is not null)
-                {
-                    throw reason == LinkLoginRule.RecheckReason
-                        ? new ProjectConnectionLinkException(LinkLoginRule.RefusalCode, 409, LinkLoginRule.RefusalMessage)
-                        : LinkChanged();
-                }
-
-                if (link.Approved is { } previous)
-                {
-                    await ExecuteAsync(
-                        connection, transaction, "UPDATE connectors.ProjectConnectionLinkRevisions SET Status = N'Superseded' WHERE RevisionId = @R AND Status = N'Approved';",
-                        cancellationToken, ("@R", previous)).ConfigureAwait(false);
-                }
-
-                var marked = await ExecuteAsync(
-                    connection, transaction,
-                    @"UPDATE connectors.ProjectConnectionLinkRevisions SET Status = N'Approved', DecidedBy = @U, DecidedAt = SYSUTCDATETIME(), DecisionComment = @K
-                       WHERE RevisionId = @R AND TenantId = @T AND Status = N'Pending';",
-                    cancellationToken, ("@U", deciderId), ("@K", string.IsNullOrEmpty(comment) ? null : comment), ("@R", revisionId), ("@T", tenantId)).ConfigureAwait(false);
-                if (marked != 1)
-                {
-                    throw AlreadyDecided();
-                }
-
-                await ExecuteAsync(
-                    connection, transaction, "UPDATE connectors.ProjectConnectionLinks SET ApprovedRevisionId = @R WHERE LinkId = @L AND TenantId = @T;",
-                    cancellationToken, ("@R", revisionId), ("@L", linkId), ("@T", tenantId)).ConfigureAwait(false);
+                await ApproveCoreAsync(connection, transaction, tenantId, revisionId, deciderId, comment, expectedApprovedRevisionId, validate, cancellationToken).ConfigureAwait(false);
                 return 0;
             },
             cancellationToken);
+
+    /// <summary>The approval of one Pending link revision inside the caller's transaction: lock, re-check, supersede the previous approved revision, approve, move the pointer.</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The caller's transaction.</param>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="revisionId">The revision to approve.</param>
+    /// <param name="deciderId">The approver.</param>
+    /// <param name="comment">The decision comment, or null.</param>
+    /// <param name="expectedApprovedRevisionId">The approved revision the decision was computed against (null for a first revision).</param>
+    /// <param name="validate">The SE-P10 re-check over the locked rows; null means "unchanged".</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A task.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. R2 lock order: the connection row, then the revision, then the link (re-locking the connection is a no-op for a transaction that already holds it, as the connection approval does).
+    /// 2. The revision must be Pending (ALREADY_DECIDED) and the link's approved pointer must equal the expected one (LINK_CHANGED).
+    /// 3. Read the connection, login, scope registration, operations and evidence under the locks and run the re-check; any difference is LINK_CHANGED (or the read-only rule's own code).
+    /// 4. Supersede the previously approved revision, mark this one Approved by the decider, and point the link at it. The triggers repeat the maker rule against the tenant setting.
+    /// Shared by the link approval route and by the connection approval, which approves the tied first link in its own transaction (build-simple-approvals).
+    /// </remarks>
+    internal static async Task ApproveCoreAsync(
+        SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid revisionId, Guid deciderId, string? comment, Guid? expectedApprovedRevisionId,
+        Func<ApprovalSnapshot, string?>? validate, CancellationToken cancellationToken)
+    {
+        await LockConnectionOfRevisionAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false);
+        var linkId = await LockRevisionAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false);
+        var link = await ReadLockedLinkAsync(connection, transaction, tenantId, linkId, cancellationToken).ConfigureAwait(false) ?? throw LinkChanged();
+        var detail = await ReadDetailAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false) ?? throw ProjectConnectionLinkException.TargetNotFound();
+        if (detail.Revision.Status != ProjectLinkRules.StatusPending)
+        {
+            throw AlreadyDecided();
+        }
+
+        if (link.Approved != expectedApprovedRevisionId)
+        {
+            throw LinkChanged();
+        }
+
+        var facts = await ReadConnectionAsync(connection, transaction, tenantId, detail.Link.ConnectionId, cancellationToken).ConfigureAwait(false);
+        var asset = detail.Revision.AssetId is { } assetId ? await ReadAssetAsync(connection, transaction, tenantId, assetId, cancellationToken).ConfigureAwait(false) : null;
+        var scope = detail.Revision.TargetType is { } type && detail.Revision.ScopeName is { } name
+            ? await ReadScopeAsync(connection, transaction, tenantId, type, name, cancellationToken).ConfigureAwait(false)
+            : new ScopeRegistrationFacts(false, null);
+        var operations = await ReadOperationsAsync(connection, transaction, tenantId, detail.Link.ConnectionId, cancellationToken).ConfigureAwait(false);
+        var verdict = facts is not null && IsRelational(facts.TypeKey) && detail.Revision.ScopeName is not null
+            ? (await ReadEvidenceAsync(connection, transaction, tenantId, detail.Link.LinkId, detail.Link.ConnectionId, detail.Revision.TargetType, detail.Revision.ScopeName, cancellationToken).ConfigureAwait(false)).Verdict
+            : LoginRightsVerdict.NoEvidence;
+        var reason = validate?.Invoke(new ApprovalSnapshot(detail, facts, asset, scope, operations.Select(o => o.Key).ToList(), operations, verdict));
+        if (reason is not null)
+        {
+            throw reason == LinkLoginRule.RecheckReason
+                ? new ProjectConnectionLinkException(LinkLoginRule.RefusalCode, 409, LinkLoginRule.RefusalMessage)
+                : LinkChanged();
+        }
+
+        if (link.Approved is { } previous)
+        {
+            await ExecuteAsync(
+                connection, transaction, "UPDATE connectors.ProjectConnectionLinkRevisions SET Status = N'Superseded' WHERE RevisionId = @R AND Status = N'Approved';",
+                cancellationToken, ("@R", previous)).ConfigureAwait(false);
+        }
+
+        var marked = await ExecuteAsync(
+            connection, transaction,
+            @"UPDATE connectors.ProjectConnectionLinkRevisions SET Status = N'Approved', DecidedBy = @U, DecidedAt = SYSUTCDATETIME(), DecisionComment = @K
+               WHERE RevisionId = @R AND TenantId = @T AND Status = N'Pending';",
+            cancellationToken, ("@U", deciderId), ("@K", string.IsNullOrEmpty(comment) ? null : comment), ("@R", revisionId), ("@T", tenantId)).ConfigureAwait(false);
+        if (marked != 1)
+        {
+            throw AlreadyDecided();
+        }
+
+        await ExecuteAsync(
+            connection, transaction, "UPDATE connectors.ProjectConnectionLinks SET ApprovedRevisionId = @R WHERE LinkId = @L AND TenantId = @T;",
+            cancellationToken, ("@R", revisionId), ("@L", linkId), ("@T", tenantId)).ConfigureAwait(false);
+    }
 
     /// <inheritdoc/>
     public Task RejectAsync(Guid tenantId, Guid revisionId, Guid deciderId, string? comment, CancellationToken cancellationToken) =>
@@ -820,7 +857,7 @@ WHERE r.TenantId = @T";
     /// <param name="dataScope">All or Selected.</param>
     /// <param name="keys">The operation keys.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    private static async Task InsertRevisionAsync(
+    internal static async Task InsertRevisionAsync(
         SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid linkId, Guid revisionId, int number, string changeKind, Guid userId, LinkAssetFacts? asset,
         string dataScope, IReadOnlyList<string> keys, bool allowSend, CancellationToken cancellationToken)
     {
@@ -1235,6 +1272,8 @@ WHERE r.TenantId = @T";
         2601 or 2627 when ex.Message.Contains("UX_RelationalIntrospectionJobs_OneOpen", StringComparison.Ordinal) => Coded(LinkLoginRule.JobOpenCode),
         50554 or 50555 => Coded(LinkLoginRule.NotAvailableCode),
         50512 => ProjectConnectionLinkException.TargetNotFound(),
+        // build-simple-approvals (migration 0085): the requester decided their own request while the tenant requires a second person.
+        50526 => new("MAKER_CHECKER", 403, "You cannot approve or reject your own request. A different person with connectors.publish must decide it."),
         50510 => new("LINK_INVALID", 400, "The request could not be recorded as a pending link request."),
         50522 => AlreadyDecided(),
         50524 or 50531 or 50530 => new("DATA_SCOPE_INVALID", 400, "A link that lists operations needs at least one, and only while it is waiting for approval."),

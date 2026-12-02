@@ -120,7 +120,9 @@ public sealed class ConnectionWizardAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Integer("queriesRemoved", loggable: true),
             AuditAttributeSpec.Integer("itemsAdded", loggable: true),
             AuditAttributeSpec.Text("queryKeysAdded", 1000, loggable: true),
-            AuditAttributeSpec.Text("queryKeysRemoved", 1000, loggable: true)),
+            AuditAttributeSpec.Text("queryKeysRemoved", 1000, loggable: true),
+            AuditAttributeSpec.Flag("selfApproved", loggable: true),
+            AuditAttributeSpec.Identifier("linkRevisionId", loggable: true)),
         SubmissionEvent(SubmissionWithdrawn),
         AuditEventTypeDefinition.Of(
             ToolsGenerated,
@@ -139,7 +141,8 @@ public sealed class ConnectionWizardAuditEventTypes : IAuditEventTypeProvider
         AuditAttributeSpec.Identifier("revisionId", loggable: true),
         AuditAttributeSpec.Identifier("definitionVersionId", loggable: true),
         AuditAttributeSpec.Digest("manifestSha256", loggable: true),
-        AuditAttributeSpec.Digest("revisionSha256", loggable: true));
+        AuditAttributeSpec.Digest("revisionSha256", loggable: true),
+        AuditAttributeSpec.Identifier("linkRevisionId", loggable: true));
 
     /// <summary>Defines an allowed-host event type: entry id, host, port and the wildcard flag.</summary>
     private static AuditEventTypeDefinition HostEvent(string name) => AuditEventTypeDefinition.Of(
@@ -293,6 +296,8 @@ public sealed class ConnectionWizardAuditAdapter : IConnectionWizardAudit
             Put("definitionVersionId", auditEvent.DefinitionVersionId);
             Put("manifestSha256", auditEvent.ManifestSha256);
             Put("revisionSha256", auditEvent.RevisionSha256);
+            // build-simple-approvals: the project link revision tied to the submission (requested with it, activated by the same approval, withdrawn with it).
+            Put("linkRevisionId", auditEvent.LinkRevisionId);
             if (auditEvent.Action == WizardAuditAction.Approved)
             {
                 // SE-B09: counts and keys of the queries an approval adds and removes; a key text the secret guard flags becomes the fixed marker (keys are not secrets, but the guard is the guard).
@@ -301,6 +306,8 @@ public sealed class ConnectionWizardAuditAdapter : IConnectionWizardAudit
                 Put("itemsAdded", auditEvent.ItemsAdded);
                 Put("queryKeysAdded", auditEvent.QueryKeysAdded is { } added ? (_catalog.Guard.FindMatch(added) is not null ? WithheldMarker : added) : null);
                 Put("queryKeysRemoved", auditEvent.QueryKeysRemoved is { } removed ? (_catalog.Guard.FindMatch(removed) is not null ? WithheldMarker : removed) : null);
+                // build-simple-approvals: the self-approval marker (flag, only when true).
+                Put("selfApproved", auditEvent.SelfApproved is true ? true : null);
             }
         }
 

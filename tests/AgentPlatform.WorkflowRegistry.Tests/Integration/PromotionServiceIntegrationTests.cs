@@ -163,21 +163,74 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
         await transaction.RollbackAsync();
     }
 
-    /// <summary>A tenant whose policy turns separation off has none anywhere, whatever an environment asks for.</summary>
+    /// <summary>
+    /// build-simple-approvals: a tenant that turned "Require a second person" off has no separation anywhere, whatever an environment asks for; the setting is read from
+    /// tenancy.TenantApprovalSettings (the old registry.TenantPromotionPolicy is no longer read). The change is made inside a transaction that is rolled back, so nothing else sees it.
+    /// </summary>
     [Fact]
-    public async Task PolicyProvider_TenantPolicyOff_WinsOverTheEnvironment()
+    public async Task PolicyProvider_TenantSettingOff_WinsOverTheEnvironment()
     {
         await using var context = TestSupport.BuildContext();
         var tenant = TestSupport.DevTenantId;
         await using var transaction = await context.Database.BeginTransactionAsync();
-        context.TenantPromotionPolicies.RemoveRange(context.TenantPromotionPolicies.Where(p => p.TenantId == new TenantId(tenant)));
-        await context.SaveChangesAsync();
-        context.TenantPromotionPolicies.Add(new TenantPromotionPolicyRecord { TenantId = new TenantId(tenant), RequireMakerChecker = false, UpdatedAt = DateTime.UtcNow });
-        await context.SaveChangesAsync();
+        await context.Database.ExecuteSqlRawAsync(
+            "DELETE FROM tenancy.TenantApprovalSettings WHERE TenantId = {0}; INSERT INTO tenancy.TenantApprovalSettings (TenantId, RequireSecondPerson) VALUES ({0}, 0);", tenant);
 
-        Assert.False(await new EfPromotionPolicyProvider(context).IsMakerCheckerRequiredAsync(tenant, "Prod"));
+        var provider = new EfPromotionPolicyProvider(context);
+        Assert.False(await provider.IsMakerCheckerRequiredAsync(tenant, "Prod"));
+        Assert.False(await provider.IsSecondPersonRequiredAsync(tenant));
 
         await transaction.RollbackAsync();
+    }
+
+    /// <summary>build-simple-approvals: a tenant with no setting row requires a second person (fail closed), and the old per-tenant promotion value no longer decides anything.</summary>
+    [Fact]
+    public async Task PolicyProvider_NoSettingRow_RequiresASecondPerson_AndTheOldPolicyTableIsIgnored()
+    {
+        await using var context = TestSupport.BuildContext();
+        var tenant = TestSupport.DevTenantId;
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        await context.Database.ExecuteSqlRawAsync(
+            "DELETE FROM tenancy.TenantApprovalSettings WHERE TenantId = {0}; DELETE FROM registry.TenantPromotionPolicy WHERE TenantId = {0}; INSERT INTO registry.TenantPromotionPolicy (TenantId, RequireMakerChecker) VALUES ({0}, 0);", tenant);
+
+        var provider = new EfPromotionPolicyProvider(context);
+        Assert.True(await provider.IsSecondPersonRequiredAsync(tenant));
+        Assert.True(await provider.IsMakerCheckerRequiredAsync(tenant, "Prod"));
+
+        await transaction.RollbackAsync();
+    }
+
+    /// <summary>
+    /// build-simple-approvals: the author promotes their own version to Prod when the tenant setting is off, and the request is marked self-approved; with the setting on the same promotion is refused
+    /// and nothing is marked.
+    /// </summary>
+    [Fact]
+    public async Task PromoteAsync_ByTheAuthor_FollowsTheTenantSetting_AndMarksSelfApproval()
+    {
+        await using var context = TestSupport.BuildContext();
+        var versionId = await SaveDraftAsync(context, "self", TestSupport.DevUserId);
+        var tenant = TestSupport.DevTenantId;
+        EfPromotionService Service(IPromotionPolicyProvider policy, AgentPlatform.AgentCatalog.Domain.Rules.SelfApprovalNote note) =>
+            new(context, policy, new FixedAccessor(tenant), new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance), TimeProvider.System, TestSupport.PinResolver(), note);
+
+        var requiredNote = new AgentPlatform.AgentCatalog.Domain.Rules.SelfApprovalNote();
+        await Assert.ThrowsAsync<MakerCheckerViolationException>(() => Service(new AlwaysRequireMakerCheckerPolicyProvider(), requiredNote).PromoteAsync(versionId, EnvironmentName.Prod, new UserId(TestSupport.DevUserId)));
+        Assert.False(requiredNote.IsSelfApproved);
+
+        var offNote = new AgentPlatform.AgentCatalog.Domain.Rules.SelfApprovalNote();
+        await Service(new SettingOffPolicyProvider(), offNote).PromoteAsync(versionId, EnvironmentName.Prod, new UserId(TestSupport.DevUserId));
+        Assert.True(offNote.IsSelfApproved);
+        Assert.Equal("Promoted", (await context.WorkflowVersions.SingleAsync(v => v.WorkflowVersionId == versionId.Value)).Status);
+    }
+
+    /// <summary>A provider standing for a tenant that turned "Require a second person" off: no separation anywhere and the setting reads off.</summary>
+    private sealed class SettingOffPolicyProvider : IPromotionPolicyProvider
+    {
+        /// <inheritdoc/>
+        public Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, string environmentCode, CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+        /// <inheritdoc/>
+        public Task<bool> IsSecondPersonRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default) => Task.FromResult(false);
     }
 
     /// <summary>Saves a graph and returns its version, for the promotion-check tests below.</summary>

@@ -209,7 +209,7 @@ public sealed class ConnectionResubmitAndGuidanceTests : IAsyncLifetime
         Assert.DoesNotContain(audit.Events, e => e.ReasonCode == "REPLACED_ON_RESUBMIT");
     }
 
-    /// <summary>The caller's guidance: awaiting Discover names the submitter, a contributor is told someone else must approve, eligible approvers exclude contributors and are names only.</summary>
+    /// <summary>The caller's guidance: awaiting Discover names the submitter, the maker is told someone else must approve (code MAKER), eligible approvers exclude the maker and are names only.</summary>
     [Fact]
     public async Task Guidance_AwaitingAndContributor_AndTheEligibleList()
     {
@@ -230,7 +230,7 @@ public sealed class ConnectionResubmitAndGuidanceTests : IAsyncLifetime
         Assert.Equal("Waiting for Alice Admin to choose tables in Discover.", forMaya.Reason);
         Assert.Equal(new[] { "Maya Approver" }, forMaya.EligibleApprovers);
         Assert.False(forMaya.NoEligibleApprover);
-        Assert.Equal(("CONTRIBUTOR", "You worked on this draft, so someone else must approve it."), (forAlice.ReasonCode, forAlice.Reason));
+        Assert.Equal(("MAKER", "You prepared or submitted this connection, so someone else must approve it."), (forAlice.ReasonCode, forAlice.Reason));
         Assert.Equal(new[] { "Maya Approver" }, forAlice.EligibleApprovers);
         Assert.Equal("NO_PUBLISH_PERMISSION", forDev.ReasonCode);
         Assert.False(forDev.CanApprove);

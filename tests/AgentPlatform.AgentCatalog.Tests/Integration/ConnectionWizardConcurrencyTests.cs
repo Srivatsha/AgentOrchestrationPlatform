@@ -136,74 +136,45 @@ public sealed class ConnectionWizardConcurrencyTests : SettingsTenantTests
         }
     }
 
-    /// <summary>QA-A03: a contributor who gets past the service pre-check (the contributor row appears between the pre-check and the lock) is stopped by the trigger 50494 or 50495; the trigger error is translated to MAKER_CHECKER and an Error follow-up is written after the Granted pre-audit.</summary>
+    /// <summary>
+    /// QA-A03 (build-simple-approvals): a submitter who gets past the service check (here a service whose policy wrongly believes the tenant allows self-approval, while the database setting still requires a second
+    /// person) is stopped by the trigger 50494 or 50495; the trigger error is translated to MAKER_CHECKER and an Error follow-up is written after the Granted pre-audit.
+    /// </summary>
     [Fact]
     public async Task TriggerRefusal_AfterGrantedPreAudit_WritesAnErrorFollowUp()
     {
-        var (maker, checker, _, saved, submission, view) = await SubmittedAsync();
-        // The checker becomes a contributor AFTER the service has no way to know it from its pre-check: a row inserted straight into the contributor table.
-        await ExecAsync(
-            "INSERT INTO connectors.ConnectionDraftContributors (TenantId, ConnectionId, RevisionId, UserId) VALUES (@T, @C, @R, @U);",
-            ("@T", maker.TenantId), ("@C", saved.ConnectionId), ("@R", submission.RevisionId), ("@U", checker.UserId));
-        var service = ApproveWithoutPreCheck(checker);
+        var (maker, _, _, _, submission, view) = await SubmittedAsync();
+        var service = ApproveWithAPolicyThatAllowsSelfApproval(maker);
 
         await Assert.ThrowsAsync<ConnectorMakerCheckerException>(() => service.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, EchoOf(view), default));
 
-        var events = checker.Audit.Events.Where(e => e.SubmissionId == submission.SubmissionId && e.Action == WizardAuditAction.Approved).ToList();
+        var events = maker.Audit.Events.Where(e => e.SubmissionId == submission.SubmissionId && e.Action == WizardAuditAction.Approved).ToList();
         Assert.Contains(events, e => e.Outcome == WizardAuditOutcome.Granted);
         Assert.Contains(events, e => e.Outcome == WizardAuditOutcome.Error && e.ReasonCode == "MAKER_CHECKER");
         Assert.Equal("Pending", await TextAsync("SELECT Status FROM connectors.ConnectionSubmissions WHERE SubmissionId = @S;", ("@S", submission.SubmissionId)));
     }
 
-    /// <summary>An approval service whose contributor knowledge is empty at pre-check time and under the lock: the SQL trigger is the only thing standing between a contributor and the approval.</summary>
-    private static IConnectionApprovalService ApproveWithoutPreCheck(WizardActor checker)
+    /// <summary>An approval service for the maker whose policy says "no second person needed": the service check passes and the SQL trigger (which reads the real setting) is the only thing standing between the maker and the approval.</summary>
+    private static IConnectionApprovalService ApproveWithAPolicyThatAllowsSelfApproval(WizardActor maker)
     {
         var inner = new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectionApprovalStore(CatalogTestSupport.ConnectionString);
-        var proxy = System.Reflection.DispatchProxy.Create<IConnectionApprovalStore, EmptyContributorsProxy>();
-        ((EmptyContributorsProxy)(object)proxy).Inner = inner;
         var connectionStore = new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectionStore(CatalogTestSupport.ConnectionString);
         var engines = new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlRegisteredEngineSource(CatalogTestSupport.ConnectionString);
         return new ConnectionApprovalService(
-            proxy, connectionStore, engines, new AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator(), ConnectorServiceSupport.Policy,
-            CatalogTestSupport.GuardFor(checker.TenantId, checker.UserId, CheckerCodes), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConnectionApprovalService>.Instance, checker.Audit, HostPolicy);
+            inner, connectionStore, engines, new AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator(), ConnectorServiceSupport.Policy,
+            CatalogTestSupport.GuardFor(maker.TenantId, maker.UserId, CheckerCodes), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConnectionApprovalService>.Instance, maker.Audit, HostPolicy,
+            approvals: new SelfApprovalAllowedPolicy());
     }
 
-    /// <summary>Hands the service bundles with no contributors, so the service-level maker-checker check cannot fire and the trigger is exercised.</summary>
-    public class EmptyContributorsProxy : System.Reflection.DispatchProxy
+    /// <summary>A policy that always reads "a second person is not required" (never the real setting).</summary>
+    private sealed class SelfApprovalAllowedPolicy : AgentPlatform.AgentCatalog.Application.Services.IApprovalPolicy
     {
-        /// <summary>The real store.</summary>
-        public IConnectionApprovalStore Inner { get; set; } = null!;
+        /// <inheritdoc/>
+        public Task<bool> RequireSecondPersonAsync(Guid tenantId, CancellationToken cancellationToken) => Task.FromResult(false);
 
         /// <inheritdoc/>
-        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
-        {
-            object? result;
-            try
-            {
-                result = targetMethod!.Invoke(Inner, args);
-            }
-            catch (System.Reflection.TargetInvocationException ex)
-            {
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
-                throw;
-            }
-
-            if (targetMethod.Name == "ReadSubmissionBundleAsync" && result is Task<SubmissionBundle?> task)
-            {
-                return Strip(task);
-            }
-
-            if (targetMethod.Name == "ApproveAsync" && args is { Length: 6 } && args[4] is Action<SubmissionBundle> validate)
-            {
-                args[4] = new Action<SubmissionBundle>(bundle => validate(bundle with { Contributors = Array.Empty<Guid>() }));
-                return targetMethod.Invoke(Inner, args);
-            }
-
-            return result;
-        }
-
-        /// <summary>Returns the bundle with its contributors removed (null stays null).</summary>
-        private static async Task<SubmissionBundle?> Strip(Task<SubmissionBundle?> task) => (await task.ConfigureAwait(false)) is { } bundle ? bundle with { Contributors = Array.Empty<Guid>() } : null;
+        public AgentPlatform.AgentCatalog.Domain.Rules.ApprovalVerdict Judge(bool requireSecondPerson, Guid approverId, IEnumerable<Guid> makerIds) =>
+            AgentPlatform.AgentCatalog.Domain.Rules.ApprovalRule.Evaluate(approverId, makerIds, requireSecondPerson);
     }
 
     /// <summary>Burst of test requests (QA rate-limit review): 15 connections of one tenant request a test at the same moment; no more than the tenant's 10 per minute are accepted, the rest are 429, and exactly 10 rows exist.</summary>

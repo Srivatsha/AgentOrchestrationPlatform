@@ -144,24 +144,30 @@ public sealed class ConnectionApprovalTests : SettingsTenantTests
         Assert.Equal("Superseded", await TextAsync("SELECT Status FROM connectors.ConnectionSubmissions WHERE SubmissionId = @S;", ("@S", submission.SubmissionId)));
     }
 
-    /// <summary>W18: the SQL trigger refuses a contributor's activation of the revision even when the service is bypassed, and refuses a contributor as the decider of a submission.</summary>
+    /// <summary>
+    /// build-simple-approvals: the SQL triggers refuse the SUBMITTER (and the author) even when the service is bypassed, but no longer refuse a contributor who is neither: a person who only saved earlier
+    /// can activate the revision and decide the submission.
+    /// </summary>
     [Fact]
-    public async Task TriggerRefusesContributorActivation()
+    public async Task Triggers_RefuseTheSubmitterAndTheAuthor_ButNotAContributor()
     {
         var (_, a, _) = await NewTenantAsync(HeldTenant);
         var b = await AnotherAsync(a, CheckerCodes);
         var saved = await a.Wizard.SaveDraftAsync(Save(), default);
-        await b.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("b-edit")), default); // the revision is now authored by B; A is a contributor but not the author
-        Assert.Equal(b.UserId, (await a.Connections.GetRevisionAsync(saved.RevisionId, default)).AuthoredBy);
+        await b.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("b-edit")), default); // the revision is now authored by B
+        await a.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: FixedTestData.UniqueName("a-again")), default); // A saves last: A is the author, B only a contributor
+        Assert.Equal(a.UserId, (await a.Connections.GetRevisionAsync(saved.RevisionId, default)).AuthoredBy);
+        var submission = await a.Approvals.SubmitAsync(saved.ConnectionId, default);
 
-        var activation = await Assert.ThrowsAsync<SqlException>(() => ConnectorFrameworkSupport.ActivateRevisionAsync(saved.RevisionId, a.UserId));
-        Assert.Equal(50495, activation.Number);
+        var decideByTheSubmitter = await Assert.ThrowsAsync<SqlException>(() => ExecAsync(
+            "UPDATE connectors.ConnectionSubmissions SET Status = N'Approved', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE SubmissionId = @S;", ("@U", a.UserId), ("@S", submission.SubmissionId)));
+        Assert.Equal(50494, decideByTheSubmitter.Number);
+        var activationByTheSubmitter = await Assert.ThrowsAsync<SqlException>(() => ConnectorFrameworkSupport.ActivateRevisionAsync(saved.RevisionId, a.UserId));
+        Assert.Contains(activationByTheSubmitter.Number, new[] { 50365, 50495 });
         Assert.Equal("Draft", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
 
-        var submission = await a.Approvals.SubmitAsync(saved.ConnectionId, default);
-        var decide = await Assert.ThrowsAsync<SqlException>(() => ExecAsync(
-            "UPDATE connectors.ConnectionSubmissions SET Status = N'Approved', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE SubmissionId = @S;", ("@U", b.UserId), ("@S", submission.SubmissionId)));
-        Assert.Equal(50494, decide.Number);
+        await ConnectorFrameworkSupport.ActivateRevisionAsync(saved.RevisionId, b.UserId); // the contributor is not a maker: SQL lets them activate
+        Assert.Equal("Active", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
     }
 
     /// <summary>W18: the LEGACY routes refuse owned objects: publishing the owned definition's Draft version and activating the owned connection's revision are both 409 USE_CONNECTION_APPROVAL.</summary>
@@ -321,9 +327,12 @@ public sealed class ConnectionApprovalTests : SettingsTenantTests
     private static async Task<string> ChangedManifestAsync(WizardActor actor, WizardSaveResult saved, string path) =>
         (await actor.Definitions.GetVersionAsync(saved.DefinitionVersionId!.Value, default)).ManifestJson.Replace("\"/vendors\"", "\"" + path + "\"", StringComparison.Ordinal);
 
-    /// <summary>WA-F01: the person who INSERTED the owned Draft version through a path that bypasses the wizard (here the store, as the legacy draft save did) is a contributor: they cannot approve, in the service or in SQL, even though the connection had no Draft revision when they wrote it.</summary>
+    /// <summary>
+    /// build-simple-approvals (was WA-F01): the person who INSERTED the owned Draft version through a path that bypasses the wizard (here the store, as the legacy draft save did) is still RECORDED as a contributor
+    /// (history and display), but a contributor who did not submit the connection and is not the last author of its content can approve it: only the submitter and the authors are makers.
+    /// </summary>
     [Fact]
-    public async Task InsertedDraftVersionAuthor_Refused()
+    public async Task InsertedDraftVersionContributor_MayApprove_WhenNotAMaker()
     {
         var (tenant, a, saved, name) = await LiveAsync();
         var b = await AnotherAsync(a, CheckerCodes);
@@ -334,20 +343,12 @@ public sealed class ConnectionApprovalTests : SettingsTenantTests
         var (view, token) = await LoadAsync(b, submission.SubmissionId);
         Assert.Equal(insertedVersion, submission.DefinitionVersionId);
         Assert.Contains(b.UserId, view.Contributors);
+        Assert.True(view.Approval!.CanApprove);
 
-        await Assert.ThrowsAsync<ConnectorMakerCheckerException>(() => b.Approvals.ApproveAsync(submission.SubmissionId, token, EchoOf(view), default));
+        await b.Approvals.ApproveAsync(submission.SubmissionId, token, EchoOf(view), default);
 
-        Assert.Contains(b.Audit.Events, e => e.Action == WizardAuditAction.Approved && e.Outcome == WizardAuditOutcome.Denied && e.ReasonCode == "MAKER_CHECKER" && e.SubmissionId == submission.SubmissionId);
-        var decide = await Assert.ThrowsAsync<SqlException>(() => ExecAsync(
-            "UPDATE connectors.ConnectionSubmissions SET Status = N'Approved', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE SubmissionId = @S;", ("@U", b.UserId), ("@S", submission.SubmissionId)));
-        Assert.Equal(50494, decide.Number);
-        await ExecAsync("UPDATE connectors.ConnectionRevisions SET Status = N'Superseded' WHERE ConnectionId = @C AND Status = N'Active';", ("@C", saved.ConnectionId)); // free the one-Active slot so the activation reaches the trigger
-        var activation = await Assert.ThrowsAsync<SqlException>(() => ConnectorFrameworkSupport.ActivateRevisionAsync(view.Submission.RevisionId, b.UserId));
-        Assert.Equal(50495, activation.Number);
-        Assert.Equal("Draft", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", view.Submission.RevisionId)));
-        var outsider = await AnotherAsync(a, CheckerCodes);
-        await outsider.Approvals.ApproveAsync(submission.SubmissionId, token, EchoOf(view), default);
         Assert.Equal("Published", await TextAsync("SELECT Status FROM connectors.ConnectorDefinitionVersions WHERE DefinitionVersionId = @V;", ("@V", insertedVersion)));
+        Assert.Equal("Active", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", view.Submission.RevisionId)));
     }
 
     /// <summary>WA-F01: every INSERT and UPDATE of an owned Draft version is recorded against the VERSION whether or not the connection has a Draft revision: two different writers, two rows, and none on the connection's revision contributors.</summary>
@@ -371,9 +372,9 @@ public sealed class ConnectionApprovalTests : SettingsTenantTests
         Assert.Equal("USE_CONNECTION_WIZARD", again.Code);
     }
 
-    /// <summary>WA-F01: the version contributor check also holds in SQL when the DefinitionVersionId contributor row is the only link (direct UPDATE of the submission by a version contributor).</summary>
+    /// <summary>build-simple-approvals (was WA-F01): the SQL backstop on a submission refuses only the SUBMITTER now; a version contributor row no longer blocks a decision.</summary>
     [Fact]
-    public async Task VersionContributorRow_BlocksTheSqlBackstopToo()
+    public async Task SqlBackstop_RefusesTheSubmitter_NotAVersionContributor()
     {
         var (tenant, a, saved, name) = await LiveAsync();
         var b = await AnotherAsync(a, CheckerCodes);
@@ -381,11 +382,12 @@ public sealed class ConnectionApprovalTests : SettingsTenantTests
         await store.SaveDraftAsync(tenant, saved.DefinitionId, b.UserId, await ChangedManifestAsync(a, saved, "/vendors-b"), default);
         await a.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: name, operations: new[] { Operation("list_vendors", "/vendors-b") }), default);
         var submission = await a.Approvals.SubmitAsync(saved.ConnectionId, default);
-        await ExecAsync("DELETE FROM connectors.ConnectionDraftContributors WHERE RevisionId = @R AND UserId = @U;", ("@R", submission.RevisionId), ("@U", b.UserId));
+        const string decideSql = "UPDATE connectors.ConnectionSubmissions SET Status = N'Approved', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE SubmissionId = @S;";
 
-        var decide = await Assert.ThrowsAsync<SqlException>(() => ExecAsync(
-            "UPDATE connectors.ConnectionSubmissions SET Status = N'Approved', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE SubmissionId = @S;", ("@U", b.UserId), ("@S", submission.SubmissionId)));
+        var bySubmitter = await Assert.ThrowsAsync<SqlException>(() => ExecAsync(decideSql, ("@U", a.UserId), ("@S", submission.SubmissionId)));
+        Assert.Equal(50494, bySubmitter.Number);
+        await ExecAsync(decideSql, ("@U", b.UserId), ("@S", submission.SubmissionId)); // the version contributor is not a maker: accepted
 
-        Assert.Equal(50494, decide.Number);
+        Assert.Equal("Approved", await TextAsync("SELECT Status FROM connectors.ConnectionSubmissions WHERE SubmissionId = @S;", ("@S", submission.SubmissionId)));
     }
 }

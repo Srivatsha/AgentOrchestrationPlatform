@@ -28,4 +28,13 @@ public interface IPromotionPolicyProvider
     /// <returns><c>true</c> if separation is required here; defaults to <c>true</c> (the secure
     /// default) when no tenant policy row or no environment row exists.</returns>
     Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, string environmentCode, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// build-simple-approvals: reads the ONE tenant setting "Require a second person" (tenancy.TenantApprovalSettings; the old per-tenant promotion value is folded into it by migration 0085).
+    /// Used to mark a promotion the author gave to their own version as self-approved. A provider that does not read the setting reports "required".
+    /// </summary>
+    /// <param name="tenantId">The tenant (the raw GUID).</param>
+    /// <param name="cancellationToken">Propagates cancellation of the underlying read.</param>
+    /// <returns>True when the tenant requires a second person (also when it has no row).</returns>
+    Task<bool> IsSecondPersonRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default) => Task.FromResult(true);
 }

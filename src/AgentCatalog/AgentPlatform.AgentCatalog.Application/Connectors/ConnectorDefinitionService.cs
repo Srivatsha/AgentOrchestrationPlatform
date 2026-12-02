@@ -86,6 +86,7 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
     private readonly IConnectorImporter _importer;
     private readonly CatalogCallerGuard _guard;
     private readonly ILogger<ConnectorDefinitionService> _logger;
+    private readonly IApprovalPolicy? _approvals;
 
     /// <summary>Creates the service.</summary>
     /// <param name="store">Persistence.</param>
@@ -95,10 +96,12 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="logger">Audit log (ids only, C17).</param>
     /// <param name="importLimiter">The per-user limit on file imports (WA-F11); null applies none (tests and hosts that do not compose it).</param>
+    /// <param name="approvals">The one approval policy (build-simple-approvals); null keeps the strict rule: a second person is required.</param>
     public ConnectorDefinitionService(
         IConnectorDefinitionStore store, IRegisteredEngineSource engines, EngineManifestValidator validator, IConnectorImporter importer,
-        CatalogCallerGuard guard, ILogger<ConnectorDefinitionService> logger, ImportRateLimiter? importLimiter = null)
+        CatalogCallerGuard guard, ILogger<ConnectorDefinitionService> logger, ImportRateLimiter? importLimiter = null, IApprovalPolicy? approvals = null)
     {
+        _approvals = approvals;
         _importLimiter = importLimiter;
         _store = store;
         _engines = engines;
@@ -184,6 +187,7 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
         var expected = RowVersionToken.Parse(expectedRowVersion);
         var engines = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
+        var requireSecondPerson = await _approvals.RequireSecondPersonOrStrictAsync(tenantId, cancellationToken).ConfigureAwait(false);
         try
         {
             await _store.PublishAsync(tenantId, definitionVersionId, userId, expected, version =>
@@ -205,7 +209,8 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
                     throw Invalid(result.Errors);
                 }
 
-                if (version.AuthoredBy == userId)
+                // The one approval rule (build-simple-approvals): the author is refused only while the tenant requires a second person.
+                if (_approvals.JudgeOrStrict(requireSecondPerson, userId, new[] { version.AuthoredBy }) == ApprovalVerdict.Refused)
                 {
                     throw new ConnectorMakerCheckerException("The author of this version cannot publish it: a different person with connectors.publish must review and publish it.");
                 }

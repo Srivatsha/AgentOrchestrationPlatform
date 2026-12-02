@@ -87,6 +87,7 @@ public sealed class ProjectLinkAuditAdapter : IProjectLinkAudit
         Put("scopeName", facts.ScopeName);
         Put("dataScope", facts.DataScope);
         Put("operationCount", facts.OperationCount);
+        Put("selfApproved", facts.SelfApproved is true ? true : null);
         Put("changeKind", facts.ChangeKind);
         Put("jobId", facts.JobId);
     }

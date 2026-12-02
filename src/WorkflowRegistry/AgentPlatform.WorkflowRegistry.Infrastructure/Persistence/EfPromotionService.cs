@@ -31,6 +31,7 @@ public sealed class EfPromotionService : IPromotionService
     private readonly IAgentPinResolver _pinResolver;
     private readonly IDomainEventPublisher _eventPublisher;
     private readonly TimeProvider _timeProvider;
+    private readonly AgentPlatform.AgentCatalog.Domain.Rules.SelfApprovalNote? _selfApproval;
 
     /// <summary>Creates the service.</summary>
     /// <param name="db">The tenant-scoped EF Core context.</param>
@@ -39,14 +40,17 @@ public sealed class EfPromotionService : IPromotionService
     /// <param name="eventPublisher">Publishes <see cref="WorkflowPromotedEvent"/> after a commit.</param>
     /// <param name="timeProvider">Source of the current time, injectable for deterministic tests.</param>
     /// <param name="pinResolver">Resolves pinned agent versions through the Agent Catalog's read contracts.</param>
+    /// <param name="selfApproval">build-simple-approvals: the per-request note a self-promotion marks, so the host can put "selfApproved" on the audit record. Null marks nothing.</param>
     public EfPromotionService(
         WorkflowRegistryDbContext db,
         IPromotionPolicyProvider policyProvider,
         ITenantContextAccessor tenantContextAccessor,
         IDomainEventPublisher eventPublisher,
         TimeProvider timeProvider,
-        IAgentPinResolver pinResolver)
+        IAgentPinResolver pinResolver,
+        AgentPlatform.AgentCatalog.Domain.Rules.SelfApprovalNote? selfApproval = null)
     {
+        _selfApproval = selfApproval;
         _pinResolver = pinResolver;
         _db = db;
         _policyProvider = policyProvider;
@@ -272,10 +276,23 @@ public sealed class EfPromotionService : IPromotionService
     /// and <paramref name="authorId"/> equals <paramref name="approver"/>.</exception>
     private async Task EnsureMakerCheckerAsync(UserId authorId, UserId approver, EnvironmentName environment)
     {
-        var required = await _policyProvider.IsMakerCheckerRequiredAsync(_tenantContextAccessor.Current.Value, environment.Value).ConfigureAwait(false);
-        if (required && authorId.Value == approver.Value)
+        var tenantId = _tenantContextAccessor.Current.Value;
+        var required = await _policyProvider.IsMakerCheckerRequiredAsync(tenantId, environment.Value).ConfigureAwait(false);
+        if (authorId.Value != approver.Value)
+        {
+            return;
+        }
+
+        if (required)
         {
             throw new MakerCheckerViolationException(approver);
+        }
+
+        // The author promotes their own version. When that is allowed because the tenant turned "Require a second person" off (not because this environment asks for no review),
+        // mark the request so the audit record says "self-approved".
+        if (!await _policyProvider.IsSecondPersonRequiredAsync(tenantId).ConfigureAwait(false))
+        {
+            _selfApproval?.Mark();
         }
     }
 }

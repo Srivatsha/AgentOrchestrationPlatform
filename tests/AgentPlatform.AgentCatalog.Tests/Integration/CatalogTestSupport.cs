@@ -400,7 +400,9 @@ internal static class CatalogTestSupport
         var validation = new CatalogValidation(limits);
         var projects = new SqlProjectValidator(tenantId);
         var guard = new CatalogCallerGuard(new FixedTenant(tenantId), new FixedCaller(userId), new FixedPermissions(codes), NullLogger<CatalogCallerGuard>.Instance);
-        IToolCatalogWriter toolWriter = new RecordingToolWriter(new ToolCatalogWriter(toolStore, projects, guard, validation, NullLogger<ToolCatalogWriter>.Instance), recorder);
+        // build-simple-approvals: the real approval policy over the test database's tenancy.TenantApprovalSettings (seeded ON; a test that turns it off holds LockAsync on Test Settings and restores it in finally).
+        var approvals = ApprovalPolicyFor();
+        IToolCatalogWriter toolWriter = new RecordingToolWriter(new ToolCatalogWriter(toolStore, projects, guard, validation, NullLogger<ToolCatalogWriter>.Instance, approvals), recorder);
         IToolCatalogReader toolReader = new ToolCatalogReader(toolStore);
         if (scope is not null)
         {
@@ -411,11 +413,27 @@ internal static class CatalogTestSupport
         return new Actor(
             tenantId,
             userId,
-            new RecordingAgentWriter(new AgentCatalogWriter(agentStore, projects, guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance, CapabilitiesService(capabilityCatalog)), recorder),
+            new RecordingAgentWriter(new AgentCatalogWriter(agentStore, projects, guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance, CapabilitiesService(capabilityCatalog), approvals), recorder),
             toolWriter,
             new AgentCatalogReader(agentStore),
             toolReader);
     }
+
+    /// <summary>The real approval policy over the test database (a fresh self-approval note per call), for the services the tests build by hand.</summary>
+    /// <returns>The policy.</returns>
+    public static AgentPlatform.AgentCatalog.Application.Services.IApprovalPolicy ApprovalPolicyFor() =>
+        new AgentPlatform.AgentCatalog.Application.Services.ApprovalPolicy(
+            new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlApprovalSettingsStore(ConnectionString),
+            new AgentPlatform.AgentCatalog.Domain.Rules.SelfApprovalNote(),
+            NullLogger<AgentPlatform.AgentCatalog.Application.Services.ApprovalPolicy>.Instance);
+
+    /// <summary>Sets a tenant's "Require a second person" through the real settings store (the caller holds LockAsync on Test Settings and restores it in a finally).</summary>
+    /// <param name="tenantId">The held tenant.</param>
+    /// <param name="requireSecondPerson">The value.</param>
+    /// <param name="actorUserId">A fixed user of the tenant (the change is recorded against them).</param>
+    /// <returns>A task.</returns>
+    public static Task SetRequireSecondPersonAsync(Guid tenantId, bool requireSecondPerson, Guid actorUserId) =>
+        new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlApprovalSettingsStore(ConnectionString).UpsertAsync(tenantId, requireSecondPerson, actorUserId, CancellationToken.None);
 
     private static readonly Lazy<SqlCapabilityCatalogReader> RealCatalog = new(() => new SqlCapabilityCatalogReader(ConnectionString));
 

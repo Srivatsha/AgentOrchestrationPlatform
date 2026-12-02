@@ -77,16 +77,33 @@ public sealed class ConnectionWizardController : CatalogControllerBase
     public Task<IActionResult> Update(Guid connectionId, [FromBody] SaveWizardConnectionHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
         Ok(await _wizard.SaveDraftAsync(ToSave(connectionId, request), cancellationToken).ConfigureAwait(false)));
 
-    /// <summary>Submits the connection's Draft for the one approval: records the hashes of the manifest and the revision. 201.</summary>
+    /// <summary>
+    /// Submits the connection's Draft for the one approval: records the hashes of the manifest and the revision. 201.
+    /// build-simple-approvals: the optional body <c>{ link: { projectId, credentialAssetId, dataScope, operations } }</c> asks for the connection's first project link in the same step (a Pending link
+    /// revision tied to the submission; one Approve activates both). The caller must be a project admin of the project (404 or 403 PROJECT_ADMIN_REQUIRED, as for a link request).
+    /// </summary>
     /// <param name="connectionId">The connection id.</param>
+    /// <param name="request">The optional first project link; the body may be omitted.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     [Audited("connectors.connection.submitted")]
     [HttpPost("api/v1/connections/{connectionId:guid}/submit")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
-    public Task<IActionResult> Submit(Guid connectionId, CancellationToken cancellationToken) => RunAsync(async () =>
+    public Task<IActionResult> Submit(Guid connectionId, [FromBody] SubmitConnectionHttpRequest? request, CancellationToken cancellationToken) => RunAsync(async () =>
     {
-        var submission = await _approvals.SubmitAsync(connectionId, cancellationToken).ConfigureAwait(false);
-        return Created($"/api/v1/connections/submissions/{submission.SubmissionId}", submission);
+        try
+        {
+            var link = request?.Link is { } l ? new SubmissionLinkRequest(l.ProjectId ?? Guid.Empty, l.CredentialAssetId, l.DataScope, l.Operations) : null;
+            var submission = await _approvals.SubmitAsync(connectionId, cancellationToken, link).ConfigureAwait(false);
+            return Created($"/api/v1/connections/submissions/{submission.SubmissionId}", submission);
+        }
+        catch (AgentPlatform.AgentCatalog.Domain.Exceptions.ProjectConnectionLinkException ex)
+        {
+            // The link's own coded refusal (PROJECT_ADMIN_REQUIRED, LOGIN_REQUIRED, LOGIN_KIND_NOT_ACCEPTED, DATA_SCOPE_INVALID, LINK_TARGET_NOT_FOUND ...): a plain detail and the code.
+            HttpContext.AuditFacts().Deny(ex.Code);
+            var problem = ProblemDetailsFactory.CreateProblemDetails(HttpContext, statusCode: ex.Status, title: "The project link could not be requested.", detail: ex.Message);
+            problem.Extensions["code"] = ex.Code;
+            return new ObjectResult(problem) { StatusCode = ex.Status };
+        }
     });
 
     /// <summary>Reads the connection's newest submission as the review view (any status). 404 when it never had one.</summary>
@@ -114,8 +131,8 @@ public sealed class ConnectionWizardController : CatalogControllerBase
     });
 
     /// <summary>
-    /// Approves a submission: connectors.publish, If-Match (the view's ETag) and the two echoed hashes. The caller must be neither the submitter nor a contributor (403 MAKER_CHECKER). Publishes
-    /// the definition version and activates the revision in one transaction. 204; 409 SUBMISSION_STALE when what was shown is not what is stored; 428 without If-Match.
+    /// Approves a submission: connectors.publish, If-Match (the view's ETag) and the two echoed hashes. The caller must not be the submitter or an author while the tenant requires a second person (403 MAKER_CHECKER);
+    /// contributors who did not submit it may approve. Publishes the definition version, activates the revision and approves the tied first project link, if any, in one transaction. 204; 409 SUBMISSION_STALE when what was shown is not what is stored; 428 without If-Match.
     /// </summary>
     /// <param name="submissionId">The submission id.</param>
     /// <param name="request">The echoed hashes.</param>
@@ -180,3 +197,14 @@ public sealed class ConnectionWizardController : CatalogControllerBase
         { } value => value.GetRawText(),
     };
 }
+
+/// <summary>Wire body of POST api/v1/connections/{connectionId}/submit (optional).</summary>
+/// <param name="Link">The first project link to request with the connection, or null.</param>
+public sealed record SubmitConnectionHttpRequest(SubmitConnectionLinkHttpRequest? Link);
+
+/// <summary>The first project link a maker asks for while submitting a connection.</summary>
+/// <param name="ProjectId">The project to link the connection to (the caller must be a project admin of it).</param>
+/// <param name="CredentialAssetId">The login (a Credential asset), or null for a connection that signs in with none.</param>
+/// <param name="DataScope">all or selected (default all).</param>
+/// <param name="Operations">The operation keys of a selected scope.</param>
+public sealed record SubmitConnectionLinkHttpRequest(Guid? ProjectId, Guid? CredentialAssetId, string? DataScope, List<string?>? Operations);
