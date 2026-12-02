@@ -132,7 +132,7 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
         _registry.Add(entry);
         try
         {
-            await _audit.OpenedAsync(new BrowserSessionOpened(binding.TenantId, binding.ProjectId, binding.RunId, nodeId, binding.ConnectionId, revisionId, label, mode), cancellationToken).ConfigureAwait(false);
+            await _audit.OpenedAsync(new BrowserSessionOpened(binding.TenantId, binding.ProjectId, binding.RunId, nodeId, binding.ConnectionId, revisionId, label, mode, auditContext.Capability), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

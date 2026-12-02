@@ -17,6 +17,8 @@
 //     connector or session is created; failures are returned as a Refused result.
 //   * A tool with no credential pointer, or whose credential target type is not the one this Runner's
 //     session provider serves, is refused rather than defaulted to some scope.
+//   * build-capabilities-17b: a call whose name is an ACTION OF THIS STEP'S CAPABILITY PLAN (browser_click, sql_read_table, calculate_evaluate ...) goes to CapabilityActionRuntime, which runs the same
+//     project link gate and engine rules a tool call does; a name in neither the pinned tools nor the plan is refused tool_not_allowed. The plan is fixed before the first call: nothing a result says can add to it.
 //   * A Documents tool with operation read_document (build-pdf-document-reading) never opens a session or a connector: it runs ReadDocumentRuntime, which
 //     reads an artifact of this run with the run's tenant, after the availability refusal and before any argument mapping. No credential pointer is needed.
 // build-project-connections D4: the first thing the definition runtime does is the project link gate; a link refusal comes back as ToolInvocationErrorKind.LinkRefused (the Harness stops the agent loop
@@ -54,6 +56,7 @@ public sealed class PinnedToolBinding : IToolBinding
     private readonly ILogger _logger;
     private readonly DefinitionRunContext? _definition;
     private readonly DocumentRunContext? _documents;
+    private readonly CapabilityRunContext? _capabilities;
 
     /// <summary>Code: this binding was built without the document runtime.</summary>
     public const string DocumentRuntimeUnavailableCode = "DOCUMENT_RUNTIME_UNAVAILABLE";
@@ -66,6 +69,7 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <param name="logger">Logger (NLog behind ILogger).</param>
     /// <param name="definition">The definition path (build-connector-framework): the runtime for definition-backed tools and the read_artifact tool of this node visit. Null means definition tools are refused with DEFINITION_RUNTIME_UNAVAILABLE.</param>
     /// <param name="documents">The document path (build-pdf-document-reading): the runtime for Documents/read_document tools and the run's tenant. Null means such tools are refused with DOCUMENT_RUNTIME_UNAVAILABLE.</param>
+    /// <param name="capabilities">build-capabilities-17b: this step's capability plan and runtime; null offers no capability action.</param>
     public PinnedToolBinding(
         IReadOnlyList<PinnedTool> tools,
         string nodeId,
@@ -73,8 +77,10 @@ public sealed class PinnedToolBinding : IToolBinding
         ISessionProvider sessionProvider,
         ILogger logger,
         DefinitionRunContext? definition = null,
-        DocumentRunContext? documents = null)
+        DocumentRunContext? documents = null,
+        CapabilityRunContext? capabilities = null)
     {
+        _capabilities = capabilities;
         _documents = documents;
         _tools = tools.ToDictionary(t => t.Name, StringComparer.Ordinal);
         _nodeId = nodeId;
@@ -86,11 +92,13 @@ public sealed class PinnedToolBinding : IToolBinding
 
     /// <inheritdoc/>
     public IReadOnlyCollection<string> AllowedToolNames =>
-        _definition?.ReadArtifact is null ? _tools.Keys.ToArray() : _tools.Keys.Append(ReadArtifactTool.ToolName).ToArray();
+        (_definition?.ReadArtifact is null ? _tools.Keys : _tools.Keys.Append(ReadArtifactTool.ToolName))
+            .Concat(_capabilities?.Plan.Actions.Select(a => a.Name) ?? Enumerable.Empty<string>()).ToArray();
 
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
+    /// 0. A name in this step's capability plan is served by CapabilityActionRuntime (link gate, engine rules, audit), and nothing below runs.
     /// 1. Look the name up in the pinned set only (defence in depth: the Harness already checked it).
     /// 1b. Refuse a Planned operation (OPERATION_NOT_AVAILABLE) before anything else runs; nothing is executed.
     /// 2. Validate the arguments against the pinned input schema; refuse on failure, before any connector or session.
@@ -106,6 +114,12 @@ public sealed class PinnedToolBinding : IToolBinding
             // The built-in tool (C42, C43): offered only when the agent pins a definition-backed tool; same tenant, project and run only.
             var read = await readArtifact.ReadAsync(_definition.TenantId, request.RunId, request.ArgumentsJson, ct).ConfigureAwait(false);
             return new ToolInvocationResult(request.ToolCallId, read.Succeeded, read.Json, read.Succeeded ? ToolInvocationErrorKind.None : ToolInvocationErrorKind.Refused);
+        }
+
+        if (_capabilities?.Plan.Find(request.ToolName) is { } capabilityAction)
+        {
+            // build-capabilities-17b: a capability action of this step's plan (the Harness already checked the name against AllowedToolNames).
+            return await _capabilities.Runtime.InvokeAsync(_capabilities.TenantId, _nodeId, capabilityAction, request, ct).ConfigureAwait(false);
         }
 
         if (!_tools.TryGetValue(request.ToolName, out var tool))

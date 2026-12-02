@@ -39,7 +39,7 @@ public sealed partial class DefinitionToolRuntime
         var outcome = await _browser.RunAsync(
             new BrowserToolCall(
                 call.TenantId, call.RunId, call.NodeId, tool.ToolVersionId, tool.EffectiveOperationKey ?? string.Empty, tool.ConnectorDefinitionVersionId, tool.ConnectionId,
-                tool.CredentialTargetType, tool.CredentialScopeName, tool.FixedParametersJson, call.ArgumentsJson, tool.MaxRecordsPerCall),
+                tool.CredentialTargetType, tool.CredentialScopeName, tool.FixedParametersJson, call.ArgumentsJson, tool.MaxRecordsPerCall, call.Capability),
             cancellationToken).ConfigureAwait(false);
         if (outcome.ErrorCode == LoginNotInVaultCode && tool.Pin is { } pin)
         {

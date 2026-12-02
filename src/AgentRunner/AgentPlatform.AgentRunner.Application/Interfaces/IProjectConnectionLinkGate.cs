@@ -66,7 +66,8 @@ public interface IProjectConnectionLinkGate
 /// <param name="OperationKey">The pinned operation key, or null.</param>
 /// <param name="ToolVersionId">The pinned tool version.</param>
 /// <param name="ReasonCode">PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED or LINK_LOGIN_INVALID.</param>
-public sealed record ProjectLinkRefusal(Guid TenantId, Guid? ProjectId, Guid RunId, string NodeId, Guid ConnectionId, string? OperationKey, Guid ToolVersionId, string ReasonCode);
+/// <param name="Capability">The capability key when a capability action (not a tool) was refused; null for a tool.</param>
+public sealed record ProjectLinkRefusal(Guid TenantId, Guid? ProjectId, Guid RunId, string NodeId, Guid ConnectionId, string? OperationKey, Guid ToolVersionId, string ReasonCode, string? Capability = null);
 
 /// <summary>Records a link refusal in the platform audit (best effort: a failed write never changes the refusal).</summary>
 public interface IProjectLinkRefusalAudit

@@ -31,14 +31,14 @@ public sealed class RunnerArtifactSink : IResultArtifactSink, IBinaryArtifactSin
     /// <remarks>
     /// Steps:
     /// 1. Read the run's project from its own records (tenant from the validated run context).
-    /// 2. Turn the node id into its Guid key and hand the document to the writer with the tool version that produced it.
+    /// 2. Turn the node id into its Guid key and hand the document to the writer with the tool version that produced it (Guid.Empty, a capability action of build-capabilities-17b, is stored as no tool version).
     /// 3. Return the artifact id or the writer's code.
     /// </remarks>
     public async Task<ArtifactSinkResult> WriteAsync(ArtifactSinkScope scope, byte[] document, int recordCount, CancellationToken cancellationToken)
     {
         var attribution = await _attribution.GetAsync(scope.TenantId, scope.RunId, cancellationToken).ConfigureAwait(false);
         var result = await _writer.WriteAsync(
-            new ArtifactWriteRequest(scope.TenantId, attribution.ProjectId, scope.RunId, NodeKey.FromNodeId(scope.NodeId), scope.ToolVersionId, recordCount, document),
+            new ArtifactWriteRequest(scope.TenantId, attribution.ProjectId, scope.RunId, NodeKey.FromNodeId(scope.NodeId), scope.ToolVersionId == Guid.Empty ? null : scope.ToolVersionId, recordCount, document),
             cancellationToken).ConfigureAwait(false);
         return new ArtifactSinkResult(result.ArtifactId, result.UnavailableCode);
     }
@@ -54,7 +54,7 @@ public sealed class RunnerArtifactSink : IResultArtifactSink, IBinaryArtifactSin
     {
         var attribution = await _attribution.GetAsync(scope.TenantId, scope.RunId, cancellationToken).ConfigureAwait(false);
         var result = await _writer.WriteAsync(
-            new ArtifactWriteRequest(scope.TenantId, attribution.ProjectId, scope.RunId, NodeKey.FromNodeId(scope.NodeId), scope.ToolVersionId, 0, content, contentType),
+            new ArtifactWriteRequest(scope.TenantId, attribution.ProjectId, scope.RunId, NodeKey.FromNodeId(scope.NodeId), scope.ToolVersionId == Guid.Empty ? null : scope.ToolVersionId, 0, content, contentType),
             cancellationToken).ConfigureAwait(false);
         return new ArtifactSinkResult(result.ArtifactId, result.UnavailableCode);
     }

@@ -1,6 +1,9 @@
 // File: AgentInvokeNodeExecutor.cs
 // build-project-connections D4: a tool refused by the project link gate (HarnessOutcome.ToolPlatformFault whose tool error carries PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED or LINK_LOGIN_INVALID) fails the node
 // as Validation (never retried) with the tool's plain message, unlike a browser platform fault (Transient). This runs inside the activity; no orchestration step changed.
+// build-capabilities-17b: an agent version that DECLARES capabilities (Browser or Sql on a fixed connection, Calculate) also offers the model one action per allowed, enabled operation ({capability}_{operation}),
+// planned here by CapabilityActionPlanner and served by CapabilityActionRuntime through the same project link gate and engine rules as tools. A plan that cannot be built fails the node Validation before any model call;
+// a capability refusal that is the platform's to fix (CAPABILITY_* step codes) fails the node like a link refusal. No orchestration step changed: all of this runs inside this activity.
 // The "agent.invoke" node type: runs one pinned, published agent version inside a workflow.
 //
 // It runs as a DTF activity (like every executor), so reading the agent definition here is replay-safe:
@@ -78,6 +81,8 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     private readonly IRunAttributionReader? _runAttribution;
     private readonly ReadDocumentRuntime? _documentRuntime;
     private readonly IJsonSchemaValidator _schemas;
+    private readonly CapabilityActionPlanner? _capabilityPlanner;
+    private readonly CapabilityActionRuntime? _capabilityRuntime;
 
     /// <summary>Creates the executor.</summary>
     /// <param name="loader">Loads the pinned agent version through the catalog read contracts.</param>
@@ -91,6 +96,8 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// <param name="runAttribution">The run's own project, for read_artifact's same-project rule.</param>
     /// <param name="documentRuntime">The built-in document reader (null: a Documents tool is refused with DOCUMENT_RUNTIME_UNAVAILABLE).</param>
     /// <param name="schemas">The JSON Schema validator for contract schemas (null: the shared BCL validator).</param>
+    /// <param name="capabilityPlanner">Plans the capability actions of a version that declares capabilities (null: such a version fails Validation, so a capability is never silently dropped).</param>
+    /// <param name="capabilityRuntime">Serves capability action calls (null with a planner is refused the same way).</param>
     public AgentInvokeNodeExecutor(
         PinnedAgentLoader loader,
         IAgentHarness harness,
@@ -102,8 +109,12 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         AgentPlatform.Artifacts.Application.Interfaces.IArtifactContentReader? artifactReader = null,
         IRunAttributionReader? runAttribution = null,
         ReadDocumentRuntime? documentRuntime = null,
-        IJsonSchemaValidator? schemas = null)
+        IJsonSchemaValidator? schemas = null,
+        CapabilityActionPlanner? capabilityPlanner = null,
+        CapabilityActionRuntime? capabilityRuntime = null)
     {
+        _capabilityPlanner = capabilityPlanner;
+        _capabilityRuntime = capabilityRuntime;
         _schemas = schemas ?? JsonSchemaValidator.Default;
         _documentRuntime = documentRuntime;
         _definitionRuntime = definitionRuntime;
@@ -116,6 +127,12 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         _redaction = redaction;
         _logger = logger;
     }
+
+    /// <summary>The names a capability action may not take: the pinned tools' names and the two built-in tool names (read_artifact and submit_result).</summary>
+    /// <param name="pinnedToolNames">The names of the agent version's pinned tools.</param>
+    /// <returns>The reserved names the planner checks every action name against (ordinal, ignoring case).</returns>
+    public static IReadOnlyList<string> ReservedActionNames(IEnumerable<string> pinnedToolNames) =>
+        pinnedToolNames.Append(ReadArtifactTool.ToolName).Append(ResultEnvelopeSchema.ToolName).ToList();
 
     /// <inheritdoc/>
     public bool CanHandle(string nodeType) => string.Equals(nodeType, NodeType, StringComparison.Ordinal);
@@ -187,13 +204,35 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         var budget = TokenBudget.Create(version.MaxContextTokens, reserved);
         var schemas = agent.Tools.Select(BuildSchema).ToList();
 
+        // build-capabilities-17b: the capability actions of this step (decision B). A version that declares capabilities needs the planner and the runtime; one without them cannot run (never silently without its capability).
+        var capabilityPlan = CapabilityPlan.Empty;
+        if (version.Capabilities is { Count: > 0 } declaredCapabilities)
+        {
+            if (_capabilityPlanner is null || _capabilityRuntime is null)
+            {
+                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, "This agent version uses capabilities, which this runner cannot run, so the step was not started.");
+            }
+
+            var reservedNames = ReservedActionNames(agent.Tools.Select(t => t.Name));
+            var planned = await _capabilityPlanner.PlanAsync(context.TenantId, declaredCapabilities, reservedNames, cancellationToken).ConfigureAwait(false);
+            if (planned.Plan is null)
+            {
+                _logger.LogWarning("Node {NodeId}: the capabilities of agent version {AgentVersionId} cannot be planned ({Code}); no model call was made.", context.NodeId, options.AgentVersionId, planned.FailureCode);
+                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, planned.FailureMessage!);
+            }
+
+            capabilityPlan = planned.Plan;
+            schemas.AddRange(capabilityPlan.Actions.Select(BuildCapabilitySchema));
+        }
+
         // build-connector-framework (D9): read_artifact is offered ONLY when the agent pins at least one definition-backed tool (or, build-pdf-document-reading,
         // a Documents read_document tool, whose large results are stored as artifacts too), with a budget that
         // lives for this node visit (one binding per execution). The tenant is the run's.
         DefinitionRunContext? definitionContext = null;
         if (_definitionRuntime is not null)
         {
-            var readArtifact = _artifactReader is not null && _runAttribution is not null && agent.Tools.Any(t => t.Definition.IsDefinitionBacked || ConnectorOperationRule.IsReadDocument(t.Definition.ConnectorType, t.Definition.EffectiveOperationKey))
+            var readArtifact = _artifactReader is not null && _runAttribution is not null
+                && (agent.Tools.Any(t => t.Definition.IsDefinitionBacked || ConnectorOperationRule.IsReadDocument(t.Definition.ConnectorType, t.Definition.EffectiveOperationKey)) || capabilityPlan.Actions.Any(a => a.ConnectionId is not null))
                 ? new ReadArtifactTool(_artifactReader, _runAttribution, _logger)
                 : null;
             definitionContext = new DefinitionRunContext(context.TenantId, _definitionRuntime, readArtifact);
@@ -209,7 +248,8 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         }
 
         var documentContext = _documentRuntime is null ? null : new DocumentRunContext(context.TenantId, _documentRuntime);
-        var binding = new PinnedToolBinding(agent.Tools, context.NodeId, _connectorRegistry, _sessionProvider, _logger, definitionContext, documentContext);
+        var capabilityContext = capabilityPlan.Actions.Count == 0 || _capabilityRuntime is null ? null : new CapabilityRunContext(context.TenantId, capabilityPlan, _capabilityRuntime);
+        var binding = new PinnedToolBinding(agent.Tools, context.NodeId, _connectorRegistry, _sessionProvider, _logger, definitionContext, documentContext, capabilityContext);
         var taskInput = structuredInput ?? options.TaskInput ?? context.PreviousOutputPayloadJson ?? string.Empty;
         if (structuredInput is null && AgentPlatform.WorkflowRegistry.Application.Validation.ArtifactBindingRule.IsArtifactRef(taskInput))
         {
@@ -320,7 +360,7 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
                     $"The agent's prompt does not fit its context limit of {version.MaxContextTokens} tokens.", output);
             case HarnessOutcome.LlmBudgetExceeded:
                 return NodeResult.Failed(context.NodeId, NodeErrorCategory.Transient, "The run's LLM token budget was exceeded during this agent run.", output);
-            case HarnessOutcome.ToolPlatformFault when DefinitionToolRuntime.IsLinkRefusalCode(PlatformFaultCode(result.ErrorMessage)):
+            case HarnessOutcome.ToolPlatformFault when DefinitionToolRuntime.IsLinkRefusalCode(PlatformFaultCode(result.ErrorMessage)) || CapabilityActionCodes.IsStepFailureCode(PlatformFaultCode(result.ErrorMessage)):
                 // build-project-connections D4: the run's project has no usable link to the tool's connection (or the link does not allow the operation, or its login was replaced). Neither the model nor a
                 // retry can fix it, so the node fails Validation (never retried, like an exhausted loop) with the plain message; the call is in the step output's tool records and the model was not told.
                 _logger.LogWarning("Node {NodeId}: agent {AgentName} v{VersionNumber} stopped by a project link refusal ({Code}); the node is not retried.", context.NodeId, version.AgentName, version.VersionNumber, PlatformFaultCode(result.ErrorMessage));
@@ -329,7 +369,7 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
             {
                 // Browser crash retry (owner 2026-11-26): the engine already closed what was left and did nothing else. Whether the node retries is the node's own retry policy; the only
                 // decision here is the safe default for a step that already acted (see BrowserCrashPolicy). Transient is retried with a fresh browser and a fresh sign-in; Validation is not.
-                var decision = DecideBrowserCrash(context, result, agent.Tools, retryAfterBrowserCrash);
+                var decision = DecideBrowserCrash(context, result, agent.Tools, retryAfterBrowserCrash, capabilityPlan);
                 _logger.LogWarning("Node {NodeId}: agent {AgentName} v{VersionNumber} lost its browser ({Code}); outcome {Category}.", context.NodeId, version.AgentName, version.VersionNumber, BrowserSessionLostCode, decision.Category);
                 return NodeResult.Failed(context.NodeId, decision.Category, decision.Message, output);
             }
@@ -357,6 +397,7 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// <param name="result">The Harness result, whose recorded tool calls say what the attempt tried.</param>
     /// <param name="tools">The agent's pinned tools (tool name to operation key).</param>
     /// <param name="optedIn">The RetryAfterBrowserCrash choice.</param>
+    /// <param name="capabilities">build-capabilities-17b: this step's capability plan; its browser actions count like browser tools (a click may have acted before the crash).</param>
     /// <returns>The decision.</returns>
     /// <remarks>
     /// Steps:
@@ -364,12 +405,17 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// 2. Classify them with <see cref="BrowserSubmitClassifier"/>; the call that met the crash is among them, because it may have acted before the browser died.
     /// 3. Hand attempt, limit, the classification and the opt-in to <see cref="BrowserCrashPolicy.Decide"/>.
     /// </remarks>
-    internal static BrowserCrashDecision DecideBrowserCrash(NodeContext context, HarnessResult result, IReadOnlyList<PinnedTool> tools, bool optedIn)
+    internal static BrowserCrashDecision DecideBrowserCrash(NodeContext context, HarnessResult result, IReadOnlyList<PinnedTool> tools, bool optedIn, CapabilityPlan? capabilities = null)
     {
         var operationByTool = tools
             .Where(t => DefinitionToolRuntime.IsBrowserTool(t.Definition))
             .GroupBy(t => t.Definition.ToolName, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First().Definition.EffectiveOperationKey, StringComparer.Ordinal);
+        foreach (var action in capabilities?.Actions.Where(a => a.CapabilityKey == CapabilityRegistry.Browser) ?? Enumerable.Empty<CapabilityAction>())
+        {
+            operationByTool[action.Name] = action.OperationKey; // a capability browser action may have acted before the browser died, exactly like a browser tool
+        }
+
         var keys = (result.ToolCalls ?? Array.Empty<HarnessToolCallRecord>())
             .Where(c => !c.Refused)
             .Select(c => operationByTool.TryGetValue(c.ToolName, out var key) ? key : null);
@@ -456,6 +502,21 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         }
 
         return Cap($"The browser could not be used: {detail} ({code}). The step failed.");
+    }
+
+    /// <summary>Builds the schema document the model is offered for one capability action (build-capabilities-17b).</summary>
+    /// <param name="action">The planned action.</param>
+    /// <returns>JSON <c>{ name, description, input_schema }</c> from the capability list's name and description and the closed input schema; it holds no connection, host, login, vault name or SQL text.</returns>
+    /// <remarks>Steps: parse the plan's schema text and serialize it with the action's name and description.</remarks>
+    internal static string BuildCapabilitySchema(CapabilityAction action)
+    {
+        using var schema = JsonDocument.Parse(action.InputSchemaJson);
+        return JsonSerializer.Serialize(new
+        {
+            name = action.Name,
+            description = action.Description,
+            input_schema = schema.RootElement
+        });
     }
 
     /// <summary>Builds the schema document the model is offered for one pinned tool version.</summary>

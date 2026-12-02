@@ -42,7 +42,8 @@ namespace AgentPlatform.AgentRunner.Infrastructure.AgentInvoke;
 /// <param name="NodeId">The graph node id.</param>
 /// <param name="Tool">The pinned tool version.</param>
 /// <param name="ArgumentsJson">The model's arguments.</param>
-public sealed record DefinitionToolCall(Guid TenantId, Guid RunId, string NodeId, ToolVersionDefinition Tool, string ArgumentsJson);
+/// <param name="Capability">build-capabilities-17b: the capability key (browser, sql) when the call is a capability action (the tool is then a synthesized, never-stored pin), else null; passed to the engine so its audit records carry it.</param>
+public sealed record DefinitionToolCall(Guid TenantId, Guid RunId, string NodeId, ToolVersionDefinition Tool, string ArgumentsJson, string? Capability = null);
 
 /// <summary>What a tool binding needs to run definition-backed tools and offer read_artifact for one node visit.</summary>
 /// <param name="TenantId">The run's tenant (from the validated run context).</param>
@@ -510,7 +511,7 @@ public sealed partial class DefinitionToolRuntime
         _logger.LogWarning("Node {NodeId}: the call to connection {ConnectionId} was refused by the project link check ({Code}); nothing was sent and no lease was requested.", call.NodeId, pin.ConnectionId, code);
         if (_refusalAudit is not null)
         {
-            await _refusalAudit.RecordAsync(new ProjectLinkRefusal(call.TenantId, projectId, call.RunId, call.NodeId, pin.ConnectionId, pin.OperationKey, call.Tool.ToolVersionId, code), cancellationToken).ConfigureAwait(false);
+            await _refusalAudit.RecordAsync(new ProjectLinkRefusal(call.TenantId, projectId, call.RunId, call.NodeId, pin.ConnectionId, pin.OperationKey, call.Tool.ToolVersionId, code, call.Capability), cancellationToken).ConfigureAwait(false);
         }
 
         return new DefinitionToolOutcome(null, code, message, true, LinkRefused: true);

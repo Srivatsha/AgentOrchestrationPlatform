@@ -161,7 +161,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         var projectId = await ReadProjectAsync(call, cancellationToken).ConfigureAwait(false);
         var binding = new BrowserSessionBinding(call.TenantId, projectId, call.RunId, connectionId);
         var policy = new BrowserEgressPolicy(_environment.AllowsPlainHttp, FixedDestinationProtections.IsDevelopment(_environment.Name), _platformEndpoints);
-        var audit = new BrowserAuditContext(call.TenantId, projectId, call.RunId, call.NodeId, connectionId, revision.RevisionId);
+        var audit = new BrowserAuditContext(call.TenantId, projectId, call.RunId, call.NodeId, connectionId, revision.RevisionId, call.Capability);
 
         if (bound.Open is { } requested)
         {
