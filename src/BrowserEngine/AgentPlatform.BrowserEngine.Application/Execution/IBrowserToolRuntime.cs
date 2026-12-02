@@ -19,9 +19,10 @@ namespace AgentPlatform.BrowserEngine.Application.Execution;
 /// <param name="FixedParametersJson">The tool's fixed parameters, or null.</param>
 /// <param name="ArgumentsJson">The model's arguments; bound only against the operation's declaration.</param>
 /// <param name="ToolMaxRecordsPerCall">The tool's own record cap for extract_table, or null.</param>
+/// <param name="Capability">build-capabilities-17b: the capability key (for example browser) when the call is a capability action, else null for a tool call; written to the browser audit events. A key, never a value.</param>
 public sealed record BrowserToolCall(
     Guid TenantId, Guid RunId, string NodeId, Guid ToolVersionId, string OperationKey, Guid? DefinitionVersionId, Guid? ConnectionId,
-    string? ToolCredentialTargetType, string? ToolCredentialScopeName, string? FixedParametersJson, string ArgumentsJson, int? ToolMaxRecordsPerCall = null);
+    string? ToolCredentialTargetType, string? ToolCredentialScopeName, string? FixedParametersJson, string ArgumentsJson, int? ToolMaxRecordsPerCall = null, string? Capability = null);
 
 /// <summary>The outcome of one browser tool call.</summary>
 /// <param name="ResultJson">The JSON handed to the model on success (always carries "untrusted": true), else null.</param>

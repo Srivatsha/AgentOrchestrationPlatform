@@ -72,10 +72,11 @@ public static class RelationalAuditActions
 /// <param name="LoginCanWrite">SE-B09/SE-B11: whether the write-right probe of a query test or link login check reported write rights; null when not probed.</param>
 /// <param name="LinkId">build-project-connections-b L2: the project link whose login a link login check examined, or null. An id, never a value.</param>
 /// <param name="LinkRevisionId">build-project-connections-b L2: the link revision whose frozen login was examined, or null. An id, never a value.</param>
+/// <param name="Capability">build-capabilities-17b: the capability key (sql) of a capability action, or null for a tool call. A key, never a value.</param>
 public sealed record RelationalUsageRecord(
     string Action, Guid TenantId, Guid? ProjectId, Guid? RunId, string? NodeKey, int? ActivityAttempt, Guid? UserId, Guid? DefinitionVersionId, string? OperationKey,
     string? OperationKind, Guid? ToolVersionId, Guid ConnectionId, Guid? RevisionId, int? RowCount, bool Truncated, string? TruncatedBy, long? Bytes, long DurationMs, Guid? ArtifactId, string Outcome,
-    Guid? JobId = null, QueryTextDigest? QueryTextSha256 = null, int? ColumnCount = null, bool? LoginCanWrite = null, Guid? LinkId = null, Guid? LinkRevisionId = null);
+    Guid? JobId = null, QueryTextDigest? QueryTextSha256 = null, int? ColumnCount = null, bool? LoginCanWrite = null, Guid? LinkId = null, Guid? LinkRevisionId = null, string? Capability = null);
 
 /// <summary>A SHA-256 digest as 64 lower-case hex characters, and nothing else (SE-B09): the only way to put a query-text reference into a usage record, so the record still cannot carry a value or SQL.</summary>
 public readonly record struct QueryTextDigest

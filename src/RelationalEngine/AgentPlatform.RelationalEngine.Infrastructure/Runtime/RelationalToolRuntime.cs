@@ -282,7 +282,7 @@ public sealed class RelationalToolRuntime : IRelationalToolRuntime
             await _recorder.RecordAsync(
                 new RelationalUsageRecord(
                     RelationalAuditActions.QueryExecuted, call.TenantId, attribution.ProjectId, call.RunId, call.NodeId, null, attribution.UserId, version.DefinitionVersionId, spec.Key, kind, call.ToolVersionId,
-                    call.ConnectionId, revision.RevisionId, shaped.RowCount, shaped.Truncated, shaped.Truncated ? truncatedBy ?? "rows" : null, bytes, watch.ElapsedMilliseconds, artifactId, "OK"),
+                    call.ConnectionId, revision.RevisionId, shaped.RowCount, shaped.Truncated, shaped.Truncated ? truncatedBy ?? "rows" : null, bytes, watch.ElapsedMilliseconds, artifactId, "OK", Capability: call.Capability),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -353,7 +353,7 @@ public sealed class RelationalToolRuntime : IRelationalToolRuntime
             await _recorder.RecordAsync(
                 new RelationalUsageRecord(
                     action, call.TenantId, attribution.ProjectId, call.RunId, call.NodeId, null, attribution.UserId, definitionVersionId, operationKey, kind, call.ToolVersionId, call.ConnectionId, revisionId,
-                    action == RelationalAuditActions.QueryFailed ? rows : null, false, null, action == RelationalAuditActions.QueryFailed ? bytes : null, watch.ElapsedMilliseconds, null, code),
+                    action == RelationalAuditActions.QueryFailed ? rows : null, false, null, action == RelationalAuditActions.QueryFailed ? bytes : null, watch.ElapsedMilliseconds, null, code, Capability: call.Capability),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

@@ -65,7 +65,8 @@ public sealed class RelationalRunnerAuditEventTypes : IAuditEventTypeProvider
                 AuditAttributeSpec.Integer("rowCount", loggable: true),
                 AuditAttributeSpec.Integer("bytes", loggable: true),
                 AuditAttributeSpec.Flag("truncated", loggable: true),
-                AuditAttributeSpec.Identifier("artifactId", loggable: true)));
+                AuditAttributeSpec.Identifier("artifactId", loggable: true),
+                AuditAttributeSpec.Text("capability", 20, loggable: true))); // build-capabilities-17b: the capability key of a capability action
         }
 
         // SE-B09: the query test record: fixed fields only (ids, a digest of the text, counts, flags); never the text, a value or a row. Outcome code is the reason code, elapsed time the duration.
@@ -255,6 +256,7 @@ public sealed class RelationalRunnerAudit : IDatabaseLoginDeliveryAudit, IRelati
         Put(attributes, "rowCount", record.RowCount);
         Put(attributes, "bytes", record.Bytes);
         Put(attributes, "artifactId", record.ArtifactId);
+        Put(attributes, "capability", record.Capability);
         if (string.Equals(record.Action, RelationalAuditActions.QueryTested, StringComparison.Ordinal))
         {
             // SE-B09: a query test record carries its own fixed attribute set (the engine actions' set does not apply to it).

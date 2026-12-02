@@ -286,7 +286,11 @@ public static class AgentInvokeTestSupport
         var guard = new CatalogCallerGuard(new FixedTenant(tenantId), new FixedCaller(userId), new FixedPermissions(codes), NullLogger<CatalogCallerGuard>.Instance);
         return new Actor(
             tenantId, userId,
-            new AgentCatalogWriter(agentStore, new AnyProject(), guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance),
+            // build-capabilities-17b: the writer judges declared capabilities with the real services (the rest of the Runner tests declare none, so nothing changes for them).
+            new AgentCatalogWriter(agentStore, new AnyProject(), guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance,
+                new CapabilityDeclarationService(
+                    new SqlCapabilityCatalogReader(SqlTestSupport.ConnectionString), new SqlCapabilityConnectionReader(SqlTestSupport.ConnectionString),
+                    new SqlConnectorAvailabilityReader(SqlTestSupport.ConnectionString), new SqlSecureTextAssetCheck(SqlTestSupport.ConnectionString))),
             new ToolCatalogWriter(toolStore, new AnyProject(), guard, validation, NullLogger<ToolCatalogWriter>.Instance),
             new AgentCatalogReader(agentStore),
             new ToolCatalogReader(toolStore));

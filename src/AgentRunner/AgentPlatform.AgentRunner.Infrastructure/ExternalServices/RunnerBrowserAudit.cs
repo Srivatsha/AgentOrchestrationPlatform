@@ -61,15 +61,15 @@ public sealed class BrowserAuditEventTypes : IAuditEventTypeProvider
     /// <inheritdoc/>
     public IEnumerable<AuditEventTypeDefinition> Definitions { get; } = new[]
     {
-        AuditEventTypeDefinition.Of(SessionOpened, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Text("browserKind", 20, true), AuditAttributeSpec.Text("sessionMode", 20, true), AuditAttributeSpec.Text("handlePrefix", 8, true)),
-        AuditEventTypeDefinition.Of(SessionClosed, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Text("handlePrefix", 8, true), AuditAttributeSpec.Text("reason", 20, true), AuditAttributeSpec.Integer("durationMs", true), AuditAttributeSpec.Integer("pageCount", true), AuditAttributeSpec.Integer("refusedRequestCount", true)),
-        AuditEventTypeDefinition.Of(SecureTextUsed, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Text("targetHost", 253, true), AuditAttributeSpec.Text("fieldKind", 20, true), AuditAttributeSpec.Integer("frameDepth", true)),
-        AuditEventTypeDefinition.Of(SecureTextRefused, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Text("targetHost", 253, true), AuditAttributeSpec.Text("reasonCode", 60, true)),
-        AuditEventTypeDefinition.Of(SecureTextAssetResolved, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Identifier("assetId", true)),
-        AuditEventTypeDefinition.Of(SecureTextLeaseGranted, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Identifier("assetId", true), AuditAttributeSpec.Identifier("linkId", true), AuditAttributeSpec.Identifier("linkRevisionId", true)),
-        AuditEventTypeDefinition.Of(FileUploaded, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Integer("fileCount", true), AuditAttributeSpec.Integer("totalBytes", true), AuditAttributeSpec.Text("targetHost", 253, true)),
-        AuditEventTypeDefinition.Of(DownloadStored, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("artifactId", true), AuditAttributeSpec.Integer("sizeBytes", true), AuditAttributeSpec.Text("sourceHost", 253, true), AuditAttributeSpec.Text("reasonCode", 60, true)),
-        AuditEventTypeDefinition.Of(OutboundRefused, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Text("handlePrefix", 8, true), AuditAttributeSpec.Text("host", 253, true), AuditAttributeSpec.Text("reasonCode", 60, true), AuditAttributeSpec.Integer("count", true)),
+        AuditEventTypeDefinition.Of(SessionOpened, Category, AuditAttributeSpec.Text("capability", 20, true), AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Text("browserKind", 20, true), AuditAttributeSpec.Text("sessionMode", 20, true), AuditAttributeSpec.Text("handlePrefix", 8, true)),
+        AuditEventTypeDefinition.Of(SessionClosed, Category, AuditAttributeSpec.Text("capability", 20, true), AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Text("handlePrefix", 8, true), AuditAttributeSpec.Text("reason", 20, true), AuditAttributeSpec.Integer("durationMs", true), AuditAttributeSpec.Integer("pageCount", true), AuditAttributeSpec.Integer("refusedRequestCount", true)),
+        AuditEventTypeDefinition.Of(SecureTextUsed, Category, AuditAttributeSpec.Text("capability", 20, true), AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Text("targetHost", 253, true), AuditAttributeSpec.Text("fieldKind", 20, true), AuditAttributeSpec.Integer("frameDepth", true)),
+        AuditEventTypeDefinition.Of(SecureTextRefused, Category, AuditAttributeSpec.Text("capability", 20, true), AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Text("targetHost", 253, true), AuditAttributeSpec.Text("reasonCode", 60, true)),
+        AuditEventTypeDefinition.Of(SecureTextAssetResolved, Category, AuditAttributeSpec.Text("capability", 20, true), AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Identifier("assetId", true)),
+        AuditEventTypeDefinition.Of(SecureTextLeaseGranted, Category, AuditAttributeSpec.Text("capability", 20, true), AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Identifier("assetId", true), AuditAttributeSpec.Identifier("linkId", true), AuditAttributeSpec.Identifier("linkRevisionId", true)),
+        AuditEventTypeDefinition.Of(FileUploaded, Category, AuditAttributeSpec.Text("capability", 20, true), AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Integer("fileCount", true), AuditAttributeSpec.Integer("totalBytes", true), AuditAttributeSpec.Text("targetHost", 253, true)),
+        AuditEventTypeDefinition.Of(DownloadStored, Category, AuditAttributeSpec.Text("capability", 20, true), AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("artifactId", true), AuditAttributeSpec.Integer("sizeBytes", true), AuditAttributeSpec.Text("sourceHost", 253, true), AuditAttributeSpec.Text("reasonCode", 60, true)),
+        AuditEventTypeDefinition.Of(OutboundRefused, Category, AuditAttributeSpec.Text("capability", 20, true), AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Text("handlePrefix", 8, true), AuditAttributeSpec.Text("host", 253, true), AuditAttributeSpec.Text("reasonCode", 60, true), AuditAttributeSpec.Integer("count", true)),
     };
 }
 
@@ -100,7 +100,7 @@ public sealed class RunnerBrowserAudit : IBrowserSessionAudit
     /// <inheritdoc/>
     public Task OpenedAsync(BrowserSessionOpened record, CancellationToken cancellationToken) =>
         AppendAsync(
-            new BrowserAuditContext(record.TenantId, record.ProjectId, record.RunId, record.NodeId, record.ConnectionId, record.RevisionId), BrowserAuditEventTypes.SessionOpened, AuditOutcome.Granted, null, null,
+            new BrowserAuditContext(record.TenantId, record.ProjectId, record.RunId, record.NodeId, record.ConnectionId, record.RevisionId, record.Capability), BrowserAuditEventTypes.SessionOpened, AuditOutcome.Granted, null, null,
             new Dictionary<string, object?> { ["connectionId"] = record.ConnectionId, ["revisionId"] = record.RevisionId, ["browserKind"] = "chromium", ["sessionMode"] = record.Mode.ToString(), ["handlePrefix"] = record.HandlePrefix },
             required: true, cancellationToken);
 
@@ -207,7 +207,19 @@ public sealed class RunnerBrowserAudit : IBrowserSessionAudit
     }
 
     /// <summary>Builds one event with the typed columns and the allow-listed attributes.</summary>
-    private AuditEvent Build(BrowserAuditContext context, string eventType, AuditOutcome outcome, string? reason, string? scopeName, Dictionary<string, object?> attributes) => new()
+    private AuditEvent Build(BrowserAuditContext context, string eventType, AuditOutcome outcome, string? reason, string? scopeName, Dictionary<string, object?> attributes)
+    {
+        // build-capabilities-17b: a capability action carries its capability key on every browser event of the call (a key, never a value); a tool call carries none.
+        if (context.Capability is { Length: > 0 } capability)
+        {
+            attributes["capability"] = capability;
+        }
+
+        return BuildEvent(context, eventType, outcome, reason, scopeName, attributes);
+    }
+
+    /// <summary>Builds the audit event from the typed columns and the attribute bag.</summary>
+    private AuditEvent BuildEvent(BrowserAuditContext context, string eventType, AuditOutcome outcome, string? reason, string? scopeName, Dictionary<string, object?> attributes) => new()
     {
         Category = BrowserAuditEventTypes.Category,
         EventType = eventType,

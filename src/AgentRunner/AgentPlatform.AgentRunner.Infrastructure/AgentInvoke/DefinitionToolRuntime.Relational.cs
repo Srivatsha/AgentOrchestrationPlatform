@@ -44,7 +44,7 @@ public sealed partial class DefinitionToolRuntime
         var outcome = await _relational.RunAsync(
             new RelationalToolCall(
                 call.TenantId, call.RunId, call.NodeId, tool.ToolVersionId, IsRelationalTool(call) ? tool.EffectiveOperationKey : null, pin.DefinitionVersionId, pin.ConnectionId, pin.OperationKey,
-                tool.CredentialTargetType, tool.CredentialScopeName, tool.MaxRecordsPerCall, call.ArgumentsJson),
+                tool.CredentialTargetType, tool.CredentialScopeName, tool.MaxRecordsPerCall, call.ArgumentsJson, call.Capability),
             cancellationToken).ConfigureAwait(false);
         if (IsLinkRefusalCode(outcome.ErrorCode))
         {

@@ -38,7 +38,7 @@ public sealed class RunnerArtifactSink : IResultArtifactSink, IBinaryArtifactSin
     {
         var attribution = await _attribution.GetAsync(scope.TenantId, scope.RunId, cancellationToken).ConfigureAwait(false);
         var result = await _writer.WriteAsync(
-            new ArtifactWriteRequest(scope.TenantId, attribution.ProjectId, scope.RunId, NodeKey.FromNodeId(scope.NodeId), scope.ToolVersionId, recordCount, document),
+            new ArtifactWriteRequest(scope.TenantId, attribution.ProjectId, scope.RunId, NodeKey.FromNodeId(scope.NodeId), scope.ToolVersionId == Guid.Empty ? null : scope.ToolVersionId, recordCount, document),
             cancellationToken).ConfigureAwait(false);
         return new ArtifactSinkResult(result.ArtifactId, result.UnavailableCode);
     }
@@ -54,7 +54,7 @@ public sealed class RunnerArtifactSink : IResultArtifactSink, IBinaryArtifactSin
     {
         var attribution = await _attribution.GetAsync(scope.TenantId, scope.RunId, cancellationToken).ConfigureAwait(false);
         var result = await _writer.WriteAsync(
-            new ArtifactWriteRequest(scope.TenantId, attribution.ProjectId, scope.RunId, NodeKey.FromNodeId(scope.NodeId), scope.ToolVersionId, 0, content, contentType),
+            new ArtifactWriteRequest(scope.TenantId, attribution.ProjectId, scope.RunId, NodeKey.FromNodeId(scope.NodeId), scope.ToolVersionId == Guid.Empty ? null : scope.ToolVersionId, 0, content, contentType),
             cancellationToken).ConfigureAwait(false);
         return new ArtifactSinkResult(result.ArtifactId, result.UnavailableCode);
     }

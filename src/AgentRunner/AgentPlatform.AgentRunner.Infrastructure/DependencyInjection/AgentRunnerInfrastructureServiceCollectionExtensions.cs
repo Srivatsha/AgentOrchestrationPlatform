@@ -281,6 +281,12 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.ITenantAgentSettingsStore>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlTenantAgentSettingsStore(connectionString));
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.ITenantAgentSettingsService, AgentPlatform.AgentCatalog.Application.Services.TenantAgentSettingsService>();
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.PinnedAgentLoader>();
+        // build-capabilities-17b: capability actions. The capability list is read from ref.CapabilityCodes and ref.CapabilityOperations (cached 60 s), the argument shapes from the operations catalog;
+        // the planner decides what the model is offered, the runtime serves each call through the same project link gate and engine rules as tools. Reference data and ids only; no secret.
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Models.ICapabilityCatalogReader>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlCapabilityCatalogReader(connectionString));
+        services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.ExternalServices.ICapabilityOperationSchemaReader>(_ => new AgentPlatform.AgentRunner.Infrastructure.ExternalServices.SqlCapabilityOperationSchemaReader(connectionString));
+        services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.CapabilityActionPlanner>();
+        services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.CapabilityActionRuntime>();
 
         // build-connector-framework: the definition path. Definition versions, connections and revisions are read by id and tenant; the manifest is
         // re-validated by the one shared validator; the HTTP engine and the artifact store (encrypted, Runner only) complete the path.

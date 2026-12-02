@@ -20,7 +20,8 @@ namespace AgentPlatform.BrowserEngine.Application.Sessions;
 /// <param name="RevisionId">The revision.</param>
 /// <param name="HandlePrefix">The first 8 characters of the handle.</param>
 /// <param name="Mode">The session mode.</param>
-public sealed record BrowserSessionOpened(Guid TenantId, Guid ProjectId, Guid RunId, string NodeId, Guid ConnectionId, Guid RevisionId, string HandlePrefix, BrowserSessionMode Mode);
+/// <param name="Capability">build-capabilities-17b: the capability key when a capability action opened the session, else null.</param>
+public sealed record BrowserSessionOpened(Guid TenantId, Guid ProjectId, Guid RunId, string NodeId, Guid ConnectionId, Guid RevisionId, string HandlePrefix, BrowserSessionMode Mode, string? Capability = null);
 
 /// <summary>What was recorded when a session closed.</summary>
 /// <param name="TenantId">The tenant.</param>
@@ -41,7 +42,8 @@ public sealed record BrowserSessionClosed(Guid TenantId, Guid ProjectId, Guid Ru
 /// <param name="NodeId">The node.</param>
 /// <param name="ConnectionId">The pinned connection.</param>
 /// <param name="RevisionId">The active revision.</param>
-public sealed record BrowserAuditContext(Guid TenantId, Guid ProjectId, Guid RunId, string NodeId, Guid ConnectionId, Guid RevisionId);
+/// <param name="Capability">build-capabilities-17b: the capability key when the call is a capability action, else null; the audit writer adds it as the "capability" attribute.</param>
+public sealed record BrowserAuditContext(Guid TenantId, Guid ProjectId, Guid RunId, string NodeId, Guid ConnectionId, Guid RevisionId, string? Capability = null);
 
 /// <summary>An outbound refusal, once per session and host.</summary>
 /// <param name="Context">The audit context (node is the opening node).</param>

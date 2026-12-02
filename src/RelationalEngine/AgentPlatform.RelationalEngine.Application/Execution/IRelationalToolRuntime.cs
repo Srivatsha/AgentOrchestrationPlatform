@@ -19,9 +19,10 @@ namespace AgentPlatform.RelationalEngine.Application.Execution;
 /// <param name="ToolCredentialScopeName">The credential scope the tool version copied, or null (C19).</param>
 /// <param name="ToolMaxRecordsPerCall">The tool's own record cap, or null.</param>
 /// <param name="ArgumentsJson">The model's arguments; bound only against the published declaration.</param>
+/// <param name="Capability">build-capabilities-17b: the capability key (sql) when the call is a capability action, else null for a tool call; written to the relational audit records. A key, never a value.</param>
 public sealed record RelationalToolCall(
     Guid TenantId, Guid RunId, string NodeId, Guid ToolVersionId, string? ToolOperationKey, Guid DefinitionVersionId, Guid ConnectionId, string DefinitionOperationKey,
-    string? ToolCredentialTargetType, string? ToolCredentialScopeName, int? ToolMaxRecordsPerCall, string ArgumentsJson);
+    string? ToolCredentialTargetType, string? ToolCredentialScopeName, int? ToolMaxRecordsPerCall, string ArgumentsJson, string? Capability = null);
 
 /// <summary>The outcome of one relational tool call.</summary>
 /// <param name="ResultJson">The JSON handed to the model on success (carries "untrusted": true), else null.</param>
