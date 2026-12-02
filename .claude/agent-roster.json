@@ -537,8 +537,17 @@
     {
       "id": "build-capabilities-17d",
       "tier": "17",
-      "status": "In Progress",
+      "status": "Completed",
       "assignedAgent": "Frontend Architect (capabilities screens)"
+    },
+    {
+      "name": "UI Dev (capabilities screens)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-capabilities-17d",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-12-02T17:42:48.061Z",
+      "completedAt": "2026-12-02T18:20:54.265Z"
     }
   ],
   "agents": [
