@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/shared/api/errors';
 import { PERMISSIONS } from '@/features/auth/permissions';
 import { AGENT_ID, AGENT_V2, TOOL_SUMMARY, TOOL_V1, TOOL_V2, agentVersion, fakeAgentClient, fakeToolClient, renderHub, toolVersion } from '@/shared/test/agentHubFixtures';
-import { AgentEditor } from './AgentEditor';
+import { AgentEditor, normalizeTabId } from './AgentEditor';
 
 const VIEW = PERMISSIONS.agentsView;
 const AUTHOR = [VIEW, PERMISSIONS.agentsManage];
@@ -126,7 +126,7 @@ describe('AgentEditor: save and validate', () => {
 
   it('offers only Published, non-archived tools to add and pins the chosen version', async () => {
     const tools = fakeToolClient({
-      listTools: vi.fn().mockResolvedValue([TOOL_SUMMARY, { ...TOOL_SUMMARY, toolId: 't9', name: 'send_mail', latestPublishedVersionId: TOOL_V2, latestPublishedVersionNumber: 4 }, { ...TOOL_SUMMARY, toolId: 't8', name: 'never_published', latestPublishedVersionId: null, latestPublishedVersionNumber: null }]),
+      listTools: vi.fn().mockResolvedValue([TOOL_SUMMARY, { ...TOOL_SUMMARY, toolId: 't9', name: 'send_mail', latestPublishedVersionId: TOOL_V2, latestPublishedVersionNumber: 4 }, { ...TOOL_SUMMARY, toolId: 't8', name: 'never_published', latestPublishedVersionId: null, latestPublishedVersionNumber: null }, { ...TOOL_SUMMARY, toolId: 't7', name: 'old_tool', isArchived: true, latestPublishedVersionId: TOOL_V2, latestPublishedVersionNumber: 2 }]),
     });
     const { agentClient } = mount(AUTHOR, fakeAgentClient(), tools);
     await screen.findByRole('heading', { name: 'Triage agent' });
@@ -137,11 +137,27 @@ describe('AgentEditor: save and validate', () => {
     const names = within(select).getAllByRole('option').map((o) => o.textContent);
     expect(names).toContain('send_mail v4');
     expect(names).not.toContain('never_published v1');
+    expect(names).not.toContain('old_tool v2');
     expect(names.some((n) => n?.startsWith('lookup_order'))).toBe(false);
     fireEvent.change(select, { target: { value: TOOL_V2 } });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(agentClient.saveAgentDraft).toHaveBeenCalled());
     expect(agentClient.saveAgentDraft.mock.calls[0][1].toolVersionIds).toEqual([TOOL_V1, TOOL_V2]);
+  });
+
+  it('names a pinned tool version it cannot read neutrally, never by its id', async () => {
+    const tools = fakeToolClient({ getToolVersion: vi.fn().mockRejectedValue(new Error('gone')) });
+    mount(AUTHOR, fakeAgentClient(), tools);
+    await screen.findByRole('heading', { name: 'Triage agent' });
+    openTab('Tools');
+    const remove = await screen.findByRole('button', { name: 'Remove A tool that could not be read' });
+    expect(remove).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(TOOL_V1);
+  });
+
+  it('maps the old capabilities tab id onto the Tools tab', () => {
+    expect(normalizeTabId('capabilities')).toBe('tools');
+    expect(normalizeTabId('io')).toBe('io');
   });
 });
 

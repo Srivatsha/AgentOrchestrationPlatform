@@ -132,6 +132,15 @@ describe('CapabilitiesTab: the one Add button', () => {
     expect(within(chooser).getByRole('button', { name: /A REST API tool/ })).toBeEnabled();
   });
 
+  it('words the connection hint from the server type list (an invented type is named; Browser is not)', async () => {
+    renderHub(<Harness initial={[]} />, { clients: capabilityClients({ capabilityTypesClient: fakeCapabilityClient([inventedCapability()]) }) });
+    await screen.findByText(/Nothing yet/);
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    const chooser = await screen.findByRole('dialog', { name: 'What should this agent use?' });
+    expect(chooser).toHaveTextContent('Zeta machine. You choose the connection');
+    expect(chooser).not.toHaveTextContent('Browser');
+  });
+
   it('the connection path adds a connection through the dialog, edits it and removes it', async () => {
     renderHub(<Harness initial={[]} />, { clients: capabilityClients() });
     await screen.findByText(/Nothing yet/);

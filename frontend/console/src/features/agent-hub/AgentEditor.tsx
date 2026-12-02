@@ -188,6 +188,15 @@ function toDraft(f: AgentForm, hadCapabilities = false): AgentDraftInput {
 }
 
 /**
+ * Maps a tab id to the id of a tab that exists: the old `capabilities` id (before the two tabs became one) is the Tools tab.
+ * @param id The requested tab id.
+ * @returns The tab id to select.
+ */
+export function normalizeTabId(id: string): string {
+  return id === 'capabilities' ? 'tools' : id;
+}
+
+/**
  * Splits the server's AGENT_SCHEMA_INVALID problems by the schema they name.
  * @param errors The problems of an ApiError (path starts with InputSchemaJson or OutputSchemaJson).
  * @returns The input problems, the output problems, and any others (for the general alert). Paths are shown without that prefix, as `$` or `$.properties.x`.
@@ -358,7 +367,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
   const busy = action !== null;
   const [tab, setTabRaw] = useState('basics');
   /** Selects a tab. The old `capabilities` tab id (a link or test written before the two tabs became one) lands on the single Tools tab. */
-  const setTab = (id: string) => setTabRaw(id === 'capabilities' ? 'tools' : id);
+  const setTab = (id: string) => setTabRaw(normalizeTabId(id));
   const [waitingForOther, setWaitingForOther] = useState(false);
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
@@ -447,10 +456,10 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
     setAddedNote(true);
   }, [detail.intendedTools, draft, readOnly, toolNames]);
 
-  /** Names a tool version for lists and diffs; the id itself while it is not resolved. */
+  /** Names a tool version for lists and diffs; neutral text (never the raw id) while it is not resolved. */
   const toolLabel = (id: string): string => {
     const tv = toolNames.get(id.toLowerCase());
-    return tv ? `${tv.toolName} v${tv.versionNumber}${tv.isArchived ? ' (archived)' : ''}` : id;
+    return tv ? `${tv.toolName} v${tv.versionNumber}${tv.isArchived ? ' (archived)' : ''}` : 'A tool that could not be read';
   };
 
   /**

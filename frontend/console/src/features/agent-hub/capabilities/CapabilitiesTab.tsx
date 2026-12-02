@@ -1,7 +1,7 @@
 /**
  * File: CapabilitiesTab.tsx
  * Added 2026-12-02 (build-capabilities-17d); reshaped in review revision 1 into the agent page's ONE "Tools" tab. It shows ONE list of everything the
- * agent version may use: connections (Browser, SQL or Calculate, read from the server's list `GET /api/v1/capability-types`) as rows such as
+ * agent version may use: connections (the types the server's list `GET /api/v1/capability-types` offers) as rows such as
  * "SQL on DemoLab ERP · Read a table, Approved query", and single tools (REST API tools and older agents' tools) as rows such as
  * "demolaberp_read_invoices v1 · single tool". Actions that change data are bold in the warning colour and end "(changes data)"; a turned-off
  * action is marked; a stored login is named; a connection the platform cannot run yet is greyed out with the reason. ONE Add button asks
@@ -20,7 +20,7 @@ import { Alert, Button, Section } from '@/shared/ui';
 import { Dialog } from '@/shared/ui/Dialog';
 import { HubLoadNotice } from '../HubParts';
 import { AddCapabilityDialog, defaultOperations, type AddCapabilityMode } from './AddCapabilityDialog';
-import { engineIcon, findOperation, isWriteOperation, refusalsFor, secondPersonReasons, secondPersonSentence, type CapabilityField } from './capabilityWords';
+import { engineIcon, findOperation, isWriteOperation, joinNames, refusalsFor, secondPersonReasons, secondPersonSentence, type CapabilityField } from './capabilityWords';
 import { useCapabilityData, type ConnectionChoice } from './useCapabilityData';
 
 /** A tool version pinned to the agent, named for the list. */
@@ -108,7 +108,8 @@ export function CapabilitiesTab({ capabilities, onChange, readOnly, agentProject
   const connections = data.connections.items;
   const reasons = useMemo(() => secondPersonReasons(capabilities, types), [capabilities, types]);
   const sentence = secondPersonSentence(reasons);
-  const canAddConnection = types.some((t) => t.isAvailable && !capabilities.some((c) => c.capabilityKey === t.key));
+  const addableTypes = types.filter((t) => t.isAvailable && !capabilities.some((c) => c.capabilityKey === t.key));
+  const canAddConnection = addableTypes.length > 0;
   const connectionName = (c: AgentCapability): string | null => {
     const type = types.find((t) => t.key === c.capabilityKey);
     if (type && !type.requiresConnection) return null;
@@ -221,7 +222,7 @@ export function CapabilitiesTab({ capabilities, onChange, readOnly, agentProject
         <AddChooser
           step={chooser}
           canAddConnection={typesReady && canAddConnection}
-          connectionHint={!typesReady ? 'The list of connection types is not available.' : canAddConnection ? 'Browser, SQL or Calculate. You choose the connection and what the agent may do.' : 'Every connection type available is already added.'}
+          connectionHint={!typesReady ? 'The list of connection types is not available.' : canAddConnection ? `${joinNames(addableTypes.map((t) => t.name))}. You choose the connection and what the agent may do.` : 'Every connection type available is already added.'}
           addableTools={addableTools}
           onConnection={() => {
             setChooser('closed');
