@@ -4,7 +4,7 @@
      (read-only context bound from earlier steps, inputs the approver fills in) and custom outcomes (buttons that each follow their
      own line or end the run), with notes and a comment thread, a typed step output, and the ways a form is built or imported. -->
 
-- **Status:** Accepted in direction, mockup approved (owner, 2026-12-01). Not scheduled; candidate to come before the AP demo because the invoice exception flow is its showcase. Mockup: claude.ai artifact "Approval Forms" (approver view, Studio editor, example 2 in Swyft Desktop, build or import).
+- **Status:** Accepted in direction, mockup approved (owner, 2026-12-01). Scheduled as queue step 17.4, before the AP demo (owner, 2026-12-01), because the invoice exception flow is its showcase. Mockup: claude.ai artifact "Approval Forms" (approver view, Studio editor, example 2 in Swyft Desktop, build or import).
 - **Source of truth (owner, 2026-12-01):** "When sending a workflow for approval, a custom form can be built in the approval for each step with a schema, and fill additional metadata for the user to decide. The end result can also be custom. It should not just be approve or reject; there can be custom buttons, with notes and comments." Then: "how can this form be built or imported inside the workflow".
 - **Related:** ADR 0002 (typed contracts), ADR 0006 (export and import packages), ADR 0008 (Swyft Desktop shows the same page), spec section 23 defaults, `NodeTypeDescriptorCatalog` (`approval.human`), the Approvals component, the audit trail.
 
