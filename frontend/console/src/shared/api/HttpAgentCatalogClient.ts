@@ -6,10 +6,13 @@
  * Updated 2026-11-13 (build-library-console): the Agent Hub's full reads, create, save draft, publish
  * (with the `If-Match` row-version token), archive and where-used.
  * Updated 2026-11-20 (build-console-polish): `renameAgent` (PATCH name and description).
+ * Updated 2026-12-03 (build-agents-as-tools 17.1b-2): kinds, the callable picker, a version's delegates, add and remove a pin, and the delegation depth setting.
  */
 import { apiFetch, fetchAllPages, fetchPage } from './httpClient';
 import type { Paged } from './types';
 import type {
+  AgentDelegate,
+  AgentKind,
   AgentPublishResult,
   AgentPublishWarning,
   AgentCatalogDetail,
@@ -52,6 +55,64 @@ export class HttpAgentCatalogClient implements IAgentAuthoringClient {
    */
   getToolCallSettings(): Promise<AgentToolCallSettings> {
     return apiFetch<AgentToolCallSettings>('/api/v1/agents/settings');
+  }
+
+  /**
+   * Reads the delegates a version pins.
+   * @param agentVersionId The caller's version.
+   * @returns The pinned callees with their contract fields.
+   */
+  async getVersionDelegates(agentVersionId: string): Promise<AgentDelegate[]> {
+    const body = await apiFetch<{ delegates?: AgentDelegate[] }>(`/api/v1/agents/versions/${encodeURIComponent(agentVersionId)}/delegates`);
+    return body.delegates ?? [];
+  }
+
+  /**
+   * Lists the agent kinds.
+   * @returns The kinds in the server's display order.
+   */
+  async listAgentKinds(): Promise<AgentKind[]> {
+    const body = await apiFetch<{ kinds?: AgentKind[] }>('/api/v1/agents/kinds');
+    return body.kinds ?? [];
+  }
+
+  /**
+   * Lists the agents the given agent may call (the picker).
+   * @param forAgentId The agent being edited.
+   * @returns The callable and refused entries.
+   */
+  async listCallableAgents(forAgentId: string): Promise<AgentDelegate[]> {
+    const body = await apiFetch<{ agents?: AgentDelegate[] }>(`/api/v1/agents/callable?forAgentId=${encodeURIComponent(forAgentId)}`);
+    return body.agents ?? [];
+  }
+
+  /**
+   * Pins a delegate on a draft version.
+   * @param agentVersionId The draft version.
+   * @param delegateVersionId The published callee version.
+   * @returns The pins after the change.
+   */
+  async addDelegate(agentVersionId: string, delegateVersionId: string): Promise<AgentDelegate[]> {
+    const body = await apiFetch<{ delegates?: AgentDelegate[] }>(`/api/v1/agents/versions/${encodeURIComponent(agentVersionId)}/delegates/${encodeURIComponent(delegateVersionId)}`, { method: 'PUT' });
+    return body.delegates ?? [];
+  }
+
+  /**
+   * Removes a delegate pin from a draft version.
+   * @param agentVersionId The draft version.
+   * @param delegateVersionId The callee version to unpin.
+   */
+  async removeDelegate(agentVersionId: string, delegateVersionId: string): Promise<void> {
+    await apiFetch<void>(`/api/v1/agents/versions/${encodeURIComponent(agentVersionId)}/delegates/${encodeURIComponent(delegateVersionId)}`, { method: 'DELETE' });
+  }
+
+  /**
+   * Sets the tenant's delegation depth limit.
+   * @param maxDelegationDepth 1 to 3.
+   * @returns The stored settings.
+   */
+  setDelegationDepth(maxDelegationDepth: number): Promise<AgentToolCallSettings> {
+    return apiFetch<AgentToolCallSettings>('/api/v1/agents/settings/delegation', { method: 'PUT', body: { maxDelegationDepth } });
   }
 
   /**

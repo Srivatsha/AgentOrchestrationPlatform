@@ -40,6 +40,8 @@
  * Updated 2026-12-02 (build-capabilities-17d): the one "Tools" tab (CapabilitiesTab: connections and single tools in one list, one Add button) edits the version's declared capabilities in the working copy;
  * Save draft sends them with the draft (the server REPLACES a draft's declarations on every save, so they are always sent when there are any or there were any),
  * a refused capability is shown on that tab beside its row and field, and "Replace" swaps an older style tool for a capability in the draft only.
+ * Updated 2026-12-03 (build-agents-as-tools 17.1b-2): the Tools tab also shows "Agents this agent may call" (AgentCallsSection: pins change straight on the server; the draft save never sends
+ * `delegateVersionIds`, so it cannot wipe them), and a new agent's first draft carries the kind chosen on New agent (`?kind=`).
  */
 import { Link, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -56,6 +58,8 @@ import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { IconAgentHub } from '@/shared/ui/icons';
 import { HubLoadNotice, ProjectCell, StatusPill } from './HubParts';
 import { CapabilitiesTab } from './capabilities/CapabilitiesTab';
+import { AgentCallsSection } from './AgentCallsSection';
+import { useAgentKinds } from './agentKinds';
 import { AgentUsagePanel } from './UsagePanels';
 import { DiffText, FieldChangeList, VersionCompare } from './VersionCompare';
 import { EXTRACTOR_INPUT, EXTRACTOR_OUTPUT, VALIDATOR_INPUT, VALIDATOR_OUTPUT } from './schemaExamples';
@@ -172,10 +176,12 @@ function validateForm(f: AgentForm): string[] {
  * @returns The draft input; an empty model alias becomes null (the default route). The capabilities are sent whenever there are any, or there were any
  * (the server replaces a draft's declarations on every save, so an empty list is how the last one is removed); an agent that never had any sends none, as before.
  */
-function toDraft(f: AgentForm, hadCapabilities = false): AgentDraftInput {
+function toDraft(f: AgentForm, hadCapabilities = false, kind: string | null = null): AgentDraftInput {
   const withCapabilities = f.capabilities.length > 0 || hadCapabilities ? { capabilities: f.capabilities.map((c) => ({ capabilityKey: c.capabilityKey, connectionId: c.connectionId, allowedOperations: c.allowedOperations, secureTextAssetName: c.secureTextAssetName ?? null })) } : {};
   return {
     ...withCapabilities,
+    // A brand-new agent's first draft carries the kind chosen on New agent; later saves leave it out (null keeps the draft's kind). Delegate pins are never sent: null keeps them.
+    ...(kind ? { kind } : {}),
     systemInstructions: f.instructions,
     modelAlias: f.modelAlias.trim() === '' ? null : f.modelAlias.trim(),
     maxIterations: Number(f.maxIterations),
@@ -353,6 +359,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
   const [params] = useSearchParams();
   const access = useAgentHubAccess();
   const requireSecondPerson = useRequireSecondPerson();
+  const { kinds } = useAgentKinds();
   const { agent } = detail;
   const versions = useMemo(() => [...detail.versions].sort((a, b) => b.versionNumber - a.versionNumber), [detail.versions]);
   const draft = versions.find((v) => v.status === 'Draft');
@@ -499,7 +506,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
       }
       if (definitionDirty) {
         try {
-          await agentAuthoringClient.saveAgentDraft(agent.agentId, toDraft(form, (working?.capabilities ?? []).length > 0));
+          await agentAuthoringClient.saveAgentDraft(agent.agentId, toDraft(form, (working?.capabilities ?? []).length > 0, working ? null : params.get('kind')));
           drafted = true;
         } catch (e) {
           if (e instanceof ApiError && e.code === 'AGENT_SCHEMA_INVALID') {
@@ -819,6 +826,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
           'tools',
           'Tools',
           tab !== 'tools' ? null : (
+            <>
             <CapabilitiesTab
               capabilities={form.capabilities}
               readOnly={readOnly}
@@ -842,6 +850,8 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
                 setForm((f) => ({ ...f, capabilities: [...f.capabilities, capability], toolVersionIds: f.toolVersionIds.filter((x) => x !== toolVersionId) }));
               }}
             />
+            <AgentCallsSection agentId={agent.agentId} versionId={working?.agentVersionId ?? null} isDraft={working?.status === 'Draft'} readOnly={readOnly} kinds={kinds} maxDepth={tenantMax?.maxDelegationDepth ?? null} />
+            </>
           ),
         )}
         {panel(

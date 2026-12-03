@@ -132,6 +132,12 @@ A **Router** step shows a **Took** box at the top of its details. It reads "Took
 
 Wherever the Console shows JSON, text values that are themselves JSON are shown **decoded** as nested, formatted JSON, with a small "decoded" label. **Show as stored** switches back to the exact original text, and **Show decoded** returns. Arrays longer than 20 items show the first 20 and a clickable "N more" line. **Copy** copies the stored text, not the decorated view, and the search box highlights matches and counts them.
 
+## Called agents in a step
+
+When an agent in a step called other agents, the step's details show **Called agents** under its tool calls. Each line is one call: the agent's name, a small **agent** tag, a status and how long it took. A tick and **Done** mean it finished. A call that was not allowed or did not finish shows a short word instead, such as **Not allowed**, **Loop blocked**, **Too deep**, **Limit reached**, **Bad input**, **Timed out**, **Blocked** or **Failed**.
+
+Only the step's own calls show at first. Press the arrow beside a line to see the agents it called. Press an agent's name for its details: **Tokens and cost**, and, for a call that was refused or failed, **Why** in one sentence. The platform does not keep the inputs, answers or prompts of called agents, so they are not shown. If the list is long, **More not shown.** tells you the end was cut.
+
 ## Long lists
 
 The run list is paged like the other lists: choose 25, 50 or 100 rows per page and use the previous and next buttons. It does not know the total, so the bar says **more available** and has no last-page button. The page and filters are held in the address, and a filter change returns to page 1.

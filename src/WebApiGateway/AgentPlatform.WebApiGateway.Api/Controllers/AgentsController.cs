@@ -169,10 +169,16 @@ public sealed class AgentsController : CatalogControllerBase
     /// <returns>The summary unchanged when the caller may reach its project (or it has none); otherwise with ProjectName null.</returns>
     /// <remarks>Agents are tenant-scoped until build-agent-sharing, so the row and its project id stay visible as before; only the
     /// name, which the projects list itself never shows to a non-member, is withheld.</remarks>
+    /// <remarks>
+    /// Steps:
+    /// 1. A tenant-wide agent (no project) is shown as is.
+    /// 2. Ask the project access policy whether the caller reaches the agent's project.
+    /// 3. If not, withhold the project name AND the delegate count (17.1b-2: pins are project data, the same rule as the version's DelegateVersionIds); the kind is reference data and stays.
+    /// </remarks>
     private async Task<AgentSummary> MaskProjectNameAsync(AgentSummary agent, CancellationToken cancellationToken) =>
-        agent.ProjectName is null || await _projectAccess.CanAccessAsync(agent.ProjectId, cancellationToken).ConfigureAwait(false)
+        agent.ProjectId is null || await _projectAccess.CanAccessAsync(agent.ProjectId, cancellationToken).ConfigureAwait(false)
             ? agent
-            : agent with { ProjectName = null };
+            : agent with { ProjectName = null, DelegateCount = 0 };
 
     /// <summary>Lists the workflow versions that pin any version of the agent ("where used"). Read-only.</summary>
     /// <param name="agentId">The agent id.</param>

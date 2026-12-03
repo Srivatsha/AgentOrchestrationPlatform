@@ -150,6 +150,16 @@ When any action changes data, or a login is chosen, a notice says **a second per
 
 **Replace.** A single tool that runs against a connection a kind of connection now covers offers **Replace with a connection**. It opens the dialog filled in from the tool's connection and action. Press **Replace** in the dialog and the connection is added to the draft and the single tool comes off it, in one step. This changes the draft only: it is never published, and you can leave without saving to undo it. Tools are not converted automatically, and single tools keep working when you leave them as they are.
 
+## Calling other agents
+
+An agent can hand a job to another agent, the way it uses a tool. Open the agent, then the **Tools** tab: the section **Agents this agent may call** lists the agents it may call. Each row shows the agent, its version, its kind, and what it **reads** and **returns**, taken from that agent's own input and output fields. You cannot change them here.
+
+**+ Add an agent** (on a draft only) opens a list you can search. An agent you can add has **Add**. One you cannot is greyed out with a short word and a reason, for example **Can write** (an agent that changes data cannot be called, because a retried step would repeat the change) or **Not published**. A published version is read only; change the agent to start a new draft. Adding or removing an agent takes effect on the draft at once, and **Save draft** never undoes it.
+
+A called agent shares the step's limits: its model turns and tool calls count against the same allowance as the agent that called it, and agents may call each other only a few levels deep (3 at most; a tenant Admin can lower it under **Settings**). A call that would loop back to an agent already in the chain is refused. A workflow step that uses the agent shows what it can call under **Can call**.
+
+The Agents list has a **Kind** column and a **Calls** column ("2 agents", or a dash). When more than one kind is available, a filter above the table narrows the list by kind, and **New agent** first asks which kind to create.
+
 ## Long lists
 
 Lists show 25 rows at a time. Under the table, choose 25, 50 or 100 rows per page, or use the first, previous, next and last buttons. The page is kept in the address, so Back returns you to it.

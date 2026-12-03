@@ -73,8 +73,41 @@ export interface RunToolCallDto {
   children: RunToolCallDto[];
 }
 
+/**
+ * One delegated call of an agent step (build-agents-as-tools). The server fills it from the Runner's call records, never from the model's text:
+ * there is no input, result or model-turn text here by design.
+ */
+export interface RunStepTreeCallDto {
+  callId: string;
+  /** The calling call; the step's own record, or a call that is not in the list, means "directly under the step". */
+  parentCallId: string | null;
+  agentName: string | null;
+  versionNumber: number;
+  /** The callee's kind code (the screen never shows it). */
+  kind: string;
+  /** Levels below the step's agent (0 is the step's own record). Used to nest, never shown. */
+  depth: number;
+  /** completed, failed or refused. */
+  state: string;
+  /** The refusal or failure code, or null. */
+  refusalCode: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  durationMs: number;
+}
+
+/** The delegated calls of an agent step; null or absent when the agent called no one. */
+export interface RunStepAgentTreeDto {
+  calls: RunStepTreeCallDto[];
+  /** True when the Runner dropped calls past its cap. */
+  truncated: boolean;
+}
+
 /** The agent part of an agent step. */
 export interface RunStepAgentDto {
+  /** The step's delegated calls; null or absent when none (and from an older server). */
+  agentTree?: RunStepAgentTreeDto | null;
   agentId: string | null;
   agentVersionId: string | null;
   agentName: string | null;

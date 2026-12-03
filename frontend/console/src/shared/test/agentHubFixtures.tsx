@@ -11,7 +11,7 @@ import { vi, type Mock } from 'vitest';
 import { render } from '@testing-library/react';
 import { AuthContextTestHarness } from '@/features/auth/testHarness';
 import { ClientProvider, type Clients } from '@/shared/api/ClientProvider';
-import type { AgentSummary, AgentToolCallSettings, AgentVersionDefinition, IAgentAuthoringClient } from '@/shared/api/IAgentCatalogClient';
+import type { AgentKind, AgentSummary, AgentToolCallSettings, AgentVersionDefinition, IAgentAuthoringClient } from '@/shared/api/IAgentCatalogClient';
 import type { IConnectorCatalogClient } from '@/shared/api/IConnectorCatalogClient';
 import type { ConnectorOperation, ConnectorSummary, IConnectorOperationsClient } from '@/shared/api/IConnectorOperationsClient';
 import type { INodeTypeReferenceClient, NodeTypeDescriptor } from '@/shared/api/INodeTypeReferenceClient';
@@ -82,6 +82,13 @@ export const TENANT_MAX: AgentToolCallSettings = {
   updatedByUserId: null,
 };
 
+/** The kinds as the server lists them today: one available, two planned (sample data; the kind filter and kind choice stay hidden while only one is available). */
+export const AGENT_KINDS_ALL: AgentKind[] = [
+  { code: 'Reasoning', shortLabel: 'AI', label: 'In-house AI agent', description: 'Thinks with a model, may use tools.', isAvailable: true, sortOrder: 1 },
+  { code: 'Deterministic', shortLabel: 'Rules', label: 'Rule-based agent', description: 'Follows fixed rules.', isAvailable: false, sortOrder: 2 },
+  { code: 'External', shortLabel: 'External', label: 'Outside agent', description: 'Runs elsewhere.', isAvailable: false, sortOrder: 3 },
+];
+
 /** A published tool with no draft. */
 export const TOOL_SUMMARY: ToolSummary = {
   toolId: TOOL_ID,
@@ -140,6 +147,12 @@ export function fakeAgentClient(over: Partial<IAgentAuthoringClient> = {}): IAge
     archiveAgent: vi.fn().mockResolvedValue(undefined),
     renameAgent: vi.fn().mockResolvedValue({ agent: AGENT_SUMMARY, versions: [] }),
     getAgentUsage: vi.fn().mockResolvedValue([]),
+    getVersionDelegates: vi.fn().mockResolvedValue([]),
+    listAgentKinds: vi.fn().mockResolvedValue(AGENT_KINDS_ALL),
+    listCallableAgents: vi.fn().mockResolvedValue([]),
+    addDelegate: vi.fn().mockResolvedValue([]),
+    removeDelegate: vi.fn().mockResolvedValue(undefined),
+    setDelegationDepth: vi.fn().mockResolvedValue({ ...TENANT_MAX, maxDelegationDepth: 3 }),
     ...over,
   } as IAgentAuthoringClient & { [K in keyof IAgentAuthoringClient]: Mock };
 }

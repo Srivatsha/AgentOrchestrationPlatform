@@ -689,7 +689,10 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                      (SELECT TOP 1 v.AgentVersionId FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId AND v.Status = 'Draft'),
                      (SELECT TOP 1 v.AgentVersionId FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId AND v.Status = 'Published' ORDER BY v.VersionNumber DESC),
                      (SELECT MAX(v.VersionNumber) FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId AND v.Status = 'Published'),
-                     p.Name, u.DisplayName, a.ArchivedAt
+                     p.Name, u.DisplayName, a.ArchivedAt,
+                     (SELECT TOP 1 v.Kind FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId ORDER BY v.VersionNumber DESC),
+                     (SELECT COUNT(*) FROM agents.AgentVersionDelegates d WHERE d.AgentVersionId =
+                         (SELECT TOP 1 v.AgentVersionId FROM agents.AgentVersions v WHERE v.AgentId = a.AgentId ORDER BY v.VersionNumber DESC))
               FROM agents.Agents a
               LEFT JOIN projects.Projects p ON p.ProjectId = a.ProjectId AND p.TenantId = a.TenantId
               LEFT JOIN tenancy.Users u ON u.UserId = a.OwnerUserId " + whereClause + " ORDER BY a.Name, a.CreatedAt, a.AgentId" + paging,
@@ -704,7 +707,8 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                 reader.IsDBNull(6) ? null : reader.GetInt32(6), reader.IsDBNull(7) ? null : reader.GetGuid(7),
                 reader.IsDBNull(8) ? null : reader.GetGuid(8), reader.IsDBNull(9) ? null : reader.GetInt32(9),
                 reader.IsDBNull(10) ? null : reader.GetString(10), reader.IsDBNull(11) ? null : reader.GetString(11),
-                reader.IsDBNull(12) ? null : reader.GetDateTime(12)));
+                reader.IsDBNull(12) ? null : reader.GetDateTime(12),
+                reader.IsDBNull(13) ? null : reader.GetString(13), reader.GetInt32(14)));
         }
 
         return list;

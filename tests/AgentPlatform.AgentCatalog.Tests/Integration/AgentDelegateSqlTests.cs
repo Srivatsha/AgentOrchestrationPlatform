@@ -176,6 +176,28 @@ public sealed class AgentDelegateSqlTests : SettingsTenantTests
         Assert.Empty((await w.Author.AgentReader.GetVersionAsync(w.TenantId, draft, default))!.DelegateVersionIds!);
     }
 
+    /// <summary>The agent summary (list row) carries the kind and the delegate count of the agent's LATEST version: 0 without pins, 1 after a pin, and the newer draft's count once a version 2 exists.</summary>
+    /// <remarks>Steps: 1. A published callee and a lead draft with one pin; read the lead's summary. 2. Publish the lead (second person); a new draft has no pins (a save without a list keeps none); the summary follows the newer version. 3. An agent with no pins shows 0.</remarks>
+    [Fact]
+    public async Task Summary_CarriesKindAndDelegateCountOfTheLatestVersion()
+    {
+        var w = await WorldAsync();
+        var (_, callee) = await PublishedAgentAsync(w);
+        var (leadId, lead) = await DraftAgentAsync(w, delegates: new[] { callee });
+
+        var first = (await w.Author.AgentReader.GetAgentAsync(w.TenantId, leadId, default))!.Agent;
+        Assert.Equal("Reasoning", first.Kind);
+        Assert.Equal(1, first.DelegateCount);
+
+        await PublishAgentAsync(w.Approver, lead);
+        await w.Author.Agents.SaveDraftVersionAsync(leadId, AgentDraft() with { DelegateVersionIds = Array.Empty<Guid>() }, default);
+        var second = (await w.Author.AgentReader.GetAgentAsync(w.TenantId, leadId, default))!.Agent;
+        Assert.Equal(0, second.DelegateCount);
+
+        var (loneId, _) = await DraftAgentAsync(w);
+        Assert.Equal(0, (await w.Author.AgentReader.GetAgentAsync(w.TenantId, loneId, default))!.Agent.DelegateCount);
+    }
+
     /// <summary>The pins of a published version are frozen: add and remove are refused with DELEGATES_FROZEN, and the published view still shows them with the callee's contract.</summary>
     [Fact]
     public async Task Pins_AreFrozenOnAPublishedVersion_AndShownInItsView()

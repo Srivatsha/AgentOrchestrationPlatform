@@ -51,6 +51,8 @@ public sealed record AgentDraft(
     IReadOnlyList<Guid>? DelegateVersionIds = null);
 
 /// <summary>One agent in a list.</summary>
+/// <remarks>Kind and DelegateCount (build-agents-as-tools 17.1b-2) are those of the agent's LATEST version (highest number, draft or published): its ref.AgentKinds code and how many
+/// agent versions it pins as delegates. Kind is null for an agent with no version. The API sets DelegateCount to 0 for a caller who cannot reach the agent's project (pins are project data).</remarks>
 public sealed record AgentSummary(
     Guid AgentId,
     Guid? ProjectId,
@@ -64,7 +66,9 @@ public sealed record AgentSummary(
     int? LatestPublishedVersionNumber,
     string? ProjectName = null,
     string? OwnerDisplayName = null,
-    DateTime? ArchivedAt = null)
+    DateTime? ArchivedAt = null,
+    string? Kind = null,
+    int DelegateCount = 0)
 {
     /// <summary>True when the agent has been archived (a list never returns one; a read by id does).</summary>
     public bool IsArchived => ArchivedAt is not null;

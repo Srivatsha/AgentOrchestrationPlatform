@@ -15,6 +15,13 @@ A running record of what landed on `master`, newest first. It covers what was ac
 - 17.1b-2 back-end items: `GET /api/v1/agents/kinds` (kind chips; reads `ref.AgentKinds.ShortLabel`); run-time `DELEGATE_UNVERIFIED` for a callee that cannot be shown read-only (security note N1); the Steps page agent part now returns the typed `agentTree` so the step output text cut cannot drop it. Tests: kinds route in the persona matrix (plus the delegate routes the matrix was missing), kinds reader, unverified refusal (transport and recorded/audited), agentTree through the Steps service.
 - Follow-ups: Part 2 (Console screens: Agent Hub picker, run page tree, help pages); a threat-model note `docs/architecture/threat-models/guarded-agentic-orchestration.md`; wire `CanAskPerson` in 17.3; make the Granted audit required (fail the call when it cannot be written) in 17.3; second-person publish that covers delegates transitively; a project check inside the `RunAgentCalls` trigger.
 
+## 2026-12-03: Agents as tools, screens (branch feat/agents-as-tools; chunk build-agents-as-tools Part 2, queue step 17.1b-2; **NOT YET MERGED (branch feat/agents-as-tools)**)
+- Console: Agent Hub agents list (Kind and Calls columns, kind filter, kind choice on New agent), the agent editor's "Agents this agent may call" section on the Tools tab, the Studio "Can call" list, the run page's "Called agents" tree inside an agent step, and a tenant-admin Settings tab with the delegation depth. Help pages for Agent Hub and Runs.
+- Back end (small): `AgentSummary` gains `kind` and `delegateCount` of the latest version; the count is 0 for a project the caller cannot reach.
+- Not shown on purpose: a called agent's Input, Result and model turns (not stored). Tests: Console suite 329 files, 4,154 tests; AgentDelegateSqlTests 15 on OwnerTest.
+- Follow-ups: the run drawer on the graph page does not show the tree; a controller-level test for the delegate-count mask.
+
+
 ## 2026-12-03: Send email audit fix (branch fix/email-audit-digest; MERGED 2026-12-03)
 - Bug: every "Send email" step and every "Send a test email to me" with recipients failed with AUDIT_UNAVAILABLE and sent nothing. The `email.sent` attribute `recipientListSha256` was declared as Text, and its 64 hex characters matched the audit secret guard's long-hex rule, so the required audit record was refused.
 - Fix: the attribute is now a `Digest` (exactly 64 hex characters, stricter than before). When the Runner logs a refused email audit, it now names the attribute and rule (never a value) instead of only the exception type.
