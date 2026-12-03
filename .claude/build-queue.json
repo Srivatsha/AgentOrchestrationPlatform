@@ -210,7 +210,8 @@
       "chunks": [
         "(new) build-router-and-agent-tools"
       ],
-      "note": "ADR 0007 Guarded agentic orchestration (branch docs/adr-0007, owner answers 2026-11-28; mockups https://claude.ai/artifact/4xLeKSw36snPjRmyPBrAcy). agent.router picks one drawn branch and records why; lead agents call published agents through the tool path; Kind column (Reasoning); delegation depth 3 hard maximum, budget inherited, cycles refused. ADR accepted 2026-11-28; walk this chunk through with the owner (design review) before it starts."
+      "note": "ADR 0007 Guarded agentic orchestration (branch docs/adr-0007, owner answers 2026-11-28; mockups https://claude.ai/artifact/4xLeKSw36snPjRmyPBrAcy). agent.router picks one drawn branch and records why; lead agents call published agents through the tool path; Kind column (Reasoning); delegation depth 3 hard maximum, budget inherited, cycles refused. ADR accepted 2026-11-28; walk this chunk through with the owner (design review) before it starts.",
+      "status": "IN BUILD 17.1a build-router-step (owner go-ahead 2026-12-02, branch feat/router-step); 17.1b agents as tools plus run-page sub-steps for every agent step (RunAgentCalls moved forward from 17.3) waits for owner testing; mockup https://claude.ai/artifact/GRp3edKid9LxUSW9LmMZUK"
     },
     {
       "step": 17.2,
