@@ -137,6 +137,8 @@ public sealed class AgentHarnessService : IAgentHarness
     /// submission is answered once (the one repair attempt): the model is told what was wrong, as a tool result or a user turn, and goes round again; the next
     /// failure returns ResultInvalid. The submit call counts against both tool-call caps and the iteration ceiling like any call, is checked after the cap and
     /// malformed tests, and is never dispatched to the binding. Without a submission contract none of this applies and the loop is unchanged.
+    /// Shared allowance (build-agents-as-tools): when HarnessAgentOptions.Allowance is set, each model call also spends one turn and each tool call one call from it (a turn with none left ends the run as
+    /// MaxIterationsExceeded; a call with none left is refused as over the run cap); HarnessAgentOptions.Usage collects the tokens and cost of this request's model calls. Both are null for every other caller.
     /// Tool-call caps (agent mode): at most HarnessAgentOptions.MaxToolCallsPerResponse (default 8) and
     /// MaxToolCallsPerRun (default 32) calls are CONSUMED: every call the model makes uses one call from both caps, whether it is dispatched,
     /// malformed, not on the allow-list or refused by the binding (amended 2026-11-13, build-library-console), so refused calls cannot dodge
@@ -220,8 +222,17 @@ public sealed class AgentHarnessService : IAgentHarness
                 // Agent runs send typed role messages (spec section 8, amended 2026-11-12); harness.turn keeps its one flattened user message.
                 agent is null ? null : assembled.Messages);
 
+            // build-agents-as-tools: a request that shares a step allowance spends one turn from it before every model call; with none left the run stops as an exhausted loop.
+            if (agent?.Allowance is { } turnAllowance && !turnAllowance.TryConsumeTurn())
+            {
+                _logger.LogWarning("Agent run {RunId} node {NodeId} stopped: the step's shared model-turn allowance is used up.", request.RunId, request.NodeId);
+                await SaveUnlessAgentAsync(context, agent is not null, ct).ConfigureAwait(false);
+                return new HarnessResult(HarnessOutcome.MaxIterationsExceeded, null, context, iterations, toolRecords);
+            }
+
             var response = await _llmClient.CompleteAsync(llmRequest, ct).ConfigureAwait(false);
             iterations++;
+            agent?.Usage?.Add(response.Usage);
 
             if (agent is not null && response.ErrorMessage is not null)
             {
@@ -288,6 +299,12 @@ public sealed class AgentHarnessService : IAgentHarness
                 // so the first N calls of a response (or node) run and call N+1 is the first one refused as over the cap.
                 var overResponseCap = agent is not null && consumedThisResponse >= agent.MaxToolCallsPerResponse;
                 var overCap = overResponseCap || (agent is not null && consumedThisRun >= agent.MaxToolCallsPerRun);
+                if (agent?.Allowance is { } callAllowance && !overCap && !callAllowance.TryConsumeToolCall())
+                {
+                    // build-agents-as-tools: the whole tree's shared tool-call allowance is used up; refused like a run cap.
+                    overCap = true;
+                }
+
                 if (agent is not null)
                 {
                     consumedThisResponse++;

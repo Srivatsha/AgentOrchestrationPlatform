@@ -167,7 +167,7 @@ public sealed class LlmGatewayClientAdapter : ILlmClient
             AssistantText: gatewayResponse.IsError ? null : gatewayResponse.CompletionText,
             RawToolCallPayload: gatewayResponse.IsError || request.ToolSchemas.Count == 0 ? null : gatewayResponse.ToolCallsJson,
             Usage: new HarnessModels.TokenUsage(
-                gatewayResponse.PromptTokens, gatewayResponse.CompletionTokens, gatewayResponse.CacheReadTokens, gatewayResponse.CacheWriteTokens),
+                gatewayResponse.PromptTokens, gatewayResponse.CompletionTokens, gatewayResponse.CacheReadTokens, gatewayResponse.CacheWriteTokens, gatewayResponse.CostUsd),
             BudgetExceeded: gatewayResponse.BudgetStatus != BudgetStatus.Ok,
             ErrorMessage: gatewayResponse.IsError ? (gatewayResponse.ErrorMessage ?? "The LLM call failed.") : null);
     }

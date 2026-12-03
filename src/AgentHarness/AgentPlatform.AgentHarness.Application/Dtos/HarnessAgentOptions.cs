@@ -5,6 +5,7 @@
 // model alias carried through to the LLM Gateway's routing.
 
 using AgentPlatform.AgentHarness.Application.Interfaces;
+using AgentPlatform.AgentHarness.Application.Models;
 
 namespace AgentPlatform.AgentHarness.Application.Dtos;
 
@@ -16,6 +17,8 @@ namespace AgentPlatform.AgentHarness.Application.Dtos;
 /// <param name="MaxToolCallsPerRun">Most tool calls the model may make across the whole node execution (every call counts: dispatched, malformed, unknown or refused) (agent.invoke passes the pinned version's per-node cap lowered to the tenant maximum; the constant default is only a fallback); calls beyond it are refused the same way.</param>
 /// <param name="ToolResultWindow">How many of the newest tool results stay in full in each prompt; older long ones are replaced by a one-line summary (build-agent-execution-performance). 0 keeps all. agent.invoke passes the version value, else the tenant default, else 3.</param>
 /// <param name="ResultSubmission">Agent contracts (ADR 0002): when set, the turn ends ONLY when the model calls the named submit tool with a result that validates; null (every existing caller) keeps the free-text ending.</param>
+/// <param name="Allowance">build-agents-as-tools: the model turns and tool calls a whole agent tree shares. When set, every model call and every tool call of this request ALSO spends one unit from it, and a request that finds none left stops (a turn: MaxIterationsExceeded; a tool call: refused as over the run cap). Null (every existing caller) changes nothing.</param>
+/// <param name="Usage">build-agents-as-tools: when set, every model call of this request adds its tokens and cost to this tally, so the caller can record what this one run spent. Null changes nothing.</param>
 public sealed record HarnessAgentOptions(
     IToolBinding ToolBinding,
     string? ModelAlias,
@@ -23,7 +26,9 @@ public sealed record HarnessAgentOptions(
     int MaxToolCallsPerResponse = HarnessAgentOptions.DefaultMaxToolCallsPerResponse,
     int MaxToolCallsPerRun = HarnessAgentOptions.DefaultMaxToolCallsPerRun,
     HarnessResultSubmission? ResultSubmission = null,
-    int ToolResultWindow = HarnessAgentOptions.DefaultToolResultWindow)
+    int ToolResultWindow = HarnessAgentOptions.DefaultToolResultWindow,
+    StepAllowance? Allowance = null,
+    HarnessUsageTally? Usage = null)
 {
     /// <summary>Platform default for the tool-result window (matches the catalog default).</summary>
     public const int DefaultToolResultWindow = 3;
