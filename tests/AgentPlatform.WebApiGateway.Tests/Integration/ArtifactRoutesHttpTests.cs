@@ -499,6 +499,9 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
             ["POST api/v1/personas/assign"] = (
                 c => c.PostAsJsonAsync("/api/v1/personas/assign", new { userId = target, personaRoleId = author }),
                 async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM tenancy.TenantUserRoles WHERE UserId = @U AND RoleId = @R", ("@U", target), ("@R", author)))),
+            ["PUT api/v1/tenant/approval-settings"] = (
+                c => c.PutAsJsonAsync("/api/v1/tenant/approval-settings", new { requireSecondPerson = false }),
+                async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM tenancy.TenantApprovalSettings WHERE TenantId = @T AND RequireSecondPerson = 0", ("@T", _tenant.TenantId)))),
             ["POST api/v1/projects/{}/members"] = (
                 c => c.PostAsJsonAsync($"/api/v1/projects/{seeded.ProjectId}/members", new { userId = target, personaRoleId = author }),
                 async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.ProjectMembers WHERE ProjectId = @P AND UserId = @U", ("@P", seeded.ProjectId), ("@U", target)))),
