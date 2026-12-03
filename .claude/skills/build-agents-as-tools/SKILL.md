@@ -105,6 +105,14 @@ description: Queue step 17.1b (ADR 0007 section 5, owner answers 2026-11-28; moc
 2. **Delegates on a Router's agent:** not allowed (proposed). The Router stays one quick decision.
 3. **Split into two parts** (back end, then screens), each tested by you before the next. Proposed, per the small-chunk rule.
 
+## Kind labels (owner, 2026-12-03)
+Kind codes stay internal (`Reasoning`, `Deterministic`, `External` in `ref.AgentKinds.KindCode`). Screens show only the label from data:
+- Reasoning: chip **AI**, full name **In-house AI agent**
+- Deterministic: chip **Deterministic**, full name **In-house deterministic agent** (hidden while not available)
+- External: chip **External**, full name **External agent**
+
+The screen never shows the word "Reasoning". `ref.AgentKinds` carries both labels (a short chip label and a full name). The seed change goes on the pending 17.1b branch before it merges.
+
 ## Rules
 - Follow CLAUDE.md:
   - OwnerTest only; apply the migration with the migration tool and `--connection-string` to OwnerTest; never create or drop a database;

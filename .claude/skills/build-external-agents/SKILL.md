@@ -138,6 +138,14 @@ description: Queue step 17.2 (ADR 0007 section 4 and amendment A2, owner 2026-11
 4. **Who registers:** **Tenant Admins and Operators** (the seeded `Operator` persona, migration 0080). Registering covers the `ExternalAgent` connection and the External agent; approval and publish still need a second person. Check via persona permissions, not role names in code.
 5. **Mockups for all UI** before any screen is built (owner). Mockup for owner approval: https://claude.ai/artifact/RVQHxu75LdYVkysud32VYV (screens 7-12: connection type, test with Agent Card and signature, External agent editor, test and publish review, run-page line and failure chips, help page with templates).
 
+## Kind labels (owner, 2026-12-03)
+Kind codes stay internal (`Reasoning`, `Deterministic`, `External` in `ref.AgentKinds.KindCode`). Screens show only the label from data:
+- Reasoning: chip **AI**, full name **In-house AI agent**
+- Deterministic: chip **Deterministic**, full name **In-house deterministic agent** (hidden while not available)
+- External: chip **External**, full name **External agent**
+
+The screen never shows the word "Reasoning". `ref.AgentKinds` carries both labels (a short chip label and a full name). The seed change goes on the pending 17.1b branch before it merges.
+
 ## Rules
 - Follow CLAUDE.md:
   - OwnerTest only; apply the migration with the migration tool and `--connection-string` to OwnerTest (next free number when you finish); never create or drop a database; never touch AgentPlatformDev;
