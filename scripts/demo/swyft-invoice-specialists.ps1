@@ -245,8 +245,10 @@ if (-not $poPublished -or -not $vendorPublished) {
         $fed = 0; $suffix = (Get-Date).ToString('HHmmss')
         foreach ($item in (Get-Items (Invoke-Api -Method GET -Path "/api/v1/queues/$($source.queueId)/items?page=0&pageSize=$([Math]::Min(200, $FeedInvoices * 4))"))) {
             if ($fed -ge $FeedInvoices) { break }
+            # The list answer has no item content; the item's own route does.
+            $detail = Invoke-Api -Method GET -Path "/api/v1/queues/$($source.queueId)/items/$($item.itemId)"
             $content = $null
-            foreach ($n in @('specificContent', 'specificContentJson', 'content')) { if (-not $content) { $content = Get-Prop $item $n } }
+            foreach ($n in @('content', 'specificContent', 'specificContentJson')) { if (-not $content) { $content = Get-Prop $detail $n } }
             if (-not $content) { continue }
             if ($content -isnot [string]) { $content = $content | ConvertTo-Json -Depth 20 -Compress }
             if ($content -notmatch '"invoiceNumber"') { continue }
