@@ -477,11 +477,17 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     public async Task ApproveAsync(Guid revisionId, string? comment, CancellationToken cancellationToken)
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
-        var detail = await DecidableAsync(tenantId, userId, revisionId, comment, cancellationToken).ConfigureAwait(false);
+        var (detail, selfApproved) = await DecidableAsync(tenantId, userId, revisionId, comment, cancellationToken).ConfigureAwait(false);
         if (await LoginBlocksAsync(tenantId, detail, cancellationToken).ConfigureAwait(false))
         {
             // Early and advisory (no Granted record for a refusal known up front); the approval transaction repeats it under the locks and stays the authority.
             throw new ProjectConnectionLinkException(LinkLoginRule.RefusalCode, 409, LinkLoginRule.RefusalMessage);
+        }
+
+        if (selfApproved)
+        {
+            // Marked only for an approval, and only once every refusal above has passed (S3): the record the next line writes carries SelfApproved.
+            _audit.Describe(new ProjectLinkAuditFacts(SelfApproved: true));
         }
 
         await _audit.RequireAsync(cancellationToken).ConfigureAwait(false);
@@ -494,7 +500,7 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     public async Task RejectAsync(Guid revisionId, string? comment, CancellationToken cancellationToken)
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
-        var detail = await DecidableAsync(tenantId, userId, revisionId, comment, cancellationToken).ConfigureAwait(false);
+        var (detail, _) = await DecidableAsync(tenantId, userId, revisionId, comment, cancellationToken).ConfigureAwait(false);
         await _audit.RequireAsync(cancellationToken).ConfigureAwait(false);
         await _store.RejectAsync(tenantId, revisionId, userId, comment, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Project link revision rejected: link {LinkId}, revision {RevisionId}, tenant {TenantId}, decider {UserId}.", detail.Link.LinkId, revisionId, tenantId, userId);
@@ -578,14 +584,14 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
         return LinkLoginRule.Blocks(evidence.Verdict);
     }
 
-    /// <summary>The checks both decisions share: comment shape, the revision exists and is Pending, and the decider is not the requester. Describes the audit facts on the way.</summary>
+    /// <summary>The checks both decisions share: comment shape, the revision exists and is Pending, and the decider is not the requester. Describes the audit facts on the way, except the self-approved mark, which the caller sets (approval only).</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="userId">The decider.</param>
     /// <param name="revisionId">The revision.</param>
     /// <param name="comment">The comment.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>The revision with its link.</returns>
-    private async Task<LinkRevisionDetail> DecidableAsync(Guid tenantId, Guid userId, Guid revisionId, string? comment, CancellationToken cancellationToken)
+    /// <returns>The revision with its link, and whether the decider is the requester and the tenant allows it (a self-approval; the approve path marks the audit, reject never does).</returns>
+    private async Task<(LinkRevisionDetail Detail, bool SelfApproved)> DecidableAsync(Guid tenantId, Guid userId, Guid revisionId, string? comment, CancellationToken cancellationToken)
     {
         _audit.Describe(new ProjectLinkAuditFacts(RevisionId: revisionId));
         if (!ProjectLinkRules.IsValidComment(comment))
@@ -609,12 +615,7 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
             throw new ProjectConnectionLinkException("MAKER_CHECKER", 403, "You cannot approve or reject your own request. A different person with connectors.publish must decide it.");
         }
 
-        if (verdict == ApprovalVerdict.SelfApproved)
-        {
-            _audit.Describe(new ProjectLinkAuditFacts(SelfApproved: true));
-        }
-
-        return detail;
+        return (detail, verdict == ApprovalVerdict.SelfApproved);
     }
 
     /// <summary>Describes the audit facts of a stored revision.</summary>

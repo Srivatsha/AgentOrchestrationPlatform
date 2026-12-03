@@ -165,13 +165,15 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
 
     /// <summary>
     /// build-simple-approvals: a tenant that turned "Require a second person" off has no separation anywhere, whatever an environment asks for; the setting is read from
-    /// tenancy.TenantApprovalSettings (the old registry.TenantPromotionPolicy is no longer read). The change is made inside a transaction that is rolled back, so nothing else sees it.
+    /// tenancy.TenantApprovalSettings (the old registry.TenantPromotionPolicy is no longer read). The test holds the fixed Test Settings tenant (LockAsync through TestTenantHold) so no other suite reads
+    /// the row while it changes, and the change is made inside a transaction that is rolled back.
     /// </summary>
     [Fact]
     public async Task PolicyProvider_TenantSettingOff_WinsOverTheEnvironment()
     {
+        await using var hold = await TestTenantHold.AcquireAsync();
         await using var context = TestSupport.BuildContext();
-        var tenant = TestSupport.DevTenantId;
+        var tenant = FixedTestData.TestSettings;
         await using var transaction = await context.Database.BeginTransactionAsync();
         await context.Database.ExecuteSqlRawAsync(
             "DELETE FROM tenancy.TenantApprovalSettings WHERE TenantId = {0}; INSERT INTO tenancy.TenantApprovalSettings (TenantId, RequireSecondPerson) VALUES ({0}, 0);", tenant);
@@ -183,12 +185,16 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
         await transaction.RollbackAsync();
     }
 
-    /// <summary>build-simple-approvals: a tenant with no setting row requires a second person (fail closed), and the old per-tenant promotion value no longer decides anything.</summary>
+    /// <summary>
+    /// build-simple-approvals: a tenant with no setting row requires a second person (fail closed), and the old per-tenant promotion value no longer decides anything (migration 0085 carried the old
+    /// RequireMakerChecker over by seeding every tenant ON, so a tenant that had it off must switch the new setting off itself). Holds Test Settings; the change is rolled back.
+    /// </summary>
     [Fact]
     public async Task PolicyProvider_NoSettingRow_RequiresASecondPerson_AndTheOldPolicyTableIsIgnored()
     {
+        await using var hold = await TestTenantHold.AcquireAsync();
         await using var context = TestSupport.BuildContext();
-        var tenant = TestSupport.DevTenantId;
+        var tenant = FixedTestData.TestSettings;
         await using var transaction = await context.Database.BeginTransactionAsync();
         await context.Database.ExecuteSqlRawAsync(
             "DELETE FROM tenancy.TenantApprovalSettings WHERE TenantId = {0}; DELETE FROM registry.TenantPromotionPolicy WHERE TenantId = {0}; INSERT INTO registry.TenantPromotionPolicy (TenantId, RequireMakerChecker) VALUES ({0}, 0);", tenant);
@@ -221,6 +227,53 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
         await Service(new SettingOffPolicyProvider(), offNote).PromoteAsync(versionId, EnvironmentName.Prod, new UserId(TestSupport.DevUserId));
         Assert.True(offNote.IsSelfApproved);
         Assert.Equal("Promoted", (await context.WorkflowVersions.SingleAsync(v => v.WorkflowVersionId == versionId.Value)).Status);
+    }
+
+    /// <summary>
+    /// build-simple-approvals (revision 1, Q3): the REAL <see cref="EfPromotionPolicyProvider"/> feeds PromoteAsync, with the tenant setting as data. With no setting row (the held tenant is reset to
+    /// that state) the author is refused and nothing is marked or changed; with the row at RequireSecondPerson = 0 the author promotes and the request is marked self-approved.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Hold Test Settings (LockAsync) and save an author-owned draft in that tenant.
+    /// 2. No row: the author's Prod promotion is refused (maker-checker), the note stays unmarked, the version stays Draft.
+    /// 3. Insert the row with 0 (the pattern of the provider tests above), promote as the same author: it succeeds and the note says self-approved.
+    /// 4. Remove the row again in a finally (the hold's reset does too).
+    /// </remarks>
+    [Fact]
+    public async Task PromoteAsync_RealProvider_NoRowRefusesTheAuthor_AndRowOffAllowsAndMarks()
+    {
+        await using var hold = await TestTenantHold.AcquireAsync();
+        var tenant = FixedTestData.TestSettings;
+        var author = hold.NextUser(tenant);
+        var workflowId = Guid.NewGuid();
+        await using var context = TestSupport.BuildContext(tenant);
+        context.WorkflowDefinitions.Add(new WorkflowDefinitionRecord { WorkflowId = workflowId, TenantId = new TenantId(tenant), Name = $"tst-IT-Self-{workflowId:N}", CreatedBy = author, CreatedAt = DateTime.UtcNow });
+        await context.SaveChangesAsync();
+        var graph = new WorkflowGraphDocument("start", new[] { new GraphNode("start", "terminal", null, new Dictionary<string, string> { ["tag"] = "real" }) }, Array.Empty<GraphEdge>());
+        var versionId = await new EfWorkflowDefinitionStore(context, new DefaultGraphStructuralValidator(), TimeProvider.System).SaveDraftAsync(new WorkflowId(workflowId), graph, new UserId(author));
+        EfPromotionService Service(AgentPlatform.AgentCatalog.Domain.Rules.SelfApprovalNote note) =>
+            new(context, new EfPromotionPolicyProvider(context), new FixedAccessor(tenant), new LoggingDomainEventPublisher(NullLogger<LoggingDomainEventPublisher>.Instance), TimeProvider.System, TestSupport.PinResolver(), note);
+
+        var refusedNote = new AgentPlatform.AgentCatalog.Domain.Rules.SelfApprovalNote();
+        await Assert.ThrowsAsync<MakerCheckerViolationException>(() => Service(refusedNote).PromoteAsync(versionId, EnvironmentName.Prod, new UserId(author)));
+        Assert.False(refusedNote.IsSelfApproved);
+        Assert.Equal("Draft", (await context.WorkflowVersions.SingleAsync(v => v.WorkflowVersionId == versionId.Value)).Status);
+
+        try
+        {
+            await context.Database.ExecuteSqlRawAsync("DELETE FROM tenancy.TenantApprovalSettings WHERE TenantId = {0}; INSERT INTO tenancy.TenantApprovalSettings (TenantId, RequireSecondPerson) VALUES ({0}, 0);", tenant);
+            var offNote = new AgentPlatform.AgentCatalog.Domain.Rules.SelfApprovalNote();
+
+            await Service(offNote).PromoteAsync(versionId, EnvironmentName.Prod, new UserId(author));
+
+            Assert.True(offNote.IsSelfApproved);
+            Assert.Equal("Promoted", (await context.WorkflowVersions.SingleAsync(v => v.WorkflowVersionId == versionId.Value)).Status);
+        }
+        finally
+        {
+            await context.Database.ExecuteSqlRawAsync("DELETE FROM tenancy.TenantApprovalSettings WHERE TenantId = {0};", tenant);
+        }
     }
 
     /// <summary>A provider standing for a tenant that turned "Require a second person" off: no separation anywhere and the setting reads off.</summary>

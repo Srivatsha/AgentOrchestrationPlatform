@@ -5,10 +5,14 @@
 //   * a connection's maker approving their own submission while the setting is off is audited with the self-approved flag; with it on the same call is refused (MAKER_CHECKER);
 //   * the first project link requested with a connection is approved by the SAME Approve in one transaction, is withdrawn when the submission is withdrawn or superseded, needs a project admin to request,
 //     and the link decision trigger (50526) follows the setting.
+// Revision 1 adds: every SQL trigger that reads the setting is proven directly (raw SQL, service bypassed) ON refused and OFF allowed with the same maker (connection revision activation 50365/50495, tool
+// version publish 50336, definition version publish 50354, capability publish 50348, agent publish 50324, link decision 50526); a tenant with NO setting row is still refused (fail closed); a self-approved
+// first link is decided by the maker with both approvals audited self-approved; and an unreachable project is the same refusal as a missing one.
 // This class holds the Test Settings tenant (LockAsync through SettingsTenantTests) because it changes the setting; every test restores it to ON in a finally.
 
 using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.AgentCatalog.Application.ProjectLinks;
+using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Enums;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
@@ -149,9 +153,17 @@ public sealed class SimpleApprovalsTests : SettingsTenantTests
         var both = ActAsWizard(tenant, makerId, CheckerCodes, audit);
         var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
+        // The hold strips every persona grant, so a second eligible approver must exist for the guidance to be exactly MAKER (not NO_ELIGIBLE_APPROVER): grant the Approver persona
+        // (which holds connectors.publish) to another fixed user of the tenant; the lock's reset removes the grant at release.
+        await using (var grant = new SqlConnection(ConnectionString))
+        {
+            await grant.OpenAsync();
+            await TestTenantHold.GrantAsync(grant, tenant, UserFor(tenant, 2), "Approver");
+        }
+
         var view = await both.Approvals.GetAsync(submission.SubmissionId, default);
-        Assert.Contains(view.Approval!.ReasonCode, new[] { "MAKER", "NO_ELIGIBLE_APPROVER" }); // nobody else holds connectors.publish here, so the guidance may say so
-        Assert.False(view.Approval.CanApprove);
+        Assert.Equal(("MAKER", false), (view.Approval!.ReasonCode, view.Approval.CanApprove));
+        Assert.NotEmpty(view.Approval.EligibleApprovers);
 
         await Assert.ThrowsAsync<ConnectorMakerCheckerException>(() => both.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, EchoOf(view), default));
 
@@ -298,5 +310,206 @@ public sealed class SimpleApprovalsTests : SettingsTenantTests
             await ExecAsync(decide, ("@U", w.Maker), ("@R", revisionId));
             Assert.Equal("Approved", await TextAsync("SELECT Status FROM connectors.ProjectConnectionLinkRevisions WHERE RevisionId = @R;", ("@R", revisionId)));
         });
+    }
+    /// <summary>Deletes the held tenant's setting row (the state of a tenant that never had one); the reset of the hold and a finally restore it.</summary>
+    /// <param name="tenant">The held tenant.</param>
+    /// <returns>A task.</returns>
+    private static Task DeleteSettingRowAsync(Guid tenant) => ExecAsync("DELETE FROM tenancy.TenantApprovalSettings WHERE TenantId = @T;", ("@T", tenant));
+
+    /// <summary>Raw publish of a tool version as a given publisher (the captured identity the service would stamp is supplied from the tool row).</summary>
+    private const string RawToolPublish =
+        "UPDATE tv SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME(), CapturedToolName = t.Name, CapturedToolDescription = t.Description FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE tv.ToolVersionId = @V;";
+
+    /// <summary>Raw publish of an agent version as a given publisher.</summary>
+    private const string RawAgentPublish = "UPDATE agents.AgentVersions SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME() WHERE AgentVersionId = @V;";
+
+    /// <summary>The connection revision's activation trigger (50365, or 50495 when a submission is pending) refuses the author while the setting is on and lets the same author through while it is off.</summary>
+    /// <remarks>Steps: 1. A connection with a Draft revision authored by the maker. 2. Raw activation by the maker: refused. 3. Setting off: the same activation succeeds. 4. The setting is restored in the helper's finally.</remarks>
+    [Fact]
+    public async Task ConnectionRevisionActivation_ByTheAuthor_FollowsTheSetting_InSql()
+    {
+        var w = await NewWorldAsync(HeldTenant);
+        var connectionId = await NewConnectionWithPairAsync(w, null, null, activate: false);
+        var revisionId = Guid.Parse((await TextAsync("SELECT TOP 1 CONVERT(NVARCHAR(40), RevisionId) FROM connectors.ConnectionRevisions WHERE ConnectionId = @C;", ("@C", connectionId)))!);
+
+        var refused = await Assert.ThrowsAsync<SqlException>(() => ConnectorFrameworkSupport.ActivateRevisionAsync(revisionId, w.Maker));
+        Assert.Contains(refused.Number, new[] { 50365, 50495 });
+        Assert.Equal("Draft", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", revisionId)));
+
+        await WithSettingOffAsync(w.TenantId, w.Maker, async () =>
+        {
+            await ConnectorFrameworkSupport.ActivateRevisionAsync(revisionId, w.Maker);
+            Assert.Equal("Active", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", revisionId)));
+        });
+    }
+
+    /// <summary>The tool version publish trigger (50336) refuses the author of a writing tool while the setting is on, and accepts the same author while it is off.</summary>
+    [Fact]
+    public async Task ToolVersionPublish_ByTheAuthor_FollowsTheSetting_InSql()
+    {
+        var tenant = HeldTenant;
+        var author = UserFor(tenant, 0);
+        var (_, versionId) = await NewToolAsync(ActAs(tenant, author, AdminCodes));
+
+        var refused = await Assert.ThrowsAsync<SqlException>(() => ExecAsync(RawToolPublish, ("@P", author), ("@V", versionId)));
+        Assert.Equal(50336, refused.Number);
+
+        await WithSettingOffAsync(tenant, author, async () =>
+        {
+            await ExecAsync(RawToolPublish, ("@P", author), ("@V", versionId));
+            Assert.Equal("Published", await TextAsync("SELECT Status FROM agents.ToolVersions WHERE ToolVersionId = @V;", ("@V", versionId)));
+        });
+    }
+
+    /// <summary>The connector definition version publish trigger (50354) refuses the author while the setting is on and accepts the same author while it is off.</summary>
+    [Fact]
+    public async Task DefinitionVersionPublish_ByTheAuthor_FollowsTheSetting_InSql()
+    {
+        var w = await NewWorldAsync(HeldTenant);
+        var definition = await ConnectorFrameworkSupport.NewDefinitionAsync(w.TenantId, w.Maker);
+        var version = await ConnectorFrameworkSupport.NewVersionAsync(w.TenantId, definition, w.Maker);
+
+        var refused = await Assert.ThrowsAsync<SqlException>(() => ConnectorFrameworkSupport.PublishVersionAsync(version, w.Maker));
+        Assert.Equal(50354, refused.Number);
+
+        await WithSettingOffAsync(w.TenantId, w.Maker, async () =>
+        {
+            await ConnectorFrameworkSupport.PublishVersionAsync(version, w.Maker);
+            Assert.Equal("Published", await TextAsync("SELECT Status FROM connectors.ConnectorDefinitionVersions WHERE DefinitionVersionId = @V;", ("@V", version)));
+        });
+    }
+
+    /// <summary>The capability publish trigger (50348) refuses the author of a version with a browser click capability while the setting is on, and accepts them while it is off.</summary>
+    /// <remarks>Steps: 1. A Browser connection with an Active revision (authored and activated by two different users). 2. An agent draft by the author declaring browser click. 3. Raw publish by the author: refused, then allowed with the setting off.</remarks>
+    [Fact]
+    public async Task CapabilityPublish_ByTheAuthor_FollowsTheSetting_InSql()
+    {
+        var tenant = HeldTenant;
+        var author = UserFor(tenant, 0);
+        var checker = UserFor(tenant, 1);
+        var definition = Guid.NewGuid();
+        await ExecAsync(
+            "INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, N'Browser', N'playwright', N'Capability test definition', N'globe', @U);",
+            ("@D", definition), ("@T", tenant), ("@K", FixedTestData.UniqueName("capdef")), ("@U", author));
+        var connection = await ConnectorFrameworkSupport.NewConnectionAsync(tenant, definition, author);
+        var revision = await ConnectorFrameworkSupport.NewRevisionAsync(tenant, connection, author);
+        await ConnectorFrameworkSupport.ActivateRevisionAsync(revision, checker);
+        await ExecAsync("UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @C;", ("@R", revision), ("@C", connection));
+        var admin = ActAs(tenant, author, AdminCodes);
+        var agentId = await admin.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("cap-agent"), null), default);
+        var versionId = await admin.Agents.SaveDraftVersionAsync(agentId, AgentDraft() with { Capabilities = new[] { new CapabilityDeclaration("browser", connection, new[] { "click" }) } }, default);
+
+        var refused = await Assert.ThrowsAsync<SqlException>(() => ExecAsync(RawAgentPublish, ("@P", author), ("@V", versionId)));
+        Assert.Equal(50348, refused.Number);
+
+        await WithSettingOffAsync(tenant, author, async () =>
+        {
+            await ExecAsync(RawAgentPublish, ("@P", author), ("@V", versionId));
+            Assert.Equal("Published", await TextAsync("SELECT Status FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", versionId)));
+        });
+    }
+
+    /// <summary>
+    /// A tenant with NO setting row is still refused everywhere (fail closed): the agent publish trigger (50324) and the service, and the link decision trigger (50526).
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Delete the held tenant's setting row (the FixedTestData reset does the same between holders).
+    /// 2. An agent version pinning a writing tool: the author's publish is refused by the service and by raw SQL (50324).
+    /// 3. A pending link revision: its requester's decision is refused (50526).
+    /// 4. Restore the row to ON in a finally.
+    /// </remarks>
+    [Fact]
+    public async Task WithNoSettingRow_MakerPublishAndLinkDecision_AreStillRefused()
+    {
+        var tenant = HeldTenant;
+        var author = UserFor(tenant, 0);
+        var w = await NewWorldAsync(tenant);
+        var admin = ActAs(tenant, author, AdminCodes);
+        var approver = ActAs(tenant, UserFor(tenant, 2), ApproverCodes);
+        var (_, toolVersion) = await NewToolAsync(admin);
+        await PublishToolAsync(approver, toolVersion);
+        var agentId = await admin.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("NoRow"), "d"), default);
+        var agentVersion = await admin.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default);
+        var connectionId = await NewConnectionWithPairAsync(w, null, null);
+        var linkId = Guid.NewGuid();
+        var revisionId = Guid.NewGuid();
+        await ExecAsync("INSERT INTO connectors.ProjectConnectionLinks (LinkId, TenantId, ConnectionId, ProjectId, Origin, CreatedBy) VALUES (@L, @T, @C, @P, N'Requested', @U);",
+            ("@L", linkId), ("@T", tenant), ("@C", connectionId), ("@P", w.ProjectA), ("@U", w.Maker));
+        await ExecAsync("INSERT INTO connectors.ProjectConnectionLinkRevisions (RevisionId, LinkId, TenantId, RevisionNumber, ChangeKind, Status, DataScope, RequestedBy) VALUES (@R, @L, @T, 1, N'Create', N'Pending', N'All', @U);",
+            ("@R", revisionId), ("@L", linkId), ("@T", tenant), ("@U", w.Maker));
+        try
+        {
+            await DeleteSettingRowAsync(tenant);
+
+            await Assert.ThrowsAsync<AgentCatalogMakerCheckerException>(() => PublishAgentAsync(admin, agentVersion));
+            Assert.Equal(50324, (await Assert.ThrowsAsync<SqlException>(() => ExecAsync(RawAgentPublish, ("@P", author), ("@V", agentVersion)))).Number);
+            Assert.Equal(50526, (await Assert.ThrowsAsync<SqlException>(() => ExecAsync(
+                "UPDATE connectors.ProjectConnectionLinkRevisions SET Status = N'Approved', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE RevisionId = @R;", ("@U", w.Maker), ("@R", revisionId)))).Number);
+            Assert.Equal("Draft", await TextAsync("SELECT Status FROM agents.AgentVersions WHERE AgentVersionId = @V;", ("@V", agentVersion)));
+        }
+        finally
+        {
+            await SetRequireSecondPersonAsync(tenant, true, author);
+        }
+    }
+
+    /// <summary>
+    /// A maker who approves their own connection together with its first project link, while the setting is off, decides both in one go: the link is Approved by the maker and the Approved audit
+    /// carries SelfApproved and names the tied link revision.
+    /// </summary>
+    /// <remarks>
+    /// Steps: 1. Setting off. 2. The maker saves, submits with a link to a project they own, reads the submission and approves it. 3. The connection is Active, the link revision is Approved with DecidedBy = the maker,
+    /// and the Approved wizard audit (which also records the link's approval, as one transaction decides both) is Granted, self-approved, and tied to that link revision.
+    /// </remarks>
+    [Fact]
+    public async Task FirstLink_SelfApproved_WhenTheSettingIsOff_DecidedByTheMaker()
+    {
+        var w = await NewWorldAsync(HeldTenant);
+        var access = new ProjectConnectionLinkServiceTests.FakeAccess();
+        access.Owner(w.Maker, w.ProjectA);
+        var audit = new RecordingWizardAudit();
+        var maker = ActAsWizard(w.TenantId, w.Maker, MakerCodes, audit);
+        var approvals = ApprovalsFor(w.TenantId, w.Maker, CheckerCodes, audit, LinkServiceFor(w.TenantId, w.Maker, access));
+        var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
+
+        await WithSettingOffAsync(w.TenantId, w.Maker, async () =>
+        {
+            var submission = await approvals.SubmitAsync(saved.ConnectionId, default, new SubmissionLinkRequest(w.ProjectA, null, "all", null));
+            var tied = Guid.Parse((await TextAsync("SELECT CONVERT(NVARCHAR(40), RevisionId) FROM connectors.ConnectionSubmissionLinks WHERE SubmissionId = @S;", ("@S", submission.SubmissionId)))!);
+            var view = await approvals.GetAsync(submission.SubmissionId, default);
+            Assert.Equal(("CAN_APPROVE_OWN", true), (view.Approval!.ReasonCode, view.Approval.CanApprove));
+
+            await approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, EchoOf(view), default);
+
+            Assert.Equal("Active", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
+            Assert.Equal("Approved", await TextAsync("SELECT Status FROM connectors.ProjectConnectionLinkRevisions WHERE RevisionId = @R;", ("@R", tied)));
+            Assert.Equal(w.Maker.ToString(), (await TextAsync("SELECT CONVERT(NVARCHAR(40), DecidedBy) FROM connectors.ProjectConnectionLinkRevisions WHERE RevisionId = @R;", ("@R", tied)))!, ignoreCase: true);
+            var approved = audit.Events.Where(e => e.Action == WizardAuditAction.Approved && e.SubmissionId == submission.SubmissionId).ToList();
+            Assert.NotEmpty(approved);
+            Assert.All(approved, e => Assert.Equal((WizardAuditOutcome.Granted, true), (e.Outcome, e.SelfApproved == true)));
+            Assert.Contains(approved, e => e.LinkRevisionId == tied);
+        });
+    }
+
+    /// <summary>A project the caller cannot reach is refused exactly like a project that does not exist (404 LINK_TARGET_NOT_FOUND, same message), and nothing is written (CLAUDE.md: unreachable equals missing).</summary>
+    [Fact]
+    public async Task FirstLink_UnreachableProject_IsTheSameRefusalAsAMissingOne()
+    {
+        var w = await NewWorldAsync(HeldTenant);
+        var access = new ProjectConnectionLinkServiceTests.FakeAccess();
+        access.Owner(w.Maker, w.ProjectA); // ProjectB exists but the maker does not reach it
+        var audit = new RecordingWizardAudit();
+        var maker = ActAsWizard(w.TenantId, w.Maker, MakerCodes, audit);
+        var makerApprovals = ApprovalsFor(w.TenantId, w.Maker, MakerCodes, audit, LinkServiceFor(w.TenantId, w.Maker, access));
+        var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
+
+        var unreachable = await Assert.ThrowsAsync<ProjectConnectionLinkException>(() => makerApprovals.SubmitAsync(saved.ConnectionId, default, new SubmissionLinkRequest(w.ProjectB, null, null, null)));
+        var missing = await Assert.ThrowsAsync<ProjectConnectionLinkException>(() => makerApprovals.SubmitAsync(saved.ConnectionId, default, new SubmissionLinkRequest(Guid.NewGuid(), null, null, null)));
+
+        Assert.Equal(("LINK_TARGET_NOT_FOUND", 404), (unreachable.Code, unreachable.Status));
+        Assert.Equal((missing.Code, missing.Status, missing.Message), (unreachable.Code, unreachable.Status, unreachable.Message));
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectionSubmissions WHERE ConnectionId = @C;", ("@C", saved.ConnectionId)));
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM connectors.ProjectConnectionLinks WHERE ConnectionId = @C;", ("@C", saved.ConnectionId)));
     }
 }

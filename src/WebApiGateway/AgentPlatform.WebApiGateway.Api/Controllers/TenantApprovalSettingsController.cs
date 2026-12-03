@@ -66,10 +66,10 @@ public sealed class TenantApprovalSettingsController : CatalogControllerBase
     /// <remarks>
     /// Steps:
     /// 1. Policy agents.manage, then the tenant-administrator rule (the extra rule: a Project Owner also holds agents.manage). A non-administrator is a 403 the audited pipeline records as Denied.
-    /// 2. Put the new value on the audit facts, then save it with the acting user (tenant and user from the token).
-    /// 3. The audited pipeline writes identity.approval-settings.updated (Granted for the change).
+    /// 2. Put the new value on the audit facts, write the REQUIRED audit record (RequireAuditAsync, 503 and no change if it fails), then save it with the acting user (tenant and user from the token).
+    /// 3. The record identity.approval-settings.updated is written before the change (Granted); a refusal is recorded Denied by the pipeline.
     /// </remarks>
-    [Audited(GatewayAuditEventTypes.ApprovalSettingsUpdated)]
+    [Audited(GatewayAuditEventTypes.ApprovalSettingsUpdated, Required = true)]
     [HttpPut]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
     public Task<IActionResult> Put([FromBody] ApprovalSettingsRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -81,6 +81,8 @@ public sealed class TenantApprovalSettingsController : CatalogControllerBase
         }
 
         HttpContext.AuditFacts().Set("requireSecondPerson", request.RequireSecondPerson);
+        // REQUIRED audit (owner rule): recorded before the change; a failed audit write is a 503 and the row stays as it was.
+        await HttpContext.RequireAuditAsync(cancellationToken).ConfigureAwait(false);
         var stored = await _settings.SetAsync(_tenant.Current.Value, request.RequireSecondPerson, userId, cancellationToken).ConfigureAwait(false);
         return Ok(new ApprovalSettingsResponse(stored.RequireSecondPerson, true, stored.UpdatedAt, stored.UpdatedByUserId));
     });
