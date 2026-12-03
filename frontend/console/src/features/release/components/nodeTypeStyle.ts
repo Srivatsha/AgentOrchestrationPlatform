@@ -23,6 +23,7 @@ const NODE_TYPE_TOKEN: Readonly<Record<string, TokenKind>> = {
   'approval.human': 'number',
   'wait.timer': 'number',
   decision: 'boolean',
+  'agent.router': 'boolean',
   'loop.foreach': 'boolean',
   'parallel.fork': 'boolean',
   'parallel.join': 'boolean',

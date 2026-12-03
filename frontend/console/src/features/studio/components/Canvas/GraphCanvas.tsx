@@ -45,9 +45,10 @@ import { planConnect, planReconnect } from '../../state/graphSelectionOps';
 import { AddNextNodeMenu } from './AddNextNodeMenu';
 import { ALIGN_TOLERANCE, sharedInputEdgeIds, studioEdgeStyle, type LoopRole, type StudioEdgeFacts } from './edgeStyle';
 import { DECISION_TYPE_ID } from '../../domain/nodeTypes/decisionNodeType';
+import { ROUTER_FALLBACK_KEY, ROUTER_LINES_KEY, ROUTER_TYPE_ID, readRouterEntries } from '../../domain/nodeTypes/routerRules';
 import { PARALLEL_JOIN_TYPE_ID } from '../../domain/nodeTypes/parallelJoinNodeType';
 import { joinCaption } from './gatewayInfo';
-import { formatDecisionRule } from './ruleText';
+import { formatDecisionRule, formatRouterSummary } from './ruleText';
 import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '../../domain/runs/runOverlay';
 import type { LayoutDirection, NodePosition } from './layout';
 import { shapeKindOf } from './nodeBoundary';
@@ -198,7 +199,7 @@ export function GraphCanvas({
         const label = node.displayName ?? node.nodeId;
         const startNote = node.nodeId === graph.startNodeId ? ', start node' : '';
         const runNote = overlay ? `, run status: ${RUN_OVERLAY_LABEL[overlay]}` : '';
-        const ruleNote = node.nodeType === DECISION_TYPE_ID ? `, rule: ${formatDecisionRule(node.properties).full}` : '';
+        const ruleNote = node.nodeType === DECISION_TYPE_ID ? `, rule: ${formatDecisionRule(node.properties).full}` : node.nodeType === ROUTER_TYPE_ID ? `, ${formatRouterSummary(node.properties).full}` : '';
         const joinNote = node.nodeType === PARALLEL_JOIN_TYPE_ID ? `, ${joinCaption(graph, node.nodeId, runOverlay).waits}` : '';
         return [
           {
@@ -235,6 +236,15 @@ export function GraphCanvas({
         yesInLineBySource.set(edge.fromNodeId, (yesInLineBySource.get(edge.fromNodeId) ?? false) || Math.abs(crossOf(edge.fromNodeId, edge.toNodeId)) < ALIGN_TOLERANCE);
       }
     }
+    // The lines of every Router, by the connection each is drawn on: the name its author gave it and whether it is the fallback.
+    const routerLines = new Map<string, { name: string; fallback: boolean }>();
+    for (const node of graph.nodes) {
+      if (node.nodeType !== ROUTER_TYPE_ID) continue;
+      const fallbackName = (node.properties[ROUTER_FALLBACK_KEY] ?? '').trim();
+      for (const entry of readRouterEntries(node.properties[ROUTER_LINES_KEY])) {
+        if (entry.name.trim() !== '') routerLines.set(entry.edgeId, { name: entry.name, fallback: fallbackName !== '' && entry.name === fallbackName });
+      }
+    }
     // The frame each For Each draws, so its exit line can run around it instead of through its body (same bounds the canvas draws).
     const frameRects = computeFrameBounds(frames, positions, direction);
     // Forward lines that share a target and a condition merge into one trunk above the target.
@@ -266,6 +276,7 @@ export function GraphCanvas({
         loopRole: loopRole?.role,
         loopWords: loopRole ? loopWordsFor(graph, loopRole.loopNodeId) : undefined,
         sharedInput: merging.has(edge.edgeId),
+        routerLine: nodesById.get(edge.fromNodeId)?.nodeType === ROUTER_TYPE_ID ? routerLines.get(edge.edgeId) : undefined,
       });
       // The exit line of an open For Each with a body leaves round the frame, in its own lane: over it (horizontal flow) or well to its right (vertical flow).
       const exitFrame = loopRole?.role === 'exit' ? frames.find((f) => f.id === loopRole.loopNodeId && !f.collapsed && f.memberNodeIds.length > 0) : undefined;

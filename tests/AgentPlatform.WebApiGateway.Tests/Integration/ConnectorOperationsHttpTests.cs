@@ -182,7 +182,7 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var list = (await JsonAsync(response)).EnumerateArray().ToList();
-        Assert.Equal(20, list.Count); // 15 before file.read_table (build-tabular-file-reading T2), 16 before the two queue dispatch node types, 18 before email.send, 19 before transform.calculate
+        Assert.Equal(21, list.Count); // 15 before file.read_table (build-tabular-file-reading T2), 16 before the two queue dispatch node types, 18 before email.send, 19 before transform.calculate, 20 before agent.router
         Assert.Equal(list.Count, list.Select(d => d.GetProperty("key").GetString()).Distinct().Count());
         Assert.Contains(list, d => d.GetProperty("key").GetString() == "toolkit.http");
         Assert.Contains(list, d => d.GetProperty("key").GetString() == "tool.run");

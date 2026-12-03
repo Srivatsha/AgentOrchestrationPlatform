@@ -43,6 +43,7 @@ export const NODE_TYPE_ICONS: Readonly<Record<string, ComponentType<StepIconProp
   'queue.read_items': IconQueues,
   'notify.webhook': IconSend,
   decision: IconDecision,
+  'agent.router': IconDecision,
   'approval.human': IconApproval,
   'wait.timer': IconClock,
   'parallel.fork': IconFork,

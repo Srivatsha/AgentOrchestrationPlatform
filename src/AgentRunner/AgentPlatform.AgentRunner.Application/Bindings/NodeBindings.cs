@@ -94,6 +94,8 @@ public static class NodeBindings
         // AgentId and AgentVersionId are pinned configuration and are deliberately NOT bindable.
         // InputBindings (agent contracts): a JSON mapping of the typed input's fields, evaluated to one JSON object by MappingEvaluator.
         ["agent.invoke"] = new[] { "TaskInput", InputBindingsKey },
+        // agent.router (build-router-step): only TaskInput (the item the agent classifies). The pin, the lines and the fallback are authored configuration and are NOT bindable.
+        ["agent.router"] = new[] { "TaskInput" },
         // data.transform (agent contracts): Mapping is a JSON mapping evaluated by MappingEvaluator; the node executor only receives the resolved copy.
         [DataTransformNodeType] = new[] { MappingKey },
         // tool.run: only Arguments (one "name = value" per line, evaluated to a JSON object by TryBuildToolArguments).

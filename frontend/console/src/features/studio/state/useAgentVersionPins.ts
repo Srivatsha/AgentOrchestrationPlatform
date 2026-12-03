@@ -14,7 +14,13 @@ import type { AgentCatalogDetail, IAgentCatalogClient } from '@/shared/api/IAgen
 import type { AgentCapability } from '@/shared/api/ICapabilityTypesClient';
 import { AGENT_ID_KEY, AGENT_INVOKE_TYPE_ID, AGENT_VERSION_ID_KEY } from '../domain/nodeTypes/agentInvokeNodeType';
 import type { AgentContract, AgentPinStatus } from '../domain/nodeTypes/INodeTypeDefinition';
+import { ROUTER_TYPE_ID } from '../domain/nodeTypes/routerRules';
 import type { WorkflowGraph } from '../domain/types';
+
+/** True for the node types that pin an agent version: an agent step and a Router (17.1a). */
+function pinsAgent(nodeType: string): boolean {
+  return nodeType === AGENT_INVOKE_TYPE_ID || nodeType === ROUTER_TYPE_ID;
+}
 
 /**
  * Computes the pin status of every pinned version in a graph from what has been loaded.
@@ -23,14 +29,14 @@ import type { WorkflowGraph } from '../domain/types';
  * @returns Lower-case agentVersionId to status, only for pins whose agent is known.
  * @remarks
  * Steps:
- * 1. For each agent.invoke node with both ids, skip it when its agent has not been loaded.
+ * 1. For each agent.invoke or Router node with both ids, skip it when its agent has not been loaded.
  * 2. A missing agent, or a version not in the agent's list, is `not-found`.
  * 3. Otherwise the version's own status maps to `published` or `draft`.
  */
 export function computeAgentVersionPins(graph: WorkflowGraph, loaded: ReadonlyMap<string, AgentCatalogDetail | null>): ReadonlyMap<string, AgentPinStatus> {
   const pins = new Map<string, AgentPinStatus>();
   for (const node of graph.nodes) {
-    if (node.nodeType !== AGENT_INVOKE_TYPE_ID) continue;
+    if (!pinsAgent(node.nodeType)) continue;
     const agentId = (node.properties[AGENT_ID_KEY] ?? '').trim().toLowerCase();
     const versionId = (node.properties[AGENT_VERSION_ID_KEY] ?? '').trim().toLowerCase();
     if (agentId === '' || versionId === '' || !loaded.has(agentId)) continue;
@@ -51,7 +57,7 @@ export function computeAgentVersionPins(graph: WorkflowGraph, loaded: ReadonlyMa
 export function computeAgentContracts(graph: WorkflowGraph, loaded: ReadonlyMap<string, AgentCatalogDetail | null>): ReadonlyMap<string, AgentContract> {
   const contracts = new Map<string, AgentContract>();
   for (const node of graph.nodes) {
-    if (node.nodeType !== AGENT_INVOKE_TYPE_ID) continue;
+    if (!pinsAgent(node.nodeType)) continue;
     const agentId = (node.properties[AGENT_ID_KEY] ?? '').trim().toLowerCase();
     const versionId = (node.properties[AGENT_VERSION_ID_KEY] ?? '').trim().toLowerCase();
     if (agentId === '' || versionId === '') continue;
@@ -71,7 +77,7 @@ export function computeAgentContracts(graph: WorkflowGraph, loaded: ReadonlyMap<
 export function computeAgentCapabilities(graph: WorkflowGraph, loaded: ReadonlyMap<string, AgentCatalogDetail | null>): ReadonlyMap<string, readonly AgentCapability[]> {
   const out = new Map<string, readonly AgentCapability[]>();
   for (const node of graph.nodes) {
-    if (node.nodeType !== AGENT_INVOKE_TYPE_ID) continue;
+    if (!pinsAgent(node.nodeType)) continue;
     const agentId = (node.properties[AGENT_ID_KEY] ?? '').trim().toLowerCase();
     const versionId = (node.properties[AGENT_VERSION_ID_KEY] ?? '').trim().toLowerCase();
     if (agentId === '' || versionId === '') continue;
@@ -105,7 +111,7 @@ export interface AgentVersionInfo {
 export function useAgentVersionInfo(graph: WorkflowGraph, client: IAgentCatalogClient | undefined): AgentVersionInfo {
   const [loaded, setLoaded] = useState<ReadonlyMap<string, AgentCatalogDetail | null>>(new Map());
   const agentKey = useMemo(() => {
-    const ids = graph.nodes.filter((n) => n.nodeType === AGENT_INVOKE_TYPE_ID).map((n) => (n.properties[AGENT_ID_KEY] ?? '').trim().toLowerCase()).filter((id) => id !== '');
+    const ids = graph.nodes.filter((n) => pinsAgent(n.nodeType)).map((n) => (n.properties[AGENT_ID_KEY] ?? '').trim().toLowerCase()).filter((id) => id !== '');
     return [...new Set(ids)].sort().join('|');
   }, [graph]);
 

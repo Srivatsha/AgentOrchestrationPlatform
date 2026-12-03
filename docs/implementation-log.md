@@ -15,6 +15,23 @@ A running record of what landed on `master`, newest first. It covers what was ac
 - Tests: three new tests in `EmailSendAuditTests` send a real hash through the real catalog, refuse a non-hash, and check the log text. The old tests never set the hash.
 - Follow-ups: none.
 
+## 2026-12-03: Router review fixes, cycle 1 (branch feat/router-step; chunk build-router-step; MERGED 2026-12-03)
+- Line names with a trailing newline are refused on the server (the .NET pattern now ends with an end-of-text anchor; the published pattern string is unchanged). The reason is also cleaned of bidi, zero-width, BOM and line or paragraph separator characters, is not cut inside a surrogate pair, and is bounded again after redaction. The Router logs only the exception type, never the exception.
+- A wait-limit timeout is now recorded as "the model timed out" (the Harness reports it as a failed call). New real-engine tests: replay of a completed Router run's stored history makes no model call and schedules nothing; timeout and model error each take the fallback line. Demo script refuses a non-loopback base address without -AllowRemote. Help: fallback should be the safest line, a prompt-injected item can still pick any drawn line, needs_review does not pause the run.
+- Follow-ups: AgentInvokeNodeExecutor still logs the exception object (same issue); the Router's own cycle is bounded by the run's node limit, not MaxGraphIterations.
+
+## 2026-12-03: Router demo script (branch feat/router-step; chunk build-router-step; MERGED 2026-12-03)
+- `scripts/demo/swyft-invoice-router.ps1` builds the "4. Invoice Router" demo workflow (Router with three named lines, one the fallback) in a given project as drafts, idempotently, through the platform's routes only; prints reused items, created items, the server's promotion check and the manual steps. Publishing stays with a second person. Run twice on OwnerTest (Test Main, `tst-` project): second run created nothing. Follow-up: line names cannot contain spaces (dash form used); allowing spaces is an owner decision.
+
+## 2026-12-02: Router step, back end (branch feat/router-step; chunk build-router-step, queue step 17.1a; MERGED 2026-12-03; no migration)
+- New workflow step `agent.router` ("Router", palette group Logic): a pinned Classifier / Router agent picks exactly one of the lines the author drew and records a reason; the model can only answer with a drawn line name (the output schema's enum is built from the version's lines), with the one repair attempt of ADR 0002.
+- A fallback line is required (validate and publish refuse a Router without one, ROUTER_FALLBACK_MISSING; the same rule is the shared `RouterContract` Studio must mirror). It is taken, with reason `fallback` and a plain cause, when the model fails or times out, the answer is still invalid after the repair, or the budget is used up.
+- The decision is made in an activity and recorded; the orchestrator follows the recorded line and never calls the model on replay. No orchestration version change: graphs without a Router replay exactly as before.
+- Run steps read model gains `router` (line taken, reason, fallback used and cause, other lines); token and cost totals come with the existing `model` field.
+- `nodeTypes.server.json` regenerated (21 node types).
+- Console half (same branch): "Router" palette item after Decision; panel with one row per outgoing connection (name, description), fallback chooser with a required message, wait limit; Studio validation mirrors the server rules and codes (`routerRules.ts`); canvas line labels with the fallback dashed and "(fallback)", diamond caption "N lines"; run page "Took: <line>" box with the reason as plain text, other lines, and the fallback wording with its cause; help pages for Workflow Studio and Runs. Studio parity test passes again (the test now compares TimeoutSeconds as a property when a descriptor lists it).
+- Follow-ups: `PromotionServiceIntegrationTests` (3 tests that read the Dev tenant's approval setting) fail on the shared test database for a reason outside this chunk.
+
 ## 2026-12-02: Access page (branch feat/access-page; chunk build-access-page; MERGED 2026-12-02)
 - Console only. Configure > Users and Configure > Personas merged into one nav item, **Access** (`/access`), with tabs People, Roles and permissions, Approval rule (`?tab=people|roles|approvals`).
 - People tab is the user by role grid; email and a Status column show only with `personas.manage`. `UsersPage` removed; nothing it did is lost (assign and revoke are the grid cells; status is a column for Admins).

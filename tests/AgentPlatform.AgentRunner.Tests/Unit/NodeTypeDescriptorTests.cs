@@ -65,7 +65,7 @@ public sealed class NodeTypeDescriptorTests
 
         Assert.Empty(implemented.Except(described));
         Assert.Empty(described.Except(implemented));
-        Assert.Equal(20, described.Count);
+        Assert.Equal(21, described.Count);
     }
 
     /// <summary>A descriptor says "Orchestration" exactly for the control node types, and "Activity" for every type an executor runs.</summary>
@@ -118,6 +118,7 @@ public sealed class NodeTypeDescriptorTests
             ["transform.set"] = new[] { "Fields", "Mode" },
             ["data.transform"] = new[] { "Mapping", "OutputSchemaJson" },
             ["transform.calculate"] = new[] { "Values" },
+            ["agent.router"] = new[] { "AgentId", "AgentVersionId", "TaskInput", "Lines", "FallbackLine", "TimeoutSeconds" },
             ["terminal"] = new[] { "Outcome", "Result" },
         };
         Assert.Equal(expected.Keys.OrderBy(k => k, StringComparer.Ordinal), NodeTypeDescriptorCatalog.All().Select(d => d.Key).OrderBy(k => k, StringComparer.Ordinal));

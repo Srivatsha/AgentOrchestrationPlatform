@@ -91,6 +91,22 @@ public sealed record RunStepAgentHttpResponse(
     int RefusedToolCalls,
     IReadOnlyList<RunStepToolCallHttpResponse> ToolCalls);
 
+/// <summary>One drawn line of a Router step.</summary>
+/// <param name="Name">The line name.</param>
+/// <param name="Description">What belongs on the line.</param>
+/// <param name="Taken">True for the line the run took.</param>
+public sealed record RunStepRouterLineHttpResponse(string Name, string? Description, bool Taken);
+
+/// <summary>The decision of a Router step (agent.router): the line taken and why. Texts are cleaned and cut; the reason is the agent's own words and must be shown as plain text.</summary>
+/// <param name="Line">The line taken.</param>
+/// <param name="Reason">Why, or the word fallback when the fallback was taken.</param>
+/// <param name="FallbackUsed">True when the fallback was taken because the agent could not decide.</param>
+/// <param name="Cause">The plain cause when the fallback was used (for example the model timed out); otherwise null.</param>
+/// <param name="FallbackLine">The name of the fallback line.</param>
+/// <param name="Status">succeeded, needs_review or fallback.</param>
+/// <param name="Lines">Every drawn line with a taken flag; the lines with Taken false are the other lines.</param>
+public sealed record RunStepRouterHttpResponse(string Line, string? Reason, bool FallbackUsed, string? Cause, string? FallbackLine, string? Status, IReadOnlyList<RunStepRouterLineHttpResponse> Lines);
+
 /// <summary>One step visit of the Steps tab.</summary>
 /// <param name="NodeId">Graph node id.</param>
 /// <param name="Visit">Visit.</param>
@@ -117,6 +133,7 @@ public sealed record RunStepAgentHttpResponse(
 /// <param name="OutputWithheld">True when cleaning failed.</param>
 /// <param name="WithheldProperties">Input properties that are wholly a secret value.</param>
 /// <param name="Agent">Agent details for an agent step; otherwise null.</param>
+/// <param name="Router">The decision of a Router step (nodeType agent.router); otherwise null.</param>
 public sealed record RunStepItemHttpResponse(
     string NodeId,
     int Visit,
@@ -142,7 +159,8 @@ public sealed record RunStepItemHttpResponse(
     bool OutputTruncated,
     bool OutputWithheld,
     IReadOnlyList<string> WithheldProperties,
-    RunStepAgentHttpResponse? Agent);
+    RunStepAgentHttpResponse? Agent,
+    RunStepRouterHttpResponse? Router = null);
 
 /// <summary>Response body of <c>GET /api/v1/runs/{runId}/steps</c>.</summary>
 /// <param name="IsTerminal">True once the run can no longer change (stop polling).</param>

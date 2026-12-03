@@ -164,6 +164,7 @@ public sealed class RunStepsServiceTests
     [InlineData("data.transform", "Transform")]
     [InlineData("transform.set", "Transform")]
     [InlineData("transform.calculate", "Transform")]
+    [InlineData("agent.router", "Agent")]
     [InlineData("approval.human", "Approval")]
     [InlineData("terminal", "End")]
     [InlineData("start", "End")]
@@ -325,6 +326,79 @@ public sealed class RunStepsServiceTests
         Assert.DoesNotContain("RAW-SECRET-VALUE", JsonSerializer.Serialize(page));
         Assert.True((await service.GetStepPayloadAsync(RunId.New(), Tenant, "n", 1, "input"))!.Withheld);
         Assert.True((await service.GetToolCallPayloadAsync(RunId.New(), Tenant, "n", 1, 0, "result"))!.Withheld);
+    }
+
+    // ------------------------------------------------------------------ router decision (build-router-step, 17.1a)
+
+    /// <summary>Builds a Router step output the way AgentRouterNodeExecutor.BuildOutput writes it.</summary>
+    private static string RouterOutput(string line, string reason, bool fallback, string cause, string status = "succeeded") =>
+        JsonSerializer.Serialize(new
+        {
+            line, reason, fallback, cause, fallbackLine = "other", status,
+            lines = new[]
+            {
+                new { name = "invoice", description = "An invoice.", taken = line == "invoice" },
+                new { name = "complaint", description = "A complaint.", taken = line == "complaint" },
+                new { name = "other", description = "Anything else.", taken = line == "other" },
+            },
+            agentId = "a-1", agentVersionId = "av-1", agentName = "Sorter", versionNumber = 2, turnText = reason, iterationsUsed = 1, toolCallCount = 0, refusedToolCalls = 0, toolCalls = Array.Empty<object>(),
+        });
+
+    /// <summary>A Router step reports the line taken, the reason, the other lines and whether the fallback was used, with agent details like an agent step.</summary>
+    [Fact]
+    public async Task RouterStep_ReportsTheDecision()
+    {
+        var output = RouterOutput("invoice", "It is about an invoice.", false, string.Empty);
+        var (service, _, _) = Build(History(Scheduled("route", 1, Base + "00Z", nodeType: "agent.router"), Done(1, Base + "01Z", 0, output: output)));
+
+        var item = (await Page(service, Q())).Items.Single();
+
+        Assert.Equal("Agent", item.Kind);
+        var router = item.Router!;
+        Assert.Equal("invoice", router.Line);
+        Assert.Equal("It is about an invoice.", router.Reason);
+        Assert.False(router.FallbackUsed);
+        Assert.Equal("other", router.FallbackLine);
+        Assert.Equal(new[] { "invoice", "complaint", "other" }, router.Lines.Select(l => l.Name));
+        Assert.Equal(new[] { "invoice" }, router.Lines.Where(l => l.Taken).Select(l => l.Name));
+        Assert.Equal("Sorter", item.Agent!.AgentName);
+    }
+
+    /// <summary>A fallback decision is flagged with its cause; a step that is not a Router has no Router part; unreadable output gives none.</summary>
+    [Fact]
+    public async Task RouterStep_FallbackIsFlagged_AndOtherStepsHaveNoRouterPart()
+    {
+        var fallback = RouterOutput("other", "fallback", true, "the model timed out", "fallback");
+        var (service, _, _) = Build(History(
+            Scheduled("route", 1, Base + "00Z", nodeType: "agent.router"), Done(1, Base + "01Z", 0, output: fallback),
+            Scheduled("agent1", 2, Base + "02Z", nodeType: "agent.invoke"), Done(2, Base + "03Z", 0, output: AgentOutput("x")),
+            Scheduled("route2", 3, Base + "04Z", nodeType: "agent.router"), Done(3, Base + "05Z", 0, output: "not json")));
+
+        var items = (await Page(service, Q())).Items;
+
+        var routed = items.Single(i => i.NodeId == "route").Router!;
+        Assert.True(routed.FallbackUsed);
+        Assert.Equal("the model timed out", routed.Cause);
+        Assert.Equal("other", routed.Line);
+        Assert.Equal("fallback", routed.Status);
+        Assert.Null(items.Single(i => i.NodeId == "agent1").Router);
+        Assert.Null(items.Single(i => i.NodeId == "route2").Router);
+    }
+
+    /// <summary>The reason is model output: it is cleaned like every step text (a secret in it is not shown) and cut at 1,000 characters.</summary>
+    [Fact]
+    public async Task RouterReason_IsCleanedAndCut()
+    {
+        var output = RouterOutput("invoice", new string('r', 2500), false, string.Empty);
+        var (service, _, _) = Build(History(Scheduled("route", 1, Base + "00Z", nodeType: "agent.router"), Done(1, Base + "01Z", 0, output: output)));
+
+        var router = (await Page(service, Q())).Items.Single().Router!;
+
+        Assert.Equal(1000, router.Reason!.Length);
+
+        var (withheld, _, _) = Build(History(Scheduled("route", 1, Base + "00Z", nodeType: "agent.router"), Done(1, Base + "01Z", 0, output: RouterOutput("invoice", "RAW-SECRET-VALUE", false, string.Empty))), new FailingRedactor());
+        var hidden = (await Page(withheld, Q())).Items.Single().Router;
+        Assert.DoesNotContain("RAW-SECRET-VALUE", JsonSerializer.Serialize(hidden));
     }
 
     // ------------------------------------------------------------------ agent tool calls

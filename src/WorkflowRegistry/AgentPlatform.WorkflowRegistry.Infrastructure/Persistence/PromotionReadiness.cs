@@ -218,13 +218,15 @@ WHERE c.TenantId = {tenantId} AND c.ConnectionId = {connectionId} AND c.Archived
     /// </remarks>
     private static async Task<IReadOnlyDictionary<Guid, ResolvedAgentPin>?> ResolveAgentPinsAsync(WorkflowGraphDocument graph, Guid tenantId, IAgentPinResolver resolver)
     {
-        if (graph.Nodes.All(n => n.NodeType != CredentialScopeDeriver.AgentInvokeNodeType))
+        // build-router-step (17.1a): a Router pins an agent version too; its pin is resolved the same way (it adds no credential scope: RouterRules refuses an agent with tools).
+        static bool PinsAnAgent(GraphNode n) => n.NodeType == CredentialScopeDeriver.AgentInvokeNodeType || n.NodeType == RouterRules.RouterNodeType;
+        if (!graph.Nodes.Any(PinsAnAgent))
         {
             return null;
         }
 
         var ids = graph.Nodes
-            .Where(n => n.NodeType == CredentialScopeDeriver.AgentInvokeNodeType)
+            .Where(PinsAnAgent)
             .Select(n => n.Properties.TryGetValue("AgentVersionId", out var text) && Guid.TryParse(text, out var id) ? id : (Guid?)null)
             .Where(id => id is not null)
             .Select(id => id!.Value)

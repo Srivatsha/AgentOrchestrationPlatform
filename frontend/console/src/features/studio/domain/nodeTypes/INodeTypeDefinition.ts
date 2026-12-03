@@ -77,7 +77,7 @@ export interface JsonSchemaProperty {
   readonly control?: 'checkbox';
   /** A caution shown in a warning box under the field (for example that a value is untrusted data). */
   readonly warning?: string;
-  readonly picker?: 'agent' | 'agentVersion' | 'connector' | 'connectorOperation' | 'tool' | 'toolVersion' | 'toolArguments' | 'agentInput' | 'table' | 'tableOption' | 'email' | 'emailOption' | 'workQueue' | 'fieldsMapping' | 'reportingFields' | 'calculate' | 'compareWith' | 'compareWithOption';
+  readonly picker?: 'agent' | 'agentVersion' | 'connector' | 'connectorOperation' | 'tool' | 'toolVersion' | 'toolArguments' | 'agentInput' | 'table' | 'tableOption' | 'email' | 'emailOption' | 'workQueue' | 'fieldsMapping' | 'reportingFields' | 'calculate' | 'compareWith' | 'compareWithOption' | 'routerLines' | 'routerFallback';
 }
 
 /** A node type's full property schema: one entry per property key. */

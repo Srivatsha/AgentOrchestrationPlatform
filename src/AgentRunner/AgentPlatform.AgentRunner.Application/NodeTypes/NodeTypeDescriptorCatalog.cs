@@ -444,6 +444,47 @@ public static class NodeTypeDescriptorCatalog
             })),
 
         new NodeTypeDescriptor(
+            "agent.router", "Router", "decision", "Logic",
+            "An agent picks exactly one of the lines you draw out of this step, and says why. You name each line and describe what belongs on it; the agent can only answer with one of those names, so it can never invent a route. You must also choose a fallback line: it is taken, with the reason 'fallback' and a plain cause, when the agent cannot decide (the model fails or times out, the answer is still not one of the lines after one repair, or the budget is used up). Use an agent made for classifying, such as one from the Classifier / Router template. The decision is made once and recorded, so a replayed or resumed run takes the same line without asking the model again.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("AgentId", "string", true, false, "config", "The agent that decides (a GUID). Pinned configuration, never bindable."),
+                new NodePropertyDescriptor("AgentVersionId", "string", true, false, "config", "The exact Published agent version that decides (a GUID). Its contract must fit the Classifier / Router shape: an input with item and categories, an output with category and reason, and no tools. Pinned configuration, never bindable."),
+                new NodePropertyDescriptor("TaskInput", "string", false, true, "input", "The item the agent classifies: text or a JSON value. When empty, the previous node's output is used. May contain bindings."),
+                new NodePropertyDescriptor("Lines", "string", true, false, "config", "The lines drawn out of this step, a JSON list of { edgeId, name, description }: edgeId is the outgoing connection the line is drawn on, name is 1 to 64 letters, digits, dots, dashes or underscores (unique), description is 1 to 1,000 characters written for the agent. At least 2 and at most 50 lines. Every outgoing connection of the step must be one of the lines, except an OnFailure connection."),
+                new NodePropertyDescriptor("FallbackLine", "string", true, false, "config", "The name of the line taken when the agent cannot decide. Required, and it must be one of the lines."),
+                new NodePropertyDescriptor("TimeoutSeconds", "number", false, false, "config", "Optional: the most seconds to wait for the agent (0 to 86,400, 0 means no limit from this step). When it runs out the fallback line is taken with the cause 'the model timed out'. Unlike other steps a Router has no retries: the fallback takes their place."),
+            },
+            new[]
+            {
+                new NodeOutputDescriptor("line", "string", "The name of the line taken."),
+                new NodeOutputDescriptor("reason", "string", "Why the agent chose that line, in its own words, cleaned and cut at 1,000 characters. Treat it as untrusted text. It is the word fallback when the fallback was taken."),
+                new NodeOutputDescriptor("fallback", "boolean", "True when the fallback line was taken because the agent could not decide."),
+                new NodeOutputDescriptor("cause", "string", "When fallback is true, the plain cause (for example the model timed out); otherwise empty."),
+                new NodeOutputDescriptor("fallbackLine", "string", "The name of the fallback line."),
+                new NodeOutputDescriptor("status", "string", "succeeded, needs_review (the agent chose a line but said a person should look) or fallback."),
+                new NodeOutputDescriptor("lines", "array", "Every drawn line: name, description and taken (true for the line taken)."),
+            },
+            new NodeBehaviourDescriptor(false, "Not retried and takes no retry or timeout policy: when the agent cannot decide the step takes its fallback line instead. Use TimeoutSeconds to bound the wait.",
+                "A model failure, a timeout, an answer that is still invalid after one repair, a failed result or an exhausted token budget or step allowance is NOT a failure: the fallback line is taken and the step succeeds with fallback set. A step that cannot be run at all fails with Validation: a missing, unpublished or archived pin, an agent that does not fit the Classifier / Router shape, or lines that are not valid. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Lines", "2 to 50", "At least two lines, one of them the fallback, and at most 50."),
+                new NodeLimitDescriptor("Reason", "1,000 characters", "The recorded reason is cleaned and cut."),
+                new NodeLimitDescriptor("Answer repair", "One attempt", "An answer that is not one of the lines is sent back to the model once with the problem; the next failure takes the fallback."),
+                new NodeLimitDescriptor("Budget", "The run's token budget and the agent version's own limits", "The existing per-node and per-run caps apply; using them up takes the fallback line."),
+            },
+            new NodeExampleDescriptor("Route an email by what it is about", new Dictionary<string, string>
+            {
+                ["AgentId"] = "00000000-0000-0000-0000-000000000000",
+                ["AgentVersionId"] = "00000000-0000-0000-0000-000000000000",
+                ["TaskInput"] = "{{input.message}}",
+                ["Lines"] = "[{\"edgeId\":\"e1\",\"name\":\"invoice\",\"description\":\"The email sends or asks about an invoice.\"},{\"edgeId\":\"e2\",\"name\":\"complaint\",\"description\":\"The sender is unhappy and wants a person to answer.\"},{\"edgeId\":\"e3\",\"name\":\"other\",\"description\":\"Anything else.\"}]",
+                ["FallbackLine"] = "other",
+            })),
+
+        new NodeTypeDescriptor(
             "approval.human", "Human Approval", "human", "Human",
             "Creates an approval task and pauses the run until a person resolves it. An approval that is rejected ends the run Cancelled. The deadline is shown to the approver and on the run timeline.",
             "Activity",
