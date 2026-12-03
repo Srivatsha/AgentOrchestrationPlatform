@@ -404,3 +404,14 @@ Hand-drawing every workflow should become the exception. Workflows are created f
 4. **Review.** Studio shows the generated workflow as a diff for review; promotion still needs a second person.
 
 The model only drafts. The compiler and the guidelines decide what is allowed, and a person approves. A generated workflow never bypasses the promotion gate.
+
+## 14. Amendment A2: one agent-call contract, read-only delegation (owner, 2026-12-03)
+
+Context: before step 17.1b, the owner asked whether agents should be called "as tools" at all, and whether A2A could run local agents too. Explainer: https://claude.ai/artifact/TYBXggid3K1G2PxSqrLNaK.
+
+1. **The model always sees tools.** Every model API offers only tool calls, so a lead agent sees one tool per pinned agent. "Agent as tool" is the model-facing shape, not the transport.
+2. **One agent-call contract, A2A-shaped and owned by Swyft.** Every agent call, local or outside, uses the same contract: an Agent Card (name, version, kind, skills, input and output schemas), task states (submitted, working, input-required, completed, failed, canceled, plus Swyft's `refused`) and result parts (data, optional text). The gate in section 5 (pins, depth 3, `DELEGATION_CYCLE`, shared limits, audit) applies before any transport.
+3. **A transport adapter per kind of callee.** **Local** runs a Swyft agent in-process, with no network hop (17.1b). **A2A** reaches an outside agent over HTTP through an approved connection (17.2; section 4 unchanged). Local agents do not use A2A over the wire: that would add a hop, a token and a tenant re-check per call, and tie the core to the wire spec. The contract types know nothing about HTTP or any A2A library; a spec change touches only its adapter.
+4. **MCP is the tool-side counterpart.** MCP connects agents to tools and data; A2A connects agents to agents. An MCP client adapter (the "MCP server" connection type) plugs in on the tool side of the same gate. Exposing Swyft agents to outside callers (inbound A2A or as an MCP server) is a later, separate decision with a security review.
+5. **Read-only delegation until zones.** A called agent runs inside the calling step, so a retried step reruns the whole tree. Until each call is a durable task (17.3), a called agent may only read and decide: publish refuses a delegate pin when the callee, or any agent it can reach, has a write tool or capability or can ask a person (`DELEGATE_NOT_READ_ONLY`). Writes and approvals stay workflow steps.
+6. **Ask a person inside a zone (17.3).** A sub-agent that needs a person moves its call to input-required; an approval task is created under the normal rules; the tree waits with its state recorded. If the person **rejects**, the rejection returns to the lead agent as the sub-agent's answer and the lead must take a fallback; the run is not cancelled. Workflow approval steps keep ending the run `Cancelled` (section 23 of the specification defaults).

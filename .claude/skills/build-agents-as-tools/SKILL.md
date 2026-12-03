@@ -35,10 +35,20 @@ description: Queue step 17.1b (ADR 0007 section 5, owner answers 2026-11-28; moc
    - The run page shows a **sub-steps tree** under every agent step, and under the Router step: model turns, tool and capability calls, called agents (name, version, depth, outcome, tokens, cost, duration) with their own nested steps, and refused calls with the rule ("Refused: DELEGATION_CYCLE", "Refused: depth limit 3", "Refused: not pinned").
 5. **Kind (ADR 0007 section 3).** Agent versions get a Kind. Only **Reasoning** exists now. Deterministic and External are listed but unavailable (17.2 and later).
 
+## Owner decisions 2026-12-03 (ADR 0007 amendment A2)
+- **Option A: one A2A-shaped agent-call contract, owned by Swyft, with an adapter per transport.** The model always sees one tool per pinned agent. Behind it, every agent call, local or outside, uses the same contract:
+  - **Agent Card shape:** name, version, kind, skills (description), input schema, output schema. It is built from the published version, and it is also the tool's schema.
+  - **Task states:** submitted, working, input-required, completed, failed, canceled, plus Swyft's `refused` for gate refusals. In this version only working, completed, failed and refused occur.
+  - **Result parts:** a data part (the validated output) and an optional text part (a short summary).
+  - **Transport adapters:** **Local** (in-process, built now) and **A2A** (HTTP to an outside agent, step 17.2, not built now). The contract types live in Application and know nothing about HTTP or any A2A library. No A2A or MCP package is added in this chunk.
+- **Read-only delegation until zones (17.3).** A called agent may only read and decide. Publish refuses a delegate pin when the callee version (or any agent it can reach through its own delegates) has a write tool or capability, or any step that can ask a person. Writes and approvals stay as workflow steps. Reason: a retried step reruns the whole tree, so a write would repeat.
+- **For 17.3, recorded here so it is not lost:** when a sub-agent inside a zone asks a person and the person rejects, the rejection goes back to the lead agent as the sub-agent's answer (the lead must take a fallback). The run is not cancelled. Workflow approval steps keep ending the run `Cancelled` (§23).
+- **Wording:** the Console says "Agents this agent may call" (not "Another agent as a tool").
+
 ## Design (agreed shape; the builders confirm against the code)
 - **Where the callee runs.** Inside the caller's activity, as a nested Harness request through the dispatcher. The whole tree is one activity, so DTF records only its result. **No orchestration change and no orchestration version bump.** Replay never calls a model again. Prove this with a counted replay test, like the Router's.
 - **The callee runs with the run's project** (credentials, assets, model key, connection links), exactly as `agent.invoke` does. A callee never gets the caller's credentials or scopes that the project lacks.
-- **The tool offer.** The binding for a version = pinned tools + declared capabilities + pinned delegate agents. The tool name of a delegate is generated from the binding, not from the model. A model-supplied name that is not in the binding is refused as today.
+- **The tool offer.** The binding for a version = pinned tools + declared capabilities + pinned delegate agents. Each delegate entry hands a contract request to the transport adapter chosen by the callee's Kind (Reasoning: Local). An adapter for every Available Kind is checked at startup (the `HasRuntime` pattern). The tool name of a delegate is generated from the binding, not from the model. A model-supplied name that is not in the binding is refused as today.
 - **Callee input** is validated against the callee's input schema before it runs (`AGENT_INPUT_MISMATCH` refusal recorded, the caller sees a tool error). **Callee output** is its validated `submit_result`. It goes back to the caller as the tool result, shortened by the existing tool-result window.
 - **Timeouts.** A nested tree runs inside one activity, so the step's timeout covers the whole tree. A callee that times out returns a tool error to the caller; it does not fail the run by itself.
 - **Kind** comes from a seeded `ref.AgentKinds` table (code, label, available flag), not a C# or TypeScript list. The code keeps only the Reasoning runtime, plus a check that every Available row has a runtime (the `HasRuntime` pattern).
@@ -49,11 +59,11 @@ description: Queue step 17.1b (ADR 0007 section 5, owner answers 2026-11-28; moc
 - `ref.AgentKinds` (seed Reasoning Available; Deterministic, External not available).
 - `agents.AgentVersions.Kind` (NOT NULL, default Reasoning, FK to the ref table). The published-immutable trigger also freezes it.
 - `agents.AgentVersionDelegates` (AgentVersionId, DelegateAgentVersionId; PK both). Refuse self-pins. Frozen with the version, like tool pins.
-- `execution.RunAgentCalls`: RunId, NodeId, CallId, ParentCallId (null for the root), TenantId, ProjectId, AgentId, AgentVersionId, Kind, Depth, Outcome (Succeeded, Failed, Refused, TimedOut), RefusalCode, InputTokens, OutputTokens, Cost, StartedAt, EndedAt. Indexed by run. Written through the Runner's existing SQL path, with the terminal-status guard pattern. Never store prompts, inputs, outputs or secrets in this table.
+- `execution.RunAgentCalls`: RunId, NodeId, CallId, ParentCallId (null for the root), TenantId, ProjectId, AgentId, AgentVersionId, Kind, Depth, State (the contract task states, from a seeded `ref.AgentCallStates` table; TimedOut is `failed` with RefusalCode `TIMED_OUT`), RefusalCode, InputTokens, OutputTokens, Cost, StartedAt, EndedAt. Indexed by run. Written through the Runner's existing SQL path, with the terminal-status guard pattern. Never store prompts, inputs, outputs or secrets in this table.
 - The tenant setting for the depth limit (in the existing tenant settings data).
 
 **Catalog (AgentCatalog):**
-- Save and publish rules for delegates: the callee version must be Published, not archived, in the same tenant and reachable by the caller's scope rules (build-agent-sharing), with both schemas. Self-pins are refused. A pin graph that already holds a cycle among published versions is refused at publish (`DELEGATION_CYCLE`). The run-time check stays the real guard.
+- Save and publish rules for delegates: the callee version must be Published, not archived, in the same tenant and reachable by the caller's scope rules (build-agent-sharing), with both schemas. Self-pins are refused. **Read-only rule:** refused with `DELEGATE_NOT_READ_ONLY` when the callee, or any agent reachable through its delegates, has a write tool or capability (write operations are already known from 17a's second-person-publish rule) or anything that can ask a person. A pin graph that already holds a cycle among published versions is refused at publish (`DELEGATION_CYCLE`). The run-time check stays the real guard.
 - Routes to list, add and remove a draft version's delegates, and to list "agents that can be called" for the picker. The routes return the callee's contract fields.
 - Second-person publish is unchanged. A published version's delegates are visible in its version view.
 
@@ -66,6 +76,7 @@ description: Queue step 17.1b (ADR 0007 section 5, owner answers 2026-11-28; moc
 - Telemetry attributes `agentKind` and `delegationDepth` (names in `TelemetryAttributeNames`). No prompts, run ids or inputs in spans or labels.
 
 **Tests (OwnerTest, fixed test data, Test Main with `tst-` names):**
+- Unit: the read-only rule (a callee with a write capability, or reaching one through its own delegate, is refused at save and publish); the Agent Card is built from the version and matches the tool schema; every Available Kind has an adapter.
 - Unit: chain and cycle (A to B to A refused; A to B to C to D refused at depth 4; A calling B twice is allowed, since a repeat call is not a cycle); the shared allowance runs out across the tree; a self-pin is refused; a callee without schemas is refused; Kind ref rows have runtimes.
 - Integration with a scripted provider: lead calls callee, callee calls a tool, the result returns; refusals recorded; `RunAgentCalls` rows correct; audit written for granted and refused calls.
 - Real-DTF: a counted replay test (no model call on replay); a callee timeout gives the caller a tool error.
@@ -75,18 +86,20 @@ description: Queue step 17.1b (ADR 0007 section 5, owner answers 2026-11-28; moc
 
 ## Part 2 - 17.1b-2 screens (after Part 1 is merged and the owner has tested it)
 - **Mockup first.** Tabs 2 and 3 of the mockup above are approved. Follow them.
-- **Agent Hub, agent version editor, "Capabilities and tools":** the Add chooser gets "Another agent". The picker lists only callable published versions, from the route. The pinned callee shows its fields read-only, a Kind badge, and "Counts toward the tool-call limit, at most 3 levels deep, shares the limit".
+- **Agent Hub, agent version editor, "Capabilities and tools":** a section "Agents this agent may call" (mockup tab 2 said "Another agent"; the owner's wording wins). Agents refused by the read-only rule are shown greyed with the reason. The picker lists only callable published versions, from the route. The pinned callee shows its fields read-only, a Kind badge, and "Counts toward the tool-call limit, at most 3 levels deep, shares the limit".
 - **Run page:** the sub-steps tree under every agent step and the Router step, as in tab 3. Nested agents expand, refusals in plain words, tokens and cost per node. Text is shown as plain text, shortened and cleaned (the Router's reason-cleaning rules).
 - Help pages: Agent Hub (calling other agents) and Runs (reading the sub-steps tree).
 - **Tests:** vitest for the chooser, the picker (route-driven, no fixed lists), the read-only fields, the tree (nesting, refusals, fallback wording), and `npm run build`. Console suite at merge. Review: QA (and Security only if the tree shows anything new from the server).
 
 ## Out of scope
 - Deterministic and External kinds (17.2 and later): only the Kind column and ref rows now.
+- The A2A transport adapter, Agent Card publishing over HTTP, and any A2A or MCP library (17.2 and later).
+- Writes or approvals inside a delegated tree (17.3, durable tasks).
 - Autonomy zones, zone budgets, ask-a-person and the live delegation view with budget bars (step 17.3).
 - Delegates on the Router's own agent: the Router keeps "only `submit_result`" (17.1a rule, unchanged).
 - A per-run cost budget in currency: not built. Decision 1 explains the shared allowance used instead.
 
-## Decisions for the owner (asked in the pre-start summary)
+## Decisions for the owner (asked in the pre-start summary; contract and read-only rule decided 2026-12-03, see above)
 1. **What "budget inherited" means today.** No per-run money budget exists. The proposal is that the whole tree shares the step's allowance (model turns and tool calls), and the tenant token budget stays in force. A money budget comes with zones (17.3).
 2. **Delegates on a Router's agent:** not allowed (proposed). The Router stays one quick decision.
 3. **Split into two parts** (back end, then screens), each tested by you before the next. Proposed, per the small-chunk rule.
