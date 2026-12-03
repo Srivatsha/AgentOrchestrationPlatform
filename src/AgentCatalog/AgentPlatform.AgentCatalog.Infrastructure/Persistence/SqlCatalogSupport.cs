@@ -107,6 +107,14 @@ internal static class SqlCatalogSupport
         50346 or 50347 or 50349 => new AgentCatalogValidationException("CAPABILITY_CONNECTION_INVALID", "A capability's connection must belong to your tenant and match the capability."),
         50348 => new AgentCatalogMakerCheckerException(
             "The author of this version cannot publish it: it declares a capability that writes (click, type) or uses secure text, so a different person must publish it."),
+        // build-agents-as-tools: the delegate pin triggers and constraints (migration 0086). The writer judges first; these repeat the rules for any writer that bypasses it.
+        50560 or 50564 => new AgentCatalogValidationException(DelegationCodes.NotPublished, "Only published versions of agents can be called, and a version with delegates can only be published when they are all published."),
+        50561 => new AgentCatalogConflictException("DELEGATES_FROZEN", "A published version's delegates cannot be changed."),
+        50562 => new AgentCatalogValidationException(DelegationCodes.NotFound, "The agent version was not found."),
+        547 when ex.Message.Contains("CK_AgentVersionDelegates_NoSelfPin", StringComparison.Ordinal) =>
+            new AgentCatalogValidationException(DelegationCodes.SelfPin, "An agent cannot call itself."),
+        547 when ex.Message.Contains("AgentKinds", StringComparison.Ordinal) =>
+            new AgentCatalogValidationException(Application.Delegation.AgentKinds.UnknownCode, "The agent kind is not known."),
         547 when ex.Message.Contains("CK_AgentVersions_", StringComparison.Ordinal) =>
             new AgentCatalogValidationException("The tool-call caps are out of range: per response 1 to 64, per node 1 to 1000, per response not above per node."),
         547 when ex.Message.Contains("ConnectorRegistry", StringComparison.Ordinal) =>
