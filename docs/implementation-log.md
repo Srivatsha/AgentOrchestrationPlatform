@@ -9,6 +9,12 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-12-03: Send email audit fix (branch fix/email-audit-digest; MERGED 2026-12-03)
+- Bug: every "Send email" step and every "Send a test email to me" with recipients failed with AUDIT_UNAVAILABLE and sent nothing. The `email.sent` attribute `recipientListSha256` was declared as Text, and its 64 hex characters matched the audit secret guard's long-hex rule, so the required audit record was refused.
+- Fix: the attribute is now a `Digest` (exactly 64 hex characters, stricter than before). When the Runner logs a refused email audit, it now names the attribute and rule (never a value) instead of only the exception type.
+- Tests: three new tests in `EmailSendAuditTests` send a real hash through the real catalog, refuse a non-hash, and check the log text. The old tests never set the hash.
+- Follow-ups: none.
+
 ## 2026-12-02: Access page (branch feat/access-page; chunk build-access-page; MERGED 2026-12-02)
 - Console only. Configure > Users and Configure > Personas merged into one nav item, **Access** (`/access`), with tabs People, Roles and permissions, Approval rule (`?tab=people|roles|approvals`).
 - People tab is the user by role grid; email and a Status column show only with `personas.manage`. `UsersPage` removed; nothing it did is lost (assign and revoke are the grid cells; status is a column for Admins).

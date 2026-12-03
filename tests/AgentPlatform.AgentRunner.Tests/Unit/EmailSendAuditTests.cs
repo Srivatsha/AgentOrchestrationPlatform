@@ -60,6 +60,40 @@ public sealed class EmailSendAuditTests
     private static EmailSendAuditRecord Record(string? reason = null, string? to = "ap-team@demo.local;requester@demo.local", string? bcc = "audit@demo.local", bool isTest = false) =>
         new(Tenant, isTest ? Guid.Empty : Run, isTest ? null : "send", Project, Connection, Guid.NewGuid(), Guid.NewGuid(), reason, 42, 3, to, null, bcc, HasAttachment: true, IsHtml: false, IsTest: isTest, CallerUserId: isTest ? Guid.NewGuid() : null);
 
+    /// <summary>Regression (Swyft Demo Reporter, 2026-12-03): a record carrying the real recipient list hash (64 hex characters, as EmailSendNodeExecutor.ListHash makes it) is accepted. Declared as Text, the hash matched the secret guard's long-hex rule and every send with recipients was refused.</summary>
+    [Fact]
+    public async Task RecipientListHash_IsAccepted_ByTheRealCatalog()
+    {
+        var writer = new ValidatingWriter();
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("ap-team@demo.local\n\naudit@demo.local"u8.ToArray())).ToLowerInvariant();
+
+        await Build(writer).RecordAsync(Record() with { RecipientListSha256 = hash }, required: true, default);
+
+        var (_, validated) = Assert.Single(writer.Written);
+        Assert.Contains($"\"recipientListSha256\":\"{hash}\"", validated.AttributesJson, StringComparison.Ordinal);
+    }
+
+    /// <summary>The hash attribute is strict: anything other than 64 hex characters is refused, so free text cannot ride in it.</summary>
+    [Fact]
+    public async Task RecipientListHash_ThatIsNotAHash_IsRefused()
+    {
+        var writer = new ValidatingWriter();
+
+        var ex = await Assert.ThrowsAsync<AuditWriteException>(() => Build(writer).RecordAsync(Record() with { RecipientListSha256 = "not-a-hash" }, required: true, default));
+
+        Assert.Equal(AuditWriteFailure.Refused, ex.Reason);
+        Assert.Contains("recipientListSha256", ex.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The log description names a refusal's attribute and rule, never a value, and falls back to the exception type for any other failure.</summary>
+    [Fact]
+    public void Describe_GivesTheRefusalMessage_OrTheTypeName()
+    {
+        Assert.Equal("Attribute 'x' of 'email.sent' looks like a secret (LongHexRun).", EmailSendAudit.Describe(new AuditWriteException(AuditWriteFailure.Refused, "Attribute 'x' of 'email.sent' looks like a secret (LongHexRun).")));
+        Assert.Equal(nameof(AuditWriteException), EmailSendAudit.Describe(new AuditWriteException(AuditWriteFailure.StoreFailure, "The audit event could not be written.")));
+        Assert.Equal(nameof(InvalidOperationException), EmailSendAudit.Describe(new InvalidOperationException("detail")));
+    }
+
     /// <summary>A granted record is accepted by the catalog and carries ids, count, addresses and flags: no body, subject, attachment or secret attribute exists.</summary>
     [Fact]
     public async Task Granted_IsAccepted_AndCarriesAddressesAndIds()

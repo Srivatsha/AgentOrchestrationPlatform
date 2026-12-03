@@ -235,7 +235,7 @@ public sealed class EmailSendNodeExecutor : INodeExecutor
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogError("Node {NodeId}: email.send could not write its audit record ({FailureType}); nothing was sent.", context.NodeId, ex.GetType().Name);
+                _logger.LogError("Node {NodeId}: email.send could not write its audit record ({FailureType}); nothing was sent.", context.NodeId, EmailSendAudit.Describe(ex));
                 await FinishFailedAsync(context, lease.LinkId, lease.LinkRevisionId, AuditUnavailableCode).ConfigureAwait(false);
                 return Fail(context, NodeErrorCategory.Transient, AuditUnavailableCode, "The audit record could not be written, so the email was not sent.", recipientCount: mail.RecipientCount);
             }

@@ -104,9 +104,16 @@ public sealed class EmailSendAudit : IEmailSendAudit
         }
         catch (Exception ex) when (!required && ex is not OperationCanceledException)
         {
-            _logger.LogError("The email.sent audit event could not be written ({FailureType}); the result stands.", ex.GetType().Name);
+            _logger.LogError("The email.sent audit event could not be written ({FailureType}); the result stands.", Describe(ex));
         }
     }
+
+    /// <summary>Describes a failed audit write for the log without any value: a catalog refusal's message (it names only the event type, attribute and rule), otherwise the exception type.</summary>
+    /// <param name="ex">The failure.</param>
+    /// <returns>Safe text for the log.</returns>
+    /// <remarks>Steps: a Refused AuditWriteException gives its message (built from names only by AuditEventTypeCatalog); anything else gives its type name.</remarks>
+    public static string Describe(Exception ex) =>
+        ex is AuditWriteException { Reason: AuditWriteFailure.Refused } refused ? refused.Message : ex.GetType().Name;
 
     /// <summary>The outcome a reason code maps to.</summary>
     /// <param name="reasonCode">The code, or null for a granted send.</param>
