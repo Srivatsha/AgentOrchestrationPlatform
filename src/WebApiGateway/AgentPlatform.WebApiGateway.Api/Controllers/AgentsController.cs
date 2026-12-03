@@ -20,11 +20,15 @@
 // build-capabilities-17a: the draft body and the version reads carry "capabilities" ([{ capabilityKey, connectionId, allowedOperations[], secureTextAssetName? }]). Every draft save (with or without
 // capabilities), and the read or publish of a version that has them, need the caller to reach the agent's project (otherwise the same 404); the detail read hides them from a caller who cannot.
 // The save audit records only a count and a needs-a-second-person flag. A declared write operation or secure text makes the author unable to publish (409 MAKER_CHECKER).
+// build-agents-as-tools (17.1b-1): the draft body carries "kind" and "delegateVersionIds" (null keeps the draft's pins); GET versions/{id}/delegates, GET callable?forAgentId= (the picker),
+// PUT/DELETE versions/{id}/delegates/{delegateVersionId} (agents.manage, audited catalog.agent.delegate-added/removed) and PUT settings/delegation (tenant administrator) are thin calls to the
+// delegate catalog, writer and settings service; every route that names a version or agent needs the caller to reach its project (otherwise the same 404). Refusal codes are in the problem "code".
 // The tenant, owner and author are never request fields. A missing record and another tenant's record
 // return the identical 404. Running an agent is build-agent-invoke, not here.
 
 using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.WebApiGateway.Api.Audit;
+using AgentPlatform.AgentCatalog.Application.Delegation;
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using System.Security.Claims;
 using AgentPlatform.AgentCatalog.Application.Models;
@@ -57,6 +61,9 @@ public sealed class AgentsController : CatalogControllerBase
     private readonly CallerProjectAccess _projectAccess;
     private readonly ICapabilityDeclarationService _capabilities;
     private readonly AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader _projectReader;
+    private readonly IAgentDelegateCatalog _delegateCatalog;
+    private readonly IAgentDelegateWriter _delegateWriter;
+    private readonly ITenantDelegationSettingsService _delegationSettings;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="reader">Catalog reads.</param>
@@ -69,6 +76,9 @@ public sealed class AgentsController : CatalogControllerBase
     /// <param name="projectAccess">The caller's project access, used to omit workflows in projects the caller cannot reach.</param>
     /// <param name="capabilities">Decides, from the capability list in the database, whether a declaration needs a second person to publish (for the audit record).</param>
     /// <param name="projectReader">Resolves the project name shown beside each workflow in the usage list (required: a missing reader must fail at startup, not silently drop project names).</param>
+    /// <param name="delegateCatalog">Lists callable agents and shows a version's pinned delegates (build-agents-as-tools).</param>
+    /// <param name="delegateWriter">Adds and removes a delegate pin on a draft (build-agents-as-tools).</param>
+    /// <param name="delegationSettings">Sets the tenant's delegation depth limit (build-agents-as-tools).</param>
     public AgentsController(
         IAgentCatalogReader reader,
         IAgentCatalogWriter writer,
@@ -79,8 +89,14 @@ public sealed class AgentsController : CatalogControllerBase
         IAgentUsageReader usage,
         CallerProjectAccess projectAccess,
         ICapabilityDeclarationService capabilities,
-        AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader projectReader)
+        AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader projectReader,
+        IAgentDelegateCatalog delegateCatalog,
+        IAgentDelegateWriter delegateWriter,
+        ITenantDelegationSettingsService delegationSettings)
     {
+        _delegateCatalog = delegateCatalog;
+        _delegateWriter = delegateWriter;
+        _delegationSettings = delegationSettings;
         _capabilities = capabilities;
         _projectReader = projectReader ?? throw new ArgumentNullException(nameof(projectReader));
         _usage = usage;
@@ -136,7 +152,7 @@ public sealed class AgentsController : CatalogControllerBase
         // build-capabilities-17a: declared capabilities name connections, so a caller who cannot reach the agent's project sees the versions without them.
         if (!await _projectAccess.CanAccessAsync(detail.Agent.ProjectId, cancellationToken).ConfigureAwait(false))
         {
-            detail = detail with { Versions = detail.Versions.Select(v => v with { Capabilities = Array.Empty<CapabilityDeclaration>() }).ToArray() };
+            detail = detail with { Versions = detail.Versions.Select(v => v with { Capabilities = Array.Empty<CapabilityDeclaration>(), DelegateVersionIds = Array.Empty<Guid>() }).ToArray() };
         }
 
         return Ok(detail with { Agent = await MaskProjectNameAsync(detail.Agent, cancellationToken).ConfigureAwait(false) });
@@ -219,7 +235,7 @@ public sealed class AgentsController : CatalogControllerBase
     {
         var version = await _reader.GetVersionAsync(_tenant.Current.Value, agentVersionId, cancellationToken).ConfigureAwait(false);
         // A version that declares capabilities is read only by a caller who can reach the agent's project; otherwise the same 404 as a missing version.
-        if (version is null || (version.Capabilities is { Count: > 0 } && !await _projectAccess.CanAccessAsync(version.ProjectId, cancellationToken).ConfigureAwait(false)))
+        if (version is null || ((version.Capabilities is { Count: > 0 } || version.DelegateVersionIds is { Count: > 0 }) && !await _projectAccess.CanAccessAsync(version.ProjectId, cancellationToken).ConfigureAwait(false)))
         {
             return NotFoundProblem();
         }
@@ -263,8 +279,13 @@ public sealed class AgentsController : CatalogControllerBase
             return NotFoundProblem();
         }
 
-        HttpContext.AuditFacts().Set("capabilityCount", declarations.Length)
+        var facts = HttpContext.AuditFacts().Set("capabilityCount", declarations.Length)
             .Set("capabilitiesNeedChecker", await _capabilities.RequiresCheckerAsync(declarations, cancellationToken).ConfigureAwait(false));
+        if (request.DelegateVersionIds is { } pins)
+        {
+            facts.Set("delegateCount", pins.Distinct().Count());
+        }
+
         var agentVersionId = await _writer.SaveDraftVersionAsync(
             agentId,
             new AgentDraft(
@@ -272,9 +293,103 @@ public sealed class AgentsController : CatalogControllerBase
                 request.ToolVersionIds ?? Array.Empty<Guid>(),
                 request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode,
                 request.InputSchemaJson, request.OutputSchemaJson, request.ToolResultWindow,
-                declarations),
+                declarations, request.Kind, request.DelegateVersionIds),
             cancellationToken).ConfigureAwait(false);
         return Ok(new { agentVersionId });
+    });
+
+    /// <summary>Lists the agents an agent may call ("agents this agent may call" picker): published, schema-complete versions, each flagged callable or refused with the reason.</summary>
+    /// <param name="forAgentId">The agent being edited (optional): its project decides which agents are reachable and its own versions are refused as a self-pin. Without it only tenant-wide agents are listed.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 <see cref="CallableAgentsHttpResponse"/>; 404 for a missing agent, another tenant's, or one in a project the caller cannot reach.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Policy agents.view.
+    /// 2. With forAgentId: read the agent in the caller's tenant; missing or in an unreachable project is the same 404; its project scopes the list.
+    /// 3. Ask the delegate catalog (tenant from the validated claims) for the callable and refused entries.
+    /// </remarks>
+    [HttpGet("callable")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewAgent)]
+    public Task<IActionResult> ListCallable([FromQuery] Guid? forAgentId, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        Guid? projectId = null;
+        if (forAgentId is { } agentId)
+        {
+            var existing = await _reader.GetAgentAsync(_tenant.Current.Value, agentId, cancellationToken).ConfigureAwait(false);
+            if (existing is null || !await _projectAccess.CanAccessAsync(existing.Agent.ProjectId, cancellationToken).ConfigureAwait(false))
+            {
+                return NotFoundProblem();
+            }
+
+            projectId = existing.Agent.ProjectId;
+        }
+
+        var agents = await _delegateCatalog.ListCallableAsync(_tenant.Current.Value, forAgentId, projectId, cancellationToken).ConfigureAwait(false);
+        return Ok(new CallableAgentsHttpResponse(agents));
+    });
+
+    /// <summary>Shows the agents a version pins as delegates, with each callee's contract fields (name, version, kind, description, input and output schema) and whether it is still callable.</summary>
+    /// <param name="agentVersionId">The caller's version (any status).</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 <see cref="AgentDelegatesHttpResponse"/>; 404 for a missing version, another tenant's, or one in a project the caller cannot reach.</returns>
+    [HttpGet("versions/{agentVersionId:guid}/delegates")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewAgent)]
+    public Task<IActionResult> GetDelegates(Guid agentVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        var version = await _reader.GetVersionAsync(_tenant.Current.Value, agentVersionId, cancellationToken).ConfigureAwait(false);
+        if (version is null || !await _projectAccess.CanAccessAsync(version.ProjectId, cancellationToken).ConfigureAwait(false))
+        {
+            return NotFoundProblem();
+        }
+
+        return Ok(new AgentDelegatesHttpResponse(agentVersionId, await _delegateCatalog.GetDelegatesAsync(_tenant.Current.Value, agentVersionId, cancellationToken).ConfigureAwait(false)));
+    });
+
+    /// <summary>Pins a published agent version as a delegate of a DRAFT version (idempotent). Refusals carry a stable code: DELEGATE_NOT_FOUND, DELEGATE_NOT_PUBLISHED, DELEGATE_OTHER_PROJECT, DELEGATE_NO_SCHEMA,
+    /// DELEGATE_SELF_PIN, DELEGATE_NOT_READ_ONLY, DELEGATION_CYCLE, DELEGATION_DEPTH (400); a published version is DELEGATES_FROZEN (409).</summary>
+    /// <param name="agentVersionId">The draft version.</param>
+    /// <param name="delegateVersionId">The published callee version.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 <see cref="AgentDelegatesHttpResponse"/> with the pins after the change; 404 for a missing version or one in a project the caller cannot reach.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Policy agents.manage (the writer re-checks it).
+    /// 2. Read the version in the caller's tenant; missing or in an unreachable project is the same 404.
+    /// 3. The writer judges the pin and every other pin of the draft, then the store pins it under the agent lock.
+    /// </remarks>
+    [Audited(GatewayAuditEventTypes.AgentDelegateAdded)]
+    [HttpPut("versions/{agentVersionId:guid}/delegates/{delegateVersionId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
+    public Task<IActionResult> AddDelegate(Guid agentVersionId, Guid delegateVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        var version = await _reader.GetVersionAsync(_tenant.Current.Value, agentVersionId, cancellationToken).ConfigureAwait(false);
+        if (version is null || !await _projectAccess.CanAccessAsync(version.ProjectId, cancellationToken).ConfigureAwait(false))
+        {
+            return NotFoundProblem();
+        }
+
+        var pins = await _delegateWriter.AddDelegateAsync(agentVersionId, delegateVersionId, cancellationToken).ConfigureAwait(false);
+        return Ok(new AgentDelegatesHttpResponse(agentVersionId, pins));
+    });
+
+    /// <summary>Removes a delegate pin from a DRAFT version (idempotent).</summary>
+    /// <param name="agentVersionId">The draft version.</param>
+    /// <param name="delegateVersionId">The callee version to unpin.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>204; 404 for a missing version or one in a project the caller cannot reach; 409 DELEGATES_FROZEN for a published version.</returns>
+    [Audited(GatewayAuditEventTypes.AgentDelegateRemoved)]
+    [HttpDelete("versions/{agentVersionId:guid}/delegates/{delegateVersionId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
+    public Task<IActionResult> RemoveDelegate(Guid agentVersionId, Guid delegateVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        var version = await _reader.GetVersionAsync(_tenant.Current.Value, agentVersionId, cancellationToken).ConfigureAwait(false);
+        if (version is null || !await _projectAccess.CanAccessAsync(version.ProjectId, cancellationToken).ConfigureAwait(false))
+        {
+            return NotFoundProblem();
+        }
+
+        await _delegateWriter.RemoveDelegateAsync(agentVersionId, delegateVersionId, cancellationToken).ConfigureAwait(false);
+        return NoContent();
     });
 
     /// <summary>Publishes a draft version. The author cannot publish a version whose tools write or need a credential scope,
@@ -318,6 +433,22 @@ public sealed class AgentsController : CatalogControllerBase
     public Task<IActionResult> PutSettings([FromBody] AgentSettingsHttpBody request, CancellationToken cancellationToken) => AdminOnlyAsync(async () =>
         Ok(await _settings.SetAsync(
             _tenant.Current.Value, request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode, CallerUserId(), cancellationToken, request.ToolResultWindow).ConfigureAwait(false)));
+
+    /// <summary>Sets the tenant's delegation depth limit (levels of called agents below the workflow step's agent): 1 to 3, never more than the hard maximum 3.</summary>
+    /// <param name="request">The new limit.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 with the stored settings (as GET settings, including maxDelegationDepth); 400 with code DELEGATION_DEPTH_SETTING_INVALID for 0, a negative value or 4 and above; 403 for a non-administrator.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Policy agents.manage and the caller must be a tenant administrator (the same rule as the tool-call maximum).
+    /// 2. The service validates 1 to 3 and updates only the depth column; the actor comes from the validated token.
+    /// 3. Audited as catalog.agent.settings-updated (granted, or denied with the code).
+    /// </remarks>
+    [Audited(GatewayAuditEventTypes.AgentSettingsUpdated)]
+    [HttpPut("settings/delegation")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
+    public Task<IActionResult> PutDelegationSettings([FromBody] AgentDelegationSettingsHttpBody request, CancellationToken cancellationToken) => AdminOnlyAsync(async () =>
+        Ok(await _delegationSettings.SetMaxDelegationDepthAsync(_tenant.Current.Value, request.MaxDelegationDepth, CallerUserId(), cancellationToken).ConfigureAwait(false)));
 
     /// <summary>Archives an agent (idempotent). Its published versions stay readable by id.</summary>
     /// <param name="agentId">The agent id.</param>
