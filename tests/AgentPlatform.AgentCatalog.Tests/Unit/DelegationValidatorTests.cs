@@ -320,4 +320,16 @@ public sealed class DelegationValidatorTests
         Assert.Equal("Agent 1", card.Name);
         Assert.Equal(Schema, card.ToToolSchema().InputSchemaJson);
     }
+
+    /// <summary>A callee whose agent is archived gets no card, so the lead fails to load before any model call (as an archived tool pin does).</summary>
+    [Fact]
+    public async Task Cards_SkipAVersionWhoseAgentIsArchived()
+    {
+        var graph = new FakeGraph(Node(1), Node(2, archived: true));
+        var catalog = new AgentDelegateCatalog(graph, new DelegationValidator(graph, new FakeCapabilities(), new FakeSettings(3), NullLogger<DelegationValidator>.Instance));
+
+        var cards = await catalog.GetCardsAsync(Tenant, new[] { Id(1), Id(2) }, default);
+
+        Assert.Equal(Id(1), Assert.Single(cards).AgentVersionId);
+    }
 }

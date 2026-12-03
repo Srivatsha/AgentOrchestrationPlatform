@@ -8,6 +8,7 @@
 //   * depth: refused past min(tenant setting, 3) for settings 1, 2 and 3;
 //   * the shared allowance, the callee's input schema and the kind adapter are gates too; a refusal never echoes the model's input;
 //   * a callee that fails or throws becomes a tool error, a cancellation propagates, and the row is finished once with the callee's own usage;
+//   * an adapter refusal (the run-time read-only check) finishes the row as refused, audits Granted then Denied and is a Refused tool error; the fail-closed audit default stops a call before any row or callee run;
 //   * the shared counter is thread-safe; the tree summary is capped; call ids are deterministic; every available Kind has an adapter.
 
 namespace AgentPlatform.AgentRunner.Tests.Unit;
@@ -128,7 +129,8 @@ public sealed class AgentCallUnitTests
     /// <param name="chainBefore">Agents above the caller in the chain (the step's top agent first).</param>
     /// <param name="maxDepth">The depth limit of the step.</param>
     /// <param name="allowance">The shared allowance (default: plenty).</param>
-    private static async Task<Rig> BuildAsync(IReadOnlyList<AgentCard> cards, IReadOnlyList<DelegationLink>? chainBefore = null, int maxDepth = 3, StepAllowance? allowance = null)
+    /// <param name="scopeAudit">An audit to put in the scope instead of the recording one (for the fail-closed default).</param>
+    private static async Task<Rig> BuildAsync(IReadOnlyList<AgentCard> cards, IReadOnlyList<DelegationLink>? chainBefore = null, int maxDepth = 3, StepAllowance? allowance = null, IAgentDelegationAudit? scopeAudit = null)
     {
         var recorder = new FakeRecorder();
         var audit = new FakeAudit();
@@ -136,7 +138,7 @@ public sealed class AgentCallUnitTests
         var callerAgent = Guid.NewGuid();
         var callerVersion = Guid.NewGuid();
         var chain = (chainBefore ?? Array.Empty<DelegationLink>()).Append(new DelegationLink(callerAgent, callerVersion)).ToArray();
-        var scope = new DelegationStepScope(Guid.NewGuid(), null, Guid.NewGuid(), "agent1", maxDepth, allowance ?? new StepAllowance(20, 50), recorder, audit);
+        var scope = new DelegationStepScope(Guid.NewGuid(), null, Guid.NewGuid(), "agent1", maxDepth, allowance ?? new StepAllowance(20, 50), recorder, scopeAudit ?? audit);
         var position = new DelegationPosition(chain, chain.Length - 1, Guid.NewGuid(), "caller", 1);
         var agent = new PinnedAgent(Version(callerAgent, callerVersion, "caller"), Array.Empty<PinnedTool>(), new AgentToolCallLimits(8, 32), null, cards);
         var builder = new AgentRunBuilder(new RecordingConnectorRegistry(), new RecordingSessionProvider(), NullLogger.Instance, transports: new AgentCallTransportRegistry(new[] { transport }));
@@ -304,7 +306,7 @@ public sealed class AgentCallUnitTests
         Assert.True(result.Succeeded);
         using var body = JsonDocument.Parse(result.ResultJson);
         Assert.Equal("ok", body.RootElement.GetProperty("result").GetProperty("answer").GetString());
-        Assert.Equal("Fine.", body.RootElement.GetProperty("summary").GetString());
+        Assert.Equal("Fine.", body.RootElement.GetProperty("untrustedSummary").GetString());
         var started = Assert.Single(rig.Recorder.Started);
         var finished = Assert.Single(rig.Recorder.Finished);
         Assert.Equal(started.CallId, finished.CallId);
@@ -463,5 +465,35 @@ public sealed class AgentCallUnitTests
         var withExternal = rows.Append(new AgentKindInfo("External", "Outside agent", "x", true, 30)).ToArray();
         Assert.Equal(new[] { "External" }, AgentKindAdapterStartupCheck.Missing(withExternal, registry));
         Assert.Throws<InvalidOperationException>(() => new AgentCallTransportRegistry(new IAgentCallTransport[] { new FakeTransport(), new FakeTransport() }));
+    }
+
+    /// <summary>An adapter that refuses after admission (DELEGATE_NOT_READ_ONLY): the row is finished as refused, the audit holds Granted then Denied, the tree node is refused, and the caller gets a Refused tool error.</summary>
+    [Fact]
+    public async Task AnAdapterRefusal_FinishesTheRowRefused_AuditsDenied_AndIsARefusedToolError()
+    {
+        var callee = Card("Writer");
+        var rig = await BuildAsync(new[] { callee });
+        rig.Transport.Answer = _ => AgentCallResult.Refused("DELEGATE_NOT_READ_ONLY");
+
+        var result = await CallAsync(rig, Rig.NameOf(callee), "{\"q\":\"x\"}");
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(AgentPlatform.AgentHarness.Application.Models.ToolInvocationErrorKind.Refused, result.ErrorKind);
+        Assert.Equal("DELEGATE_NOT_READ_ONLY", ErrorOf(result));
+        Assert.Equal(("refused", "DELEGATE_NOT_READ_ONLY"), (Assert.Single(rig.Recorder.Finished).State, rig.Recorder.Finished[0].RefusalCode));
+        Assert.Equal(new string?[] { null, "DELEGATE_NOT_READ_ONLY" }, rig.Audit.Records.Select(r => r.RefusalCode).ToArray());
+    }
+
+    /// <summary>A host with the fail-closed default audit cannot delegate: the grant throws before any row is stored and before the callee is reached.</summary>
+    [Fact]
+    public async Task WithNoPlatformAudit_ACallStopsBeforeAnyRowOrCalleeRun()
+    {
+        var callee = Card("Helper");
+        var rig = await BuildAsync(new[] { callee }, scopeAudit: new AgentPlatform.AgentRunner.Infrastructure.ExternalServices.UnavailableAgentDelegationAudit());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CallAsync(rig, Rig.NameOf(callee), "{\"q\":\"x\"}"));
+
+        Assert.Equal(0, rig.Transport.Calls);
+        Assert.Empty(rig.Recorder.Started);
     }
 }

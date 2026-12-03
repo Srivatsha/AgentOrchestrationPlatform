@@ -283,7 +283,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.PinnedAgentLoader>();
         // build-agents-as-tools (17.1b-1): the Runner registers the catalog stores it needs one by one (not AddAgentCatalog): the delegate pin graph reader, the pin rules, the Agent Card reads (the loader asks
         // for the cards of a version's delegates), the kind reader (start-up check), then the agent-call contract: the Local adapter, the registry that picks an adapter by Kind, the call-row writer, the
-        // audit seam (fail-quiet until AddRunnerAuditing replaces it) and the shared request builder the Local adapter uses for every nested callee.
+        // audit seam (fail-closed until AddRunnerAuditing replaces it) and the shared request builder the Local adapter uses for every nested callee.
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Delegation.IDelegationGraphReader>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlDelegationGraphReader(connectionString));
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Services.IDelegationValidator, AgentPlatform.AgentCatalog.Application.Services.DelegationValidator>();
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Delegation.IAgentDelegateCatalog, AgentPlatform.AgentCatalog.Application.Services.AgentDelegateCatalog>();

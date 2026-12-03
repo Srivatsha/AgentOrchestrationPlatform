@@ -6,6 +6,7 @@
 //   * a retried attempt does not duplicate or conflict with the first attempt's rows;
 //   * refusals are recorded and audited and come back as tool errors: input mismatch, depth (tenant setting 1, 2, and the hard maximum 3), the shared allowance running out inside a callee;
 //   * a callee gets only its own pins (it cannot reach the lead's tool);
+//   * defence in depth: a callee that is Write at run time is refused DELEGATE_NOT_READ_ONLY (row, Granted then Denied audit, no callee model call); an invented agent tool name is refused; a second visit of a node replaces its rows;
 //   * a callee that times out gives the caller a tool error and the step still succeeds;
 //   * a Router whose agent has delegates is refused before any model call.
 
@@ -223,6 +224,8 @@ public sealed class AgentsAsToolsRunTests
         Assert.Equal(("failed", "BUDGET_EXHAUSTED"), (child.State, child.RefusalCode));
         Assert.Equal("failed", rows[0].State);
         Assert.Equal(2, rig.Registry.Connector.Invocations.Count); // the callee's two turns each called the tool once
+        var audit = Assert.Single(await AuditAsync(runId)); // the callee was admitted (Granted) before it ran out of allowance
+        Assert.Equal(("Granted", null), (audit.Outcome, audit.ReasonCode));
     }
 
     /// <summary>A callee gets only its own pins: when its model calls the lead's tool, that name is refused and no connector or credential session is touched.</summary>
@@ -274,10 +277,95 @@ public sealed class AgentsAsToolsRunTests
         Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
         var child = Assert.Single(await RowsAsync(runId), r => r.Depth == 1);
         Assert.Equal(("failed", "TIMED_OUT"), (child.State, child.RefusalCode));
+        var audit = Assert.Single(await AuditAsync(runId)); // admitted, then ran out of time
+        Assert.Equal(("Granted", null), (audit.Outcome, audit.ReasonCode));
         using var output = OutputOf(result);
         var call = Assert.Single(output.RootElement.GetProperty("toolCalls").EnumerateArray(), c => c.GetProperty("toolName").GetString() == calleeTool);
         Assert.Equal("failed", call.GetProperty("outcome").GetString());
         Assert.Contains("TIMED_OUT", call.GetProperty("result").GetString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Defence in depth (Security review R1): a callee published read-only whose pinned tool is a Write tool at run time (forged or changed catalog row) is refused DELEGATE_NOT_READ_ONLY: refused row, Granted then Denied audit, a tool error to the lead, no model call for the callee and no tool call.</summary>
+    [Fact]
+    public async Task ACalleeThatIsWriteAtRunTime_IsRefusedNotReadOnly_AndNeverRuns()
+    {
+        var tools = new List<Guid>();
+        await using var rig = await DelegationRig.CreateAsync(configure: WriteAtRunTimeToolReader.Install(tools));
+        var (tool, toolVersion) = await rig.CreateToolAsync("lookup_items");
+        tools.Add(toolVersion); // flips AFTER publish, so the publish-time check passed on real data
+        var callee = await rig.CreateAgentAsync("callee", tools: new[] { toolVersion });
+        var lead = await rig.CreateAgentAsync("lead", delegates: new[] { callee.VersionId });
+        var calleeTool = await rig.ToolNameOfAsync(callee.VersionId);
+        rig.Script = Standard(new Dictionary<string, string> { ["lead"] = calleeTool, ["callee"] = tool });
+        var runId = await rig.NewRunAsync();
+
+        var result = await rig.RunLeadAsync(runId, lead.AgentId, lead.VersionId);
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status); // the lead goes on after the tool error
+        Assert.Equal(2, rig.Model.CallCount); // lead turn 1 and lead turn 2: the callee never made a model call
+        Assert.Empty(rig.Registry.Connector.Invocations);
+        Assert.Empty(rig.Sessions.Opens);
+        var child = Assert.Single(await RowsAsync(runId), r => r.Depth == 1);
+        Assert.Equal(("refused", "DELEGATE_NOT_READ_ONLY"), (child.State, child.RefusalCode));
+        Assert.True(child.HasEnded);
+        Assert.Equal((0, 0, 0m), (child.InputTokens, child.OutputTokens, child.Cost));
+        var audit = await AuditAsync(runId);
+        Assert.Equal(2, audit.Count);
+        Assert.Equal(("Granted", null), (audit[0].Outcome, audit[0].ReasonCode)); // the admission
+        Assert.Equal(("Denied", "DELEGATE_NOT_READ_ONLY"), (audit[1].Outcome, audit[1].ReasonCode)); // the final decision
+        using var output = OutputOf(result);
+        var call = Assert.Single(output.RootElement.GetProperty("toolCalls").EnumerateArray(), c => c.GetProperty("toolName").GetString() == calleeTool);
+        Assert.Equal("refused", call.GetProperty("outcome").GetString());
+        Assert.Contains("DELEGATE_NOT_READ_ONLY", call.GetProperty("result").GetString(), StringComparison.Ordinal);
+        Assert.Equal("refused", output.RootElement.GetProperty("agentTree").GetProperty("calls")[0].GetProperty("state").GetString());
+    }
+
+    /// <summary>A lead whose model invents an agent tool name it never pinned: refused as tool_not_allowed, nothing is recorded or audited, no callee runs.</summary>
+    [Fact]
+    public async Task AnInventedAgentToolName_IsRefused_AndNothingRuns()
+    {
+        await using var rig = await DelegationRig.CreateAsync();
+        var callee = await rig.CreateAgentAsync("callee");
+        var other = await rig.CreateAgentAsync("other"); // exists and is published, but the lead did not pin it
+        var lead = await rig.CreateAgentAsync("lead", delegates: new[] { callee.VersionId });
+        var notPinned = await rig.ToolNameOfAsync(other.VersionId);
+        rig.Script = (request, _) => MarkerOf(request) == "lead" && !HasToolResult(request) ? Call(notPinned, "{\"q\":\"x\"}") : Submit(Envelope());
+        var runId = await rig.NewRunAsync();
+
+        var result = await rig.RunLeadAsync(runId, lead.AgentId, lead.VersionId);
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        Assert.Equal(2, rig.Model.CallCount); // lead twice, nobody else
+        Assert.Equal(lead.VersionId, Assert.Single(await RowsAsync(runId)).AgentVersionId); // the root row only
+        Assert.Empty(await AuditAsync(runId));
+        using var output = OutputOf(result);
+        var call = Assert.Single(output.RootElement.GetProperty("toolCalls").EnumerateArray(), c => c.GetProperty("toolName").GetString() == notPinned);
+        Assert.Equal("refused", call.GetProperty("outcome").GetString());
+        Assert.Contains("tool_not_allowed", call.GetProperty("result").GetString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A second visit of the same node (NodeVisitCount 2, a loop-back) replaces the rows of the first: the rows describe the latest execution of the node.</summary>
+    [Fact]
+    public async Task ASecondVisitOfTheNode_ReplacesTheEarlierRows()
+    {
+        await using var rig = await DelegationRig.CreateAsync();
+        var callee = await rig.CreateAgentAsync("callee");
+        var lead = await rig.CreateAgentAsync("lead", delegates: new[] { callee.VersionId });
+        var calleeTool = await rig.ToolNameOfAsync(callee.VersionId);
+        var visit = 1;
+        rig.Script = (request, _) => visit == 1 ? Standard(new Dictionary<string, string> { ["lead"] = calleeTool })(request, 0) : Submit(Envelope("second visit")); // the second visit calls nobody
+        var runId = await rig.NewRunAsync();
+
+        var first = await rig.RunLeadAsync(runId, lead.AgentId, lead.VersionId);
+        Assert.Equal(NodeExecutionStatus.Succeeded, first.Status);
+        Assert.Equal(2, (await RowsAsync(runId)).Count);
+
+        visit = 2;
+        var second = await rig.Invoke.ExecuteAsync(rig.Node(runId, lead.AgentId, lead.VersionId) with { NodeVisitCount = 2 }, default);
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, second.Status);
+        var rows = await RowsAsync(runId);
+        Assert.Equal(lead.VersionId, Assert.Single(rows).AgentVersionId); // the first visit's callee row is gone
     }
 
     /// <summary>A Router whose chosen agent has delegates is refused (ROUTER_AGENT_HAS_DELEGATES) before any model call, and writes no call row.</summary>

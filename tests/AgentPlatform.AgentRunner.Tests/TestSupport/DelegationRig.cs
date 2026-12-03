@@ -98,9 +98,10 @@ internal sealed class DelegationRig : IAsyncDisposable
     /// <param name="settingsLock">True for a test that changes a tenant setting: the rig then lives in Test Settings under its lock.</param>
     /// <param name="calleeTimeoutSeconds">The per-callee time limit, or null for the default.</param>
     /// <param name="beforeReply">An optional hook awaited before every model reply (to make a model slow).</param>
+    /// <param name="configure">An optional hook that may replace registrations of the run-time provider (for example a tool reader double); it never touches the authoring side.</param>
     /// <returns>The rig.</returns>
     /// <remarks>Steps: pick the world (lock Test Settings if asked); compose the real Runner with the doubles; replace the quiet audit by the real one over the real audit store.</remarks>
-    public static async Task<DelegationRig> CreateAsync(bool settingsLock = false, int? calleeTimeoutSeconds = null, Func<LlmRequest, int, CancellationToken, Task>? beforeReply = null)
+    public static async Task<DelegationRig> CreateAsync(bool settingsLock = false, int? calleeTimeoutSeconds = null, Func<LlmRequest, int, CancellationToken, Task>? beforeReply = null, Action<IServiceCollection>? configure = null)
     {
         var held = settingsLock ? await SqlTestSupport.RowSet.LockAsync(FixedTestData.TestSettings) : null;
         var world = held is null ? await CreateWorldAsync() : await CreateLockedWorldAsync(held);
@@ -130,6 +131,8 @@ internal sealed class DelegationRig : IAsyncDisposable
                 {
                     services.Configure<AgentDelegationOptions>(o => o.CalleeTimeoutSeconds = seconds);
                 }
+
+                configure?.Invoke(services);
             });
         rig = new DelegationRig(world, provider, audit, model, registry, sessions, held);
         return rig;
@@ -283,4 +286,52 @@ internal sealed class DelegationRig : IAsyncDisposable
             await Hold.DisposeAsync();
         }
     }
+}
+
+/// <summary>A tool catalog reader double: reports the named tool versions as Write at run time, though they were published ReadOnly (a forged or later-changed catalog row). Everything else is the real reader.</summary>
+public sealed class WriteAtRunTimeToolReader : AgentPlatform.AgentCatalog.Application.Interfaces.IToolCatalogReader
+{
+    private readonly AgentPlatform.AgentCatalog.Application.Interfaces.IToolCatalogReader _real;
+    private readonly ICollection<Guid> _writeVersions;
+
+    /// <summary>Creates the double.</summary>
+    /// <param name="real">The real reader.</param>
+    /// <param name="writeVersions">The tool versions to report as Write (a live list that may grow after the rig is built).</param>
+    public WriteAtRunTimeToolReader(AgentPlatform.AgentCatalog.Application.Interfaces.IToolCatalogReader real, ICollection<Guid> writeVersions)
+    {
+        _real = real;
+        _writeVersions = writeVersions; // the live list: a test adds a version after it was published
+    }
+
+    /// <summary>The configure hook that swaps the run-time tool reader for this double.</summary>
+    /// <param name="writeVersions">The tool versions to report as Write.</param>
+    /// <returns>The hook for <see cref="DelegationRig.CreateAsync"/>.</returns>
+    /// <remarks>Steps: remove the registered reader; register a scoped factory that builds the real reader and wraps it.</remarks>
+    public static Action<IServiceCollection> Install(ICollection<Guid> writeVersions) => services =>
+    {
+        services.RemoveAll<AgentPlatform.AgentCatalog.Application.Interfaces.IToolCatalogReader>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Interfaces.IToolCatalogReader>(sp =>
+            new WriteAtRunTimeToolReader(ActivatorUtilities.CreateInstance<AgentPlatform.AgentCatalog.Application.Services.ToolCatalogReader>(sp), writeVersions));
+    };
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<ToolVersionDefinition>> GetVersionsAsync(Guid tenantId, IReadOnlyCollection<Guid> toolVersionIds, CancellationToken cancellationToken) =>
+        (await _real.GetVersionsAsync(tenantId, toolVersionIds, cancellationToken))
+        .Select(d => _writeVersions.Contains(d.ToolVersionId) ? d with { SideEffect = AgentPlatform.AgentCatalog.Domain.Enums.ToolSideEffect.Write } : d)
+        .ToList();
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken) => _real.ListAsync(tenantId, projectId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<ToolDetail?> GetToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken) => _real.GetToolAsync(tenantId, toolId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<ToolSummary>> ListAsync(Guid tenantId, Guid? projectId, bool includeArchived, CancellationToken cancellationToken) => _real.ListAsync(tenantId, projectId, includeArchived, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<CatalogPage<ToolSummary>> ListPageAsync(Guid tenantId, Guid? projectId, bool includeArchived, int page, int pageSize, CancellationToken cancellationToken) => _real.ListPageAsync(tenantId, projectId, includeArchived, page, pageSize, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<AgentToolPinUsage>> FindAgentVersionsPinningToolAsync(Guid tenantId, Guid toolId, CancellationToken cancellationToken) => _real.FindAgentVersionsPinningToolAsync(tenantId, toolId, cancellationToken);
 }

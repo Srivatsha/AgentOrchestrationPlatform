@@ -9,6 +9,11 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-12-03: Agents as tools, back end (branch feat/agents-as-tools; chunk build-agents-as-tools Part 1, queue step 17.1b-1; migration 0086; **NOT YET MERGED (branch feat/agents-as-tools)**)
+- An agent version can pin published agent versions as callable tools (Kind, delegate pins, picker routes, tenant depth setting 1 to 3, read-only rule); at run time the lead's model is offered one tool per callee and the Local adapter runs the callee in-process under one shared allowance, its own time limit and the five gates. Every call is a `RunAgentCalls` row and an `agent.delegated` audit record, and the step output gains `agentTree`.
+- Revision 1 (Security and QA review): a run-time read-only check refuses a callee that is Write at run time with `DELEGATE_NOT_READ_ONLY` before it makes a model call; the Agent Card read skips an archived callee; the default delegation audit fails closed (a host without audit cannot delegate); the callee's summary is returned as `untrustedSummary`; new real-composition tests for a write-at-run-time callee, an invented agent tool name and a second node visit, and audit assertions in the budget and timeout tests.
+- Follow-ups: Part 2 (Console screens: Agent Hub picker, run page tree, help pages); a threat-model note `docs/architecture/threat-models/guarded-agentic-orchestration.md`; wire `CanAskPerson` in 17.3; make the Granted audit required (fail the call when it cannot be written) in 17.3; second-person publish that covers delegates transitively; a project check inside the `RunAgentCalls` trigger.
+
 ## 2026-12-03: Send email audit fix (branch fix/email-audit-digest; MERGED 2026-12-03)
 - Bug: every "Send email" step and every "Send a test email to me" with recipients failed with AUDIT_UNAVAILABLE and sent nothing. The `email.sent` attribute `recipientListSha256` was declared as Text, and its 64 hex characters matched the audit secret guard's long-hex rule, so the required audit record was refused.
 - Fix: the attribute is now a `Digest` (exactly 64 hex characters, stricter than before). When the Runner logs a refused email audit, it now names the attribute and rule (never a value) instead of only the exception type.

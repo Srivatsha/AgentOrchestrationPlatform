@@ -72,7 +72,7 @@ public sealed class AgentDelegateCatalog : IAgentDelegateCatalog
     /// <remarks>
     /// Steps:
     /// 1. Load the named versions in the tenant.
-    /// 2. Build a card from each that is Published and schema-complete (AgentCard.TryBuild rules); skip the rest.
+    /// 2. Build a card from each that is Published, whose agent is not archived, and schema-complete (AgentCard.TryBuild rules); skip the rest (the lead then fails to load before any model call, as for a tool pin).
     /// </remarks>
     public async Task<IReadOnlyList<AgentCard>> GetCardsAsync(Guid tenantId, IReadOnlyCollection<Guid> agentVersionIds, CancellationToken cancellationToken)
     {
@@ -83,7 +83,7 @@ public sealed class AgentDelegateCatalog : IAgentDelegateCatalog
 
         var nodes = await _graph.LoadNodesAsync(tenantId, agentVersionIds, cancellationToken).ConfigureAwait(false);
         return nodes
-            .Where(n => n.Status == DefinitionStatus.Published && !string.IsNullOrWhiteSpace(n.InputSchemaJson) && !string.IsNullOrWhiteSpace(n.OutputSchemaJson))
+            .Where(n => n.Status == DefinitionStatus.Published && !n.IsAgentArchived && !string.IsNullOrWhiteSpace(n.InputSchemaJson) && !string.IsNullOrWhiteSpace(n.OutputSchemaJson))
             .Select(n => AgentCard.Create(n.AgentId, n.VersionId, n.AgentName, n.VersionNumber, n.Kind, n.Description, n.InputSchemaJson!, n.OutputSchemaJson!))
             .ToArray();
     }

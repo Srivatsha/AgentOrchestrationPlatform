@@ -73,9 +73,10 @@ public static class DelegatedCallRunner
     /// Steps:
     /// 1. Work out the callee's depth and its deterministic call id (the same call of a re-run attempt gets the same id).
     /// 2. Run the gates in order (depth, cycle, kind adapter, allowance, input). A refusal: write the refused row, audit Denied, add the tree node, return a Refused tool error.
-    /// 3. Otherwise insert the working row, audit Granted, and call the adapter with a usage tally of its own.
+    /// 3. Otherwise audit Granted (a host without audit throws here, before anything is stored or called), insert the working row, and call the adapter with a usage tally of its own.
     /// 4. A cancellation finishes the row as failed (CANCELLED) and rethrows; any other exception becomes a failed result (CALL_ERROR) logged by type.
-    /// 5. Finish the row once with the state, the code and the callee's own tokens and cost, add the tree node, and map the result to the tool result.
+    /// 5. Finish the row once with the state, the code and the callee's own tokens and cost, add the tree node, and map the result to the tool result. An adapter that refused the call (the run-time read-only check,
+    ///    DELEGATE_NOT_READ_ONLY) finishes the row as refused and adds a Denied audit record after the Granted one, and the caller gets a Refused tool error.
     /// </remarks>
     public static async Task<ToolInvocationResult> InvokeAsync(
         DelegationRunContext context, AgentCard card, ToolInvocationRequest request, ILogger logger, CancellationToken cancellationToken)
@@ -111,8 +112,9 @@ public static class DelegatedCallRunner
             return Refused(request, refusal, detail ?? MessageFor(refusal, scope.MaxDepth));
         }
 
-        await scope.Recorder.StartAsync(start, cancellationToken).ConfigureAwait(false);
+        // The grant is audited BEFORE the row and the callee exist: a host with no audit (fail-closed default) stops here and nothing is called unaudited.
         await scope.Audit.RecordAsync(AuditRecord(context, card, depth, null), cancellationToken).ConfigureAwait(false);
+        await scope.Recorder.StartAsync(start, cancellationToken).ConfigureAwait(false);
         var usage = new HarnessUsageTally();
         var clock = Stopwatch.StartNew();
         AgentCallResult result;
@@ -133,6 +135,12 @@ public static class DelegatedCallRunner
 
         clock.Stop();
         await FinishAsync(scope, callId, result.State, result.RefusalCode, usage, cancellationToken).ConfigureAwait(false);
+        if (result.State == AgentCallStates.Refused && result.RefusalCode is not null)
+        {
+            // The adapter refused after the call was admitted (the run-time read-only check): the Granted audit above stands as the admission, and this Denied record is the final decision.
+            await scope.Audit.RecordAsync(AuditRecord(context, card, depth, result.RefusalCode), cancellationToken).ConfigureAwait(false);
+        }
+
         scope.Tree.Add(callId, caller.CallId, card.Name, card.Version, card.Kind, depth, result.State, result.RefusalCode, usage.InputTokens, usage.OutputTokens, usage.CostUsd, clock.ElapsedMilliseconds);
         activity?.SetTag(TelemetryAttributeNames.PlatformOutcome, result.State);
         return ToToolResult(request, result);
@@ -192,6 +200,7 @@ public static class DelegatedCallRunner
         InputMismatchCode => "The call was refused: the input does not match the called agent's input contract.",
         KindNotAvailableCode => "The call was refused: this kind of agent cannot be called yet.",
         TimedOutCode => "The called agent ran out of time and gave no answer.",
+        DelegationCodes.NotReadOnly => "The call was refused: the called agent may only read and decide, and it is not read-only now.",
         _ => "The called agent did not return a valid answer."
     };
 
@@ -224,16 +233,22 @@ public static class DelegatedCallRunner
         if (result.State == AgentCallStates.Completed && result.Data is not null)
         {
             using var data = JsonDocument.Parse(result.Data.Json);
+            // The summary is free text written by the callee's model: it travels under a field name that marks it untrusted, capped, and never as an instruction.
             var summary = result.Text?.Text;
             if (summary is { Length: > MaxSummaryLength })
             {
                 summary = summary[..MaxSummaryLength];
             }
 
-            return new ToolInvocationResult(request.ToolCallId, true, JsonSerializer.Serialize(new { state = AgentCallStates.Completed, result = data.RootElement, summary }), ToolInvocationErrorKind.None);
+            return new ToolInvocationResult(request.ToolCallId, true, JsonSerializer.Serialize(new { state = AgentCallStates.Completed, result = data.RootElement, untrustedSummary = summary }), ToolInvocationErrorKind.None);
         }
 
         var code = result.RefusalCode ?? "AGENT_FAILED";
+        if (result.State == AgentCallStates.Refused)
+        {
+            return Refused(request, code, MessageFor(code, 0));
+        }
+
         return new ToolInvocationResult(
             request.ToolCallId,
             false,

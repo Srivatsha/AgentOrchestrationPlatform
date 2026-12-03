@@ -26,6 +26,7 @@ namespace AgentPlatform.AgentRunner.Infrastructure.AgentInvoke;
 public sealed record AgentDelegationServices(IRunAgentCallRecorder Recorder, IAgentDelegationAudit Audit);
 
 /// <summary>The call record of one step visit: the root row, the shared allowance and the tree scope.</summary>
+/// <remarks>Rows describe the LATEST execution of a node, not its history: every attempt and every later visit of the same node (NodeVisitCount 2 and up, a loop-back) first deletes the node's earlier rows and then writes its own, so the run page shows the calls of the last visit only. (The audit trail, not these rows, keeps every grant and refusal.)</remarks>
 public sealed class StepAgentCallLog
 {
     private readonly AgentDelegationServices? _services;

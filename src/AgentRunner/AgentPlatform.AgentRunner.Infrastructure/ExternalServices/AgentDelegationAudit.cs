@@ -100,9 +100,11 @@ public sealed class AgentDelegationAudit : IAgentDelegationAudit
     }
 }
 
-/// <summary>The audit of a host that composed no platform audit: nothing is written (the call row still is).</summary>
+/// <summary>The fail-closed audit of a host that composed no platform audit (AddRunnerAuditing replaces it): a Granted record throws, so no agent is ever called without a record; a refusal writes nothing (the call does not happen anyway).</summary>
 public sealed class UnavailableAgentDelegationAudit : IAgentDelegationAudit
 {
     /// <inheritdoc/>
-    public Task RecordAsync(AgentDelegationAuditRecord record, CancellationToken cancellationToken) => Task.CompletedTask;
+    /// <remarks>Steps: a record without a refusal code is a grant and throws InvalidOperationException (the step then fails before any call row or callee run); a refusal is dropped.</remarks>
+    public Task RecordAsync(AgentDelegationAuditRecord record, CancellationToken cancellationToken) =>
+        record.RefusalCode is null ? throw new InvalidOperationException("No platform audit is configured for agent delegation.") : Task.CompletedTask;
 }
