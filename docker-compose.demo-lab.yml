@@ -23,6 +23,9 @@ services:
     restart: "no"
     ports:
       - "127.0.0.1:${DEMOLAB_SMTP_PORT:-6625}:25"
+      # Also on loopback port 25 (Development): a mailbox connection's "25, no security" send choice reaches this server unchanged.
+      # Interim until the SMTP port becomes a typed, configured value (queued follow-up); set DEMOLAB_SMTP_PLAIN_PORT to move it.
+      - "127.0.0.1:${DEMOLAB_SMTP_PLAIN_PORT:-25}:25"
       - "127.0.0.1:${DEMOLAB_IMAP_PORT:-6626}:143"
       - "127.0.0.1:${DEMOLAB_MAIL_UI_PORT:-6627}:80"
     environment:
