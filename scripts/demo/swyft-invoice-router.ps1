@@ -28,6 +28,12 @@
     the Performer) and continues on failure; the Router reads the whole queue item ({{input.payload}}), so it decides even when no
     PDF is attached. To try it by hand, start a run with {"payload": <the content of an item in "Swyft Demo invoices">}.
 
+    Reading invoices: the workflow gets its own input queue (-InputQueueName, default "Swyft Router invoices") with a Queue trigger,
+    so each item there starts one run - a separate queue, so the Performer's "Swyft Demo invoices" are never split between two
+    workflows. -FeedInvoices N copies the newest N invoice items from -SourceQueueName into it (feed only after the new version is
+    promoted). "Ready-to-pay" goes to its own queue (-QueueName, created when missing), never to the exceptions queue that starts
+    the Exception Resolver.
+
     What it does NOT do (it prints these as manual steps): publish the agent version or the workflow (the tenant setting "Require a
     second person" is on, so a DIFFERENT person than the one who made them must publish), link and approve a sending mailbox
     connection, and give the approver role to the person who should decide price mismatches.
@@ -63,7 +69,11 @@ param(
     [string]$QueueName = '',
     [string]$NotifyEmail = 'ap-team@demo.local',
     [switch]$AllowRemote,
-    [switch]$SaveNewDraft
+    [switch]$SaveNewDraft,
+    [string]$WorkflowName = '5. Invoice Router',
+    [string]$InputQueueName = 'Swyft Router invoices',
+    [string]$SourceQueueName = 'Swyft Demo invoices',
+    [int]$FeedInvoices = 0
 )
 
 Set-StrictMode -Version 2.0
@@ -76,8 +86,8 @@ if (-not $AllowRemote -and @('localhost', '127.0.0.1', '[::1]', '::1') -notconta
     throw "BaseUrl host '$($baseUri.Host)' is not this machine. Pass -AllowRemote only if you really mean to build the demo on another host."
 }
 
+$queueNameGiven = [bool]$QueueName
 if (-not $QueueName) { $QueueName = 'ready-to-pay-' + "$ProjectId".Substring(0, 8) }
-$WorkflowName = '4. Invoice Router'
 $AgentName    = 'Invoice triage'
 $script:Reused  = New-Object System.Collections.Generic.List[string]
 $script:Created = New-Object System.Collections.Generic.List[string]
@@ -193,11 +203,11 @@ if ($null -ne $extractor) {
 # Step 4: the work queue of the project (reuse; create one only when the project has none).
 $queues = @(Get-Items (Invoke-Api -Method GET -Path "/api/v1/queues?projectId=$ProjectId") | Where-Object { "$(Get-Prop $_ 'projectId')" -eq "$ProjectId" })
 $queue = @($queues | Where-Object { $_.name -eq $QueueName }) | Select-Object -First 1
-if ($null -eq $queue -and $queues.Count -gt 0) { $queue = $queues | Select-Object -First 1 }
+if ($null -eq $queue -and $queues.Count -gt 0 -and -not $queueNameGiven) { $queue = $queues | Select-Object -First 1 }
 if ($null -ne $queue) {
     $script:Reused.Add("work queue '$($queue.name)' ($($queue.queueId))")
 } else {
-    Write-Step "The project has no queue; creating '$QueueName'"
+    Write-Step "No queue named '$QueueName' to reuse; creating it"
     $q = Invoke-Api -Method POST -Path '/api/v1/queues' -Body @{ name = $QueueName; maxRetries = 0; projectId = "$ProjectId" }
     $script:Created.Add("work queue '$QueueName' ($($q.queueId))")
     $queue = [pscustomobject]@{ name = $QueueName; queueId = $q.queueId }
@@ -265,6 +275,48 @@ if ($versions.Count -gt 0 -and -not $SaveNewDraft) {
     $versionId = "$($saved.workflowVersionId)"
     $script:Created.Add("workflow draft version $versionId (the saved Draft; not published)")
     if ($standInNote) { $script:Created.Add($standInNote) }
+}
+
+# Step 6b: the workflow's own input queue and a Queue trigger on it, so each invoice item starts one run with input.payload =
+# the item content (as the "2. Performer" is started). A separate queue, so the Performer's invoices are never split.
+$inputQueue = @($queues | Where-Object { $_.name -eq $InputQueueName }) | Select-Object -First 1
+if ($null -eq $inputQueue) {
+    $iq = Invoke-Api -Method POST -Path '/api/v1/queues' -Body @{ name = $InputQueueName; maxRetries = 0; projectId = "$ProjectId" }
+    $inputQueue = [pscustomobject]@{ name = $InputQueueName; queueId = $iq.queueId }
+    $script:Created.Add("input queue '$InputQueueName' ($($inputQueue.queueId))")
+} else {
+    $script:Reused.Add("input queue '$InputQueueName' ($($inputQueue.queueId))")
+}
+$triggers = @(Get-Items (Invoke-Api -Method GET -Path "/api/v1/workflows/$workflowId/triggers"))
+$queueTrigger = @($triggers | Where-Object { "$(Get-Prop $_ 'triggerType')" -eq 'Queue' -and "$(Get-Prop $_ 'queueId')" -eq "$($inputQueue.queueId)" }) | Select-Object -First 1
+if ($null -eq $queueTrigger) {
+    $t = Invoke-Api -Method POST -Path "/api/v1/workflows/$workflowId/triggers" -Body @{ type = 'Queue'; queueId = "$($inputQueue.queueId)"; maxConcurrency = 1 }
+    $script:Created.Add("Queue trigger on '$InputQueueName' for '$WorkflowName' ($(Get-Prop $t 'triggerId'))")
+} else {
+    $script:Reused.Add("Queue trigger on '$InputQueueName' ($(Get-Prop $queueTrigger 'triggerId'))")
+}
+
+# Step 6c (optional): copy the newest -FeedInvoices invoices from the source queue into the input queue, one item each.
+# The reference gets a time suffix so the same invoice can be fed again on a later try.
+if ($FeedInvoices -gt 0) {
+    $source = @($queues | Where-Object { $_.name -eq $SourceQueueName }) | Select-Object -First 1
+    if ($null -eq $source) { throw "No queue named '$SourceQueueName' in the project to copy invoices from." }
+    $page = Invoke-Api -Method GET -Path "/api/v1/queues/$($source.queueId)/items?page=0&pageSize=$([Math]::Min(200, $FeedInvoices * 4))"
+    $fed = 0
+    $suffix = (Get-Date).ToString('HHmmss')
+    foreach ($item in (Get-Items $page)) {
+        if ($fed -ge $FeedInvoices) { break }
+        $content = $null
+        foreach ($name in @('specificContent', 'specificContentJson', 'content')) { if (-not $content) { $content = Get-Prop $item $name } }
+        if (-not $content) { continue }
+        if ($content -isnot [string]) { $content = $content | ConvertTo-Json -Depth 20 -Compress }
+        if ($content -notmatch '"invoiceNumber"') { continue }
+        $ref = "$(Get-Prop $item 'reference')"
+        if (-not $ref) { $ref = "item-$fed" }
+        Invoke-Api -Method POST -Path "/api/v1/queues/$($inputQueue.queueId)/items" -Body @{ specificContentJson = $content; reference = "$ref-$suffix"; priority = 0 } | Out-Null
+        $fed++
+    }
+    $script:Created.Add("$fed invoice item(s) copied from '$SourceQueueName' into '$InputQueueName' (each starts one run once the workflow is promoted)")
 }
 
 # Step 7: validate through the server's own promotion check (the same gate publish uses, including the Router rules).
