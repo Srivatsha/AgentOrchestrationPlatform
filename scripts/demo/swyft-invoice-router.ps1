@@ -23,6 +23,11 @@
     else the only/first queue; one is created only when the project has none), and a sending mailbox connection that is linked
     to the project with the Send email permission and approved. Nothing is reused or created for assets.
 
+    Run input: the workflow reads a work-queue item, the same shape the "2. Performer" reads - {"payload": {invoiceNumber, vendor,
+    vendorCode, poNumber, lines, amount, currency, pdfArtifactId?}}. The extractor gets the PDF through documentRef (optional, as in
+    the Performer) and continues on failure; the Router reads the whole queue item ({{input.payload}}), so it decides even when no
+    PDF is attached. To try it by hand, start a run with {"payload": <the content of an item in "Swyft Demo invoices">}.
+
     What it does NOT do (it prints these as manual steps): publish the agent version or the workflow (the tenant setting "Require a
     second person" is on, so a DIFFERENT person than the one who made them must publish), link and approve a sending mailbox
     connection, and give the approver role to the person who should decide price mismatches.
@@ -42,6 +47,8 @@
     Required to use a -BaseUrl that is not this machine (localhost, 127.0.0.1 or ::1). Without it the script refuses, so a dev token is never sent to a remote host by mistake.
 .PARAMETER NotifyEmail
     The address the "Missing-PO" email goes to. Default: ap-team@demo.local.
+.PARAMETER SaveNewDraft
+    Save the graph as a new draft version even when the workflow already has versions (used to replace an older demo graph).
 .EXAMPLE
     .\scripts\demo\swyft-invoice-router.ps1 -BaseUrl http://localhost:7390 -ProjectId 00000000-0000-0000-0000-000000000000
 #>
@@ -55,7 +62,8 @@ param(
     [string]$PublisherHint = 'Test Main Admin Approver (44444444-4444-4444-4444-000000000008)',
     [string]$QueueName = '',
     [string]$NotifyEmail = 'ap-team@demo.local',
-    [switch]$AllowRemote
+    [switch]$AllowRemote,
+    [switch]$SaveNewDraft
 )
 
 Set-StrictMode -Version 2.0
@@ -167,16 +175,17 @@ if ($null -ne $extractor) {
     $script:Reused.Add("extractor agent '$($extractor.name)' (version $($extractor.latestPublishedVersionId)), pinned in the Extract invoice step")
     $extractNode = @{
         nodeId = 'extract'; nodeType = 'agent.invoke'; displayName = 'Extract invoice'
-        properties = @{ AgentId = "$($extractor.agentId)"; AgentVersionId = "$($extractor.latestPublishedVersionId)"; TaskInput = '{{input.document}}' }
+        # Same wiring as the "2. Performer": the PDF of the queue item, optional, and the run goes on if extraction fails.
+        properties = @{ AgentId = "$($extractor.agentId)"; AgentVersionId = "$($extractor.latestPublishedVersionId)"; InputBindings = '{"documentRef":{"$optional":"{{input.payload.pdfArtifactId}}"}}'; ContinueOnFailure = 'true' }
     }
 } else {
     $standInNote = ("stand-in 'Extract invoice' step (Transform Data: shapes invoiceNumber, supplier, amount, poNumber and poPrice from the run input)")
-    $script:Manual.Add("EXTRACTOR: no extractor agent with a Published version exists in the project, so 'Extract invoice' is a Transform Data stand-in reading {{input.invoiceNumber}}, {{input.supplier}}, {{input.amount}}, {{input.poNumber}} and {{input.poPrice}}. Replace it in Workflow Studio with an Agent step pinning your extractor (for example one made from the Document Extractor template).")
+    $script:Manual.Add("EXTRACTOR: no extractor agent with a Published version exists in the project, so 'Extract invoice' is a Transform Data stand-in reading invoiceNumber, vendor, amount and poNumber from the queue item (input.payload). Replace it in Workflow Studio with an Agent step pinning your extractor (for example one made from the Document Extractor template).")
     $extractNode = @{
         nodeId = 'extract'; nodeType = 'transform.set'; displayName = 'Extract invoice'
         properties = @{
             Mode   = 'replace'
-            Fields = "invoiceNumber = {{input.invoiceNumber}}`nsupplier = {{input.supplier}}`namount = {{input.amount}}`npoNumber = {{input.poNumber}}`npoPrice = {{input.poPrice}}"
+            Fields = "invoiceNumber = {{input.payload.invoiceNumber}}`nvendor = {{input.payload.vendor}}`namount = {{input.payload.amount}}`npoNumber = {{input.payload.poNumber}}"
         }
     }
 }
@@ -222,12 +231,13 @@ if ($workflows.Count -gt 0) {
 }
 $versions = @(Get-Items (Invoke-Api -Method GET -Path "/api/v1/workflows/$workflowId/versions"))
 $versionId = $null
-if ($versions.Count -gt 0) {
+if ($versions.Count -gt 0 -and -not $SaveNewDraft) {
     $versionId = "$(($versions | Select-Object -First 1).versionId)"
     Write-Step "Workflow already has $($versions.Count) version(s); not saving another (idempotent). Validating the newest."
 } else {
     $lines = '[{"edgeId":"e-price","name":"Price-mismatch","description":"The invoice price differs from the purchase order price, so a person must approve the difference before it is paid."},{"edgeId":"e-po","name":"Missing-PO","description":"The invoice has no purchase order number, so it cannot be matched and the buyer must be told."},{"edgeId":"e-ready","name":"Ready-to-pay","description":"The invoice matches its purchase order and nothing is wrong, so it can be queued for payment."}]'
-    $routerTask = '{{nodes.extract.output}}'
+    # The whole queue item (invoice, PO number, lines, amount), so the Router decides even when no PDF was extracted.
+    $routerTask = "Decide which line this invoice takes. The invoice from the work queue:`n{{input.payload}}"
     $nodes = @(
         $extractNode,
         @{ nodeId = 'router'; nodeType = 'agent.router'; displayName = 'Invoice triage'
@@ -235,9 +245,9 @@ if ($versions.Count -gt 0) {
         @{ nodeId = 'approve'; nodeType = 'approval.human'; displayName = 'Approve price difference'
            properties = @{ AssigneeRule = 'role:Approver'; SlaWindowMinutes = '1440' } },
         @{ nodeId = 'email'; nodeType = 'email.send'; displayName = 'Tell the buyer: missing PO'
-           properties = @{ ConnectionId = $mailConnectionId; To = $NotifyEmail; Subject = 'Invoice {{input.invoiceNumber}} has no purchase order'; Body = 'Invoice {{input.invoiceNumber}} from {{input.supplier}} has no purchase order number. Please supply one.'; Format = 'plain' } },
+           properties = @{ ConnectionId = $mailConnectionId; To = $NotifyEmail; Subject = 'Invoice {{input.payload.invoiceNumber}} needs a purchase order'; Body = 'Invoice {{input.payload.invoiceNumber}} from {{input.payload.vendor}} could not be matched to a purchase order. Please check it.'; Format = 'plain' } },
         @{ nodeId = 'queue'; nodeType = 'queue.add_item'; displayName = 'Add to queue: ready to pay'
-           properties = @{ QueueId = "$($queue.queueId)"; Mode = 'single'; Content = '{"invoice":"{{input.invoiceNumber}}","supplier":"{{input.supplier}}","amount":"{{input.amount}}"}'; Reference = '{{input.invoiceNumber}}'; OnDuplicate = 'skip' } },
+           properties = @{ QueueId = "$($queue.queueId)"; Mode = 'single'; Content = '{"invoice":"{{input.payload.invoiceNumber}}","vendor":"{{input.payload.vendor}}","amount":"{{input.payload.amount}}"}'; Reference = '{{input.payload.invoiceNumber}}'; OnDuplicate = 'skip' } },
         @{ nodeId = 'end-approved'; nodeType = 'terminal'; displayName = 'Done (approved)'; properties = @{ Outcome = 'Succeeded' } },
         @{ nodeId = 'end-emailed'; nodeType = 'terminal'; displayName = 'Done (buyer told)'; properties = @{ Outcome = 'Succeeded' } },
         @{ nodeId = 'end-queued'; nodeType = 'terminal'; displayName = 'Done (queued)'; properties = @{ Outcome = 'Succeeded' } }
