@@ -491,6 +491,10 @@ public sealed class ToolCallingCatalogTests : SettingsTenantTests
         public Task ArchiveAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task UpdateAgentAsync(Guid tenantId, Guid agentId, string? name, string? description, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task AddDelegateAsync(Guid tenantId, Guid agentVersionId, Guid delegateVersionId, Guid authorUserId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task RemoveDelegateAsync(Guid tenantId, Guid agentVersionId, Guid delegateVersionId, Guid authorUserId, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private sealed class FixedTenantForTest : AgentPlatform.MultiTenancy.Application.Interfaces.ITenantContextAccessor
