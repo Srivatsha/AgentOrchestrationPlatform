@@ -45,9 +45,9 @@ export function describePersonaError(e: unknown, mode: 'assign' | 'revoke'): str
     return 'Cannot revoke: this is the last Admin, and the tenant must keep at least one. Make someone else an Admin first.';
   }
   if (e instanceof ApiError && e.status === 403) {
-    return `You are not allowed to ${mode === 'assign' ? 'grant' : 'revoke'} personas. Ask an Admin.`;
+    return `You are not allowed to ${mode === 'assign' ? 'grant' : 'revoke'} roles. Ask an Admin.`;
   }
-  return e instanceof ApiError ? e.message : 'Failed to update the persona assignment.';
+  return e instanceof ApiError ? e.message : 'Failed to update the role assignment.';
 }
 
 /**
@@ -82,10 +82,10 @@ export function PersonaGrantDialog({ mode, personas, fixedUser, onClose, onChang
     try {
       if (mode === 'assign') {
         await personaClient.assign(userId, personaRoleId);
-        setFormSuccess('Persona granted.');
+        setFormSuccess('Role granted.');
       } else {
         await personaClient.revoke(userId, personaRoleId);
-        setFormSuccess('Persona revoked.');
+        setFormSuccess('Role revoked.');
       }
       setPersonaRoleId('');
       refresh();
@@ -98,7 +98,7 @@ export function PersonaGrantDialog({ mode, personas, fixedUser, onClose, onChang
   }
 
   return (
-    <Dialog title={mode === 'assign' ? 'Assign persona' : 'Revoke persona'} onClose={onClose}>
+    <Dialog title={mode === 'assign' ? 'Assign role' : 'Revoke role'} onClose={onClose}>
       <div className="flex flex-col gap-3">
         {fixedUser ? (
           <p className="text-sm text-ink">
@@ -138,11 +138,11 @@ export function PersonaGrantDialog({ mode, personas, fixedUser, onClose, onChang
         )}
         <div>
           <label className="field-label" htmlFor="persona-role-id">
-            Persona
+            Role
           </label>
           <select id="persona-role-id" className="field-input" value={personaRoleId} onChange={(e) => setPersonaRoleId(e.target.value)}>
             <option value="" disabled>
-              {mode === 'revoke' && chosenUser && choices.length === 0 ? 'This user holds no personas' : 'Select a persona…'}
+              {mode === 'revoke' && chosenUser && choices.length === 0 ? 'This user holds no roles' : 'Select a role…'}
             </option>
             {choices.map((p) => (
               <option key={p.roleId} value={p.roleId}>
@@ -166,7 +166,7 @@ export function PersonaGrantDialog({ mode, personas, fixedUser, onClose, onChang
         <div className="flex justify-end gap-2 pt-1">
           <Button onClick={onClose}>Close</Button>
           <Button variant={mode === 'revoke' ? 'danger' : 'primary'} disabled={!userId || !personaRoleId || submitting} onClick={handleSubmit}>
-            {submitting ? 'Submitting…' : mode === 'assign' ? 'Grant persona' : 'Revoke persona'}
+            {submitting ? 'Submitting…' : mode === 'assign' ? 'Grant role' : 'Revoke role'}
           </Button>
         </div>
       </div>

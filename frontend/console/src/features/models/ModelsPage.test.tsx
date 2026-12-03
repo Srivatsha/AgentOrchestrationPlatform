@@ -3,7 +3,7 @@
  * Added 2026-11-12 (build-llm-provider-settings). The Configure > Models page over faked clients: it renders the
  * routing table with each fallback chain; switching the model behind an alias is one edit and one save whose PUT
  * body is the full chain; create and delete (with confirmation) work; tenant controls are hidden or disabled
- * without the Admin persona; a server 403 shows a read-only state.
+ * without the Admin role; a server 403 shows a read-only state.
  * Updated 2026-11-13: the page has Models, Keys and Usage tabs (labels; ids general|routes|usage) (`?tab=`); each test opens the tab it needs.
  */
 import { describe, expect, it } from 'vitest';
@@ -127,7 +127,7 @@ describe('ModelsPage', () => {
     expect(llm.callsOf('putSettings')[0].args).toEqual([true]);
   });
 
-  it('hides edit controls and disables tenant settings for a user without the Admin persona', async () => {
+  it('hides edit controls and disables tenant settings for a user without the Admin role', async () => {
     renderPage(new FakeLlmSettingsClient(), ['llm.settings.manage']);
     await screen.findByRole('table', { name: 'Fallback chain for standard' });
     expect(screen.queryByRole('button', { name: /new route/i })).not.toBeInTheDocument();
@@ -135,7 +135,7 @@ describe('ModelsPage', () => {
     expect(screen.queryByRole('button', { name: 'Delete route standard' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Keys' }));
     expect(await screen.findByRole('checkbox', { name: 'Require project keys' })).toBeDisabled();
-    expect(screen.getAllByRole('note')[0]).toHaveTextContent('needs the Admin persona');
+    expect(screen.getAllByRole('note')[0]).toHaveTextContent('needs the Admin role');
     expect(screen.queryByLabelText('anthropic API key')).not.toBeInTheDocument();
   });
 

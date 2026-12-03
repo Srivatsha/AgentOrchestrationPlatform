@@ -170,7 +170,7 @@ An item in any other status cannot be re-queued, and the server refuses it.
 
 ## If you cannot see a button
 
-New work queue, Add item, Re-queue and Export CSV are hidden or limited when your personas do not include the permission to manage queues. See [Getting started](/help/getting-started#personas-and-what-each-can-do).
+New work queue, Add item, Re-queue and Export CSV are hidden or limited when your roles do not include the permission to manage queues. See [Getting started](/help/getting-started#roles-and-what-each-can-do).
 
 ## Long lists
 

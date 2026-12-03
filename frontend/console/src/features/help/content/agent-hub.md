@@ -2,7 +2,7 @@
 
 The **Agent Hub** (Build > Agent Hub) is where the building blocks of your workflows live: **agents**, the **tools** they may call, the **node types** Workflow Studio offers. Agents and tools are reusable: you define one once, publish a version, and any number of workflows can use it.
 
-You need permission to view agents to open the page. What you can change depends on your persona. Anything you cannot do is hidden, and the server checks every action again. See [Personas](/help/personas).
+You need permission to view agents to open the page. What you can change depends on your role. Anything you cannot do is hidden, and the server checks every action again. See [Access](/help/access).
 
 The page has four tabs, kept in the address so you can link to one:
 - **Agents**: the agents in your tenant. You can create, edit, publish and archive them.
@@ -60,7 +60,7 @@ A published version can never be changed. To change an agent, save a new draft. 
 
 If the page says the version **changed since you looked**, someone else saved or published in the meantime and nothing was published. Select **Reload**, look at what is there now, and publish again.
 
-If the page says **a different person must publish it**, the agent has a tool that writes or uses a credential scope, and your tenant requires a second person, so the person who made that version may not publish it (an Admin can turn this off: see [Personas](/help/personas#approval-rule)). Having authored a tool the agent uses no longer stops you publishing the agent. The chip then reads *Draft v2 · waiting for approval*. Ask a colleague with permission to publish.
+If the page says **a different person must publish it**, the agent has a tool that writes or uses a credential scope, and your tenant requires a second person, so the person who made that version may not publish it (an Admin can turn this off: see [Access](/help/access#approval-rule)). Having authored a tool the agent uses no longer stops you publishing the agent. The chip then reads *Draft v2 · waiting for approval*. Ask a colleague with permission to publish.
 
 ## Compare versions
 

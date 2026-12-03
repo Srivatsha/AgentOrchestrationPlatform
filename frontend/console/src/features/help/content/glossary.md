@@ -50,12 +50,12 @@ These apply to work queue items. A failed item also has a category: **Business**
 - **SLA:** the deadline for a decision on an approval.
 - **Asset:** a named configuration value that workflows look up by name. A credential asset is only a pointer.
 - **Tenant:** your organisation's private space. **Project:** a group of related work inside it.
-- **Persona:** a named set of permissions assigned to users.
-- **Project member:** a person added to a project with a persona. Access to a project follows membership: you see a project only if you are a member, or an Admin.
+- **Role:** a named set of permissions assigned to users.
+- **Project member:** a person added to a project with a role. Access to a project follows membership: you see a project only if you are a member, or an Admin.
 
 ## Permissions
 
-A permission decides whether you can see a page or use an action. Personas bundle permissions. These are the permissions the Console uses.
+A permission decides whether you can see a page or use an action. Roles bundle permissions. These are the permissions the Console uses.
 
 - **runs.view:** see the Dashboard and Runs.
 - **runs.start:** start a run, and run one again.
@@ -67,8 +67,8 @@ A permission decides whether you can see a page or use an action. Personas bundl
 - **projects.manage:** create, edit, archive and restore projects, and manage project members. For an existing project you must also be an Admin or one of its owners.
 - **queues.manage:** create queues, add items and re-queue items.
 - **assets.manage:** create, edit and delete assets.
-- **personas.manage:** assign and revoke personas, and open Users (the list of people with their email). This is the Admin persona.
-- **llm.settings.manage:** open Models; set or delete AI provider keys (Admins for the whole tenant, Project Owners for their own projects). Changing the routing table and tenant keys also needs the Admin persona.
+- **personas.manage:** assign and revoke roles, and see each person's email and status on Access. This is the Admin role.
+- **llm.settings.manage:** open Models; set or delete AI provider keys (Admins for the whole tenant, Project Owners for their own projects). Changing the routing table and tenant keys also needs the Admin role.
 - **usage.view:** see LLM usage (tokens and cost) on a project's Usage tab and on Models.
 
-Queues, Assets and Personas are open for reading to everyone in your tenant. Projects show only the ones you are a member of (Admins see all). Their buttons need the permission above.
+Queues, Assets and the Access page are open for reading to everyone in your tenant. Projects show only the ones you are a member of (Admins see all). Their buttons need the permission above.

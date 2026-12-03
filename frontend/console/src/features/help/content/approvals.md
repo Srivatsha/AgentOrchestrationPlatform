@@ -79,7 +79,7 @@ See [Project connections](/help/project-connections).
 - **This task was already resolved by someone else.** Another person decided it first. Your decision was not applied. Open the Completed tab to see what they decided.
 - **You are not allowed to decide this approval. It is assigned to someone else.** The task is assigned to another person or role.
 - **This approval no longer exists. Refresh the list.** The task was removed, for example because the run was cancelled. Refresh the inbox.
-- **You do not have permission to view approvals.** Your personas do not include approvals. Ask an administrator.
+- **You do not have permission to view approvals.** Your roles do not include approvals. Ask an administrator.
 
 If you double-click Submit, the second click is recognised as the same decision. If two people decide the same task at nearly the same moment, one of them gets the **already resolved** message.
 

@@ -46,7 +46,7 @@ function renderMembers(project: FakeProjectClient, codes: readonly string[] = AL
 async function fillAdd() {
   const form = await screen.findByRole('form', { name: 'Add a member' });
   fireEvent.change(within(form).getByLabelText('User'), { target: { value: 'u2' } });
-  fireEvent.change(within(form).getByLabelText('Persona in this project'), { target: { value: 'r-author' } });
+  fireEvent.change(within(form).getByLabelText('Role in this project'), { target: { value: 'r-author' } });
   return form;
 }
 

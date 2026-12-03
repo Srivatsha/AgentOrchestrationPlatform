@@ -1,6 +1,6 @@
 # Connections
 
-A **connection** binds a [connector definition](/help/connectors) to a real service: a base URL, the definition's parameters and the **name** of a credential. You find connections in **Configure > Connections** (visible to tenant and project administrators, and to anyone who can approve connections, such as the Approver persona). A user who can approve but not manage connectors sees the list, each connection and its approval panel with **Approve**, and nothing that changes a connection.
+A **connection** binds a [connector definition](/help/connectors) to a real service: a base URL, the definition's parameters and the **name** of a credential. You find connections in **Configure > Connections** (visible to tenant and project administrators, and to anyone who can approve connections, such as the Approver role). A user who can approve but not manage connectors sees the list, each connection and its approval panel with **Approve**, and nothing that changes a connection.
 
 **To add a new connection, use [+ Add connection](/help/add-a-connection)**, the wizard for every type: REST API, SQL Server, Mailbox and Browser (website). It creates the definition for you and needs only one approval. The list shows each connection's name, type, target, status and tools.
 

@@ -111,7 +111,7 @@ export function QueuesPage({
         }
       />
 
-      {readOnly && <ReadOnlyNote>You can view work queues, but your personas do not allow creating them.</ReadOnlyNote>}
+      {readOnly && <ReadOnlyNote>You can view work queues, but your roles do not allow creating them.</ReadOnlyNote>}
 
       {isLoading && <p className="text-sm text-ink-soft">Loading work queues…</p>}
       {error && (

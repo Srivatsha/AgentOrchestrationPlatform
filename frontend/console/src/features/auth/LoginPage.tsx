@@ -154,7 +154,7 @@ export function LoginPage() {
         </select>
 
         <p className="text-xs text-ink-soft mb-4">
-          What you can do comes from the personas assigned to this user in the database, not from this form.
+          What you can do comes from the roles assigned to this user in the database, not from this form.
         </p>
 
         {error && (

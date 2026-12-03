@@ -9,6 +9,13 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-12-02: Access page (branch feat/access-page; chunk build-access-page; NOT YET MERGED)
+- Console only. Configure > Users and Configure > Personas merged into one nav item, **Access** (`/access`), with tabs People, Roles and permissions, Approval rule (`?tab=people|roles|approvals`).
+- People tab is the user by role grid; email and a Status column show only with `personas.manage`. `UsersPage` removed; nothing it did is lost (assign and revoke are the grid cells; status is a column for Admins).
+- Old links redirect: `/users`, `/personas` (and its `tab=permissions|approvals`), `/help/personas`, `/help/users`.
+- "Persona" became "Role" in all on-screen Console text and help; code, routes, API fields, permission codes and test ids keep their names. One merged Access help page replaces Users and Personas.
+- Follow-ups: none known.
+
 ## 2026-12-02: Simple approvals, back end (branch feat/simple-approvals; chunk build-simple-approvals; migration 0085; MERGED 7de9d8ae; Console half added below)
 - One approval per item by any one other person, in one rule (`ApprovalRule` / `IApprovalPolicy`) used by connection approval, project link decisions, tool publish, agent publish and promotion. The contributor exclusion and the "tool author cannot publish the agent" rule are gone (with trigger `TR_AgentVersions_PublisherAuthoredTool`).
 - New per-tenant setting "Require a second person" (`tenancy.TenantApprovalSettings`, seeded ON for every tenant): `GET`/`PUT /api/v1/tenant/approval-settings` (change is tenant Admin only and audited as `identity.approval-settings.updated`). When off, the maker may approve their own item; the normal audit record carries `selfApproved = true` (`docs/audit.md` section 6d). Promotion follows the same setting (the old per-tenant promotion value was folded in).

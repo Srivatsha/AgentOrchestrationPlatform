@@ -30,7 +30,7 @@ describe('guide content', () => {
 
   it('has a page for every Console nav link', () => {
     const slugs = GUIDE_PAGES.map((p) => p.slug);
-    for (const slug of ['dashboard', 'workflow-studio', 'environments', 'runs', 'approvals', 'queues', 'projects', 'assets', 'personas', 'glossary']) {
+    for (const slug of ['dashboard', 'workflow-studio', 'environments', 'runs', 'approvals', 'queues', 'projects', 'assets', 'access', 'glossary']) {
       expect(slugs).toContain(slug);
     }
   });
@@ -82,6 +82,6 @@ describe('contextual help links', () => {
         used.add(slug);
       }
     }
-    for (const slug of ['dashboard', 'runs', 'approvals', 'queues', 'projects', 'assets', 'personas', 'users', 'environments']) expect(used, slug).toContain(slug);
+    for (const slug of ['dashboard', 'runs', 'approvals', 'queues', 'projects', 'assets', 'access', 'environments']) expect(used, slug).toContain(slug);
   });
 });

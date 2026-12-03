@@ -65,12 +65,12 @@ describe('AppShell', () => {
   it('hides permission-gated links while permissions load and says so when the lookup failed', () => {
     const loading = renderShell({ permissions: { status: 'loading' } });
     const labels = () => Array.from(screen.getByRole('navigation', { name: 'Primary' }).querySelectorAll('a')).map((el) => el.textContent);
-    expect(labels()).toEqual(['Projects', 'Personas']);
+    expect(labels()).toEqual(['Projects', 'Access']);
     expect(screen.queryByText('Permissions unavailable')).not.toBeInTheDocument();
     loading.unmount();
 
     renderShell({ permissions: { status: 'failed' } });
-    expect(labels()).toEqual(['Projects', 'Personas']);
+    expect(labels()).toEqual(['Projects', 'Access']);
     expect(screen.getByRole('alert')).toHaveTextContent('Permissions unavailable');
   });
 
@@ -80,7 +80,7 @@ describe('AppShell', () => {
     const groups = Array.from(nav.querySelectorAll('div.uppercase')).map((el) => el.textContent);
     expect(groups).toEqual(['Overview', 'Build', 'Release', 'Execution', 'Configure']);
     const links = Array.from(nav.querySelectorAll('a')).map((el) => el.textContent);
-    expect(links).toEqual(['Dashboard', 'Workflow Studio', 'Environments', 'Runs', 'Approvals', 'Projects', 'Personas']);
+    expect(links).toEqual(['Dashboard', 'Workflow Studio', 'Environments', 'Runs', 'Approvals', 'Projects', 'Access']);
     expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('href', '/runs');
   });
 
@@ -130,10 +130,10 @@ describe('AppShell nav and the project scope', () => {
   it('builds scoped nav targets from the current page', () => {
     expect(currentProjectScope('/queues', '?projectId=p1')).toBe('p1');
     expect(currentProjectScope('/projects/p2', '?tab=assets')).toBe('p2');
-    expect(currentProjectScope('/personas', '')).toBeNull();
+    expect(currentProjectScope('/access', '')).toBeNull();
     expect(scopedNavTarget('/dashboard', true, 'p1')).toBe('/dashboard?projectId=p1');
     expect(scopedNavTarget('/projects', true, 'p 1')).toBe('/projects/p%201');
-    expect(scopedNavTarget('/personas', undefined, 'p1')).toBe('/personas');
+    expect(scopedNavTarget('/access', undefined, 'p1')).toBe('/access');
     expect(scopedNavTarget('/runs', true, null)).toBe('/runs');
   });
 
@@ -156,7 +156,7 @@ describe('AppShell nav and the project scope', () => {
     expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/dashboard?projectId=p1');
     expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('href', '/runs?projectId=p1');
     expect(screen.getByRole('link', { name: 'Projects' })).toHaveAttribute('href', '/projects/p1');
-    expect(screen.getByRole('link', { name: 'Personas' })).toHaveAttribute('href', '/personas');
+    expect(screen.getByRole('link', { name: 'Access' })).toHaveAttribute('href', '/access');
     expect(screen.getByRole('link', { name: 'Approvals' })).toHaveAttribute('href', '/approvals');
   });
 

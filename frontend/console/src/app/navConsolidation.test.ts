@@ -1,7 +1,7 @@
 /**
  * File: navConsolidation.test.ts
  * Added 2026-11-15 (build-console-nav-consolidation). Proves the nav definition after the consolidation: Queues and Assets are gone,
- * Execution is Runs and Approvals, Configure is Projects, Users, Personas and Models, and the other groups are unchanged.
+ * Execution is Runs and Approvals, Configure is Projects, Connections, Access and Models, and the other groups are unchanged.
  */
 import { describe, expect, it } from 'vitest';
 import { NAV_GROUPS } from './navConfig';
@@ -20,9 +20,9 @@ describe('nav after the consolidation', () => {
     expect(items.map((i) => i.to)).not.toContain('/assets');
   });
 
-  it('lists Execution as Runs and Approvals, and Configure as Projects, Users, Personas, Models', () => {
+  it('lists Execution as Runs and Approvals, and Configure as Projects, Connections, Access, Models', () => {
     expect(labels('execution')).toEqual(['Runs', 'Approvals']);
-    expect(labels('configure')).toEqual(['Projects', 'Connections', 'Users', 'Personas', 'Models']);
+    expect(labels('configure')).toEqual(['Projects', 'Connections', 'Access', 'Models']);
   });
 
   it('puts Connections in Configure (holders of connectors.manage or connectors.publish) and not in Agent Hub', () => {

@@ -93,7 +93,7 @@ describe('ProjectUsageTab', () => {
     const usage = new FakeUsageClient();
     usage.failWith = new ApiError('Forbidden', 403, 'forbidden');
     renderTab(usage);
-    expect(await screen.findByText('Your personas do not allow viewing usage.')).toBeInTheDocument();
+    expect(await screen.findByText('Your roles do not allow viewing usage.')).toBeInTheDocument();
   });
 
   it('shows an empty state when there is no usage', async () => {

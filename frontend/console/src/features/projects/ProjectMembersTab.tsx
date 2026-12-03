@@ -108,7 +108,7 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
   const nameOf = (member: ProjectMember) =>
     member.displayName || directory.find((d) => d.userId === member.userId)?.displayName || 'Unknown user';
   /** Resolves a persona role id to its persona name, or "Unknown persona" when it is not listed. */
-  const personaName = (roleId: string) => personas.find((p) => p.roleId === roleId)?.name ?? 'Unknown persona';
+  const personaName = (roleId: string) => personas.find((p) => p.roleId === roleId)?.name ?? 'Unknown role';
   const memberPersonas = useMemo(() => personas.filter((p) => MEMBER_PERSONA_NAMES.includes(p.name)), [personas]);
   // Only this page's members are known, so users already on other pages can still be offered; granting one again just changes the persona (the server upserts).
   const candidates = directory.filter((d) => !members.some((m) => m.userId === d.userId));
@@ -189,11 +189,11 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
           </div>
           <div>
             <label className="field-label" htmlFor="member-persona">
-              Persona in this project
+              Role in this project
             </label>
             <select id="member-persona" className="field-input" value={newPersonaId} onChange={(e) => setNewPersonaId(e.target.value)}>
               <option value="" disabled>
-                Select a persona…
+                Select a role…
               </option>
               {memberPersonas.map((p) => (
                 <option key={p.roleId} value={p.roleId}>
@@ -223,7 +223,7 @@ export function ProjectMembersTab({ projectId }: { projectId: string }) {
             <thead>
               <tr>
                 <th scope="col">Name</th>
-                <th scope="col">Persona</th>
+                <th scope="col">Role</th>
                 {canManage && <th scope="col">Actions</th>}
               </tr>
             </thead>

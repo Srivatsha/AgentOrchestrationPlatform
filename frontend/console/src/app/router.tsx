@@ -16,8 +16,8 @@ import { RunDetailPage } from '@/features/runs/RunDetailPage';
 import { ApprovalInboxPage } from '@/features/approvals/ApprovalInboxPage';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { ProjectsPage } from '@/features/projects/ProjectsPage';
-import { PersonasPage } from '@/features/admin/PersonasPage';
-import { UsersPage } from '@/features/admin/UsersPage';
+import { AccessPage } from '@/features/admin/AccessPage';
+import { AccessHelpRedirect, AccessRedirect } from '@/features/admin/AccessRedirects';
 import { ModelsPage } from '@/features/models/ModelsPage';
 import { AgentHubPage } from '@/features/agent-hub/AgentHubPage';
 import { ConnectionsPage } from '@/features/connections/ConnectionsPage';
@@ -177,24 +177,21 @@ export const router = createBrowserRouter([
         ),
       },
       {
-        // Added 2026-11-13 (build-admin-users): Configure > Users. Needs personas.manage (Admin); the server re-checks and a 403 shows as an error.
-        path: 'users',
+        // Added 2026-12-02 (build-access-page): Configure > Access (People, Roles and permissions, Approval rule). Open to any signed-in user like Personas was; email, status and the change controls inside need personas.manage and the server re-checks.
+        path: 'access',
         element: (
-          <RouteGuard permission={PERMISSIONS.personasManage}>
-            <ErrorBoundary title="Users">
-              <UsersPage />
+          <RouteGuard>
+            <ErrorBoundary title="Access">
+              <AccessPage />
             </ErrorBoundary>
           </RouteGuard>
         ),
       },
-      {
-        path: 'personas',
-        element: (
-          <RouteGuard>
-            <PersonasPage />
-          </RouteGuard>
-        ),
-      },
+      // Old links (Users, Personas and their help pages) redirect to Access.
+      { path: 'users', element: <AccessRedirect /> },
+      { path: 'personas', element: <AccessRedirect /> },
+      { path: 'help/personas', element: <AccessHelpRedirect /> },
+      { path: 'help/users', element: <AccessHelpRedirect /> },
       {
         // Added 2026-11-12 (build-llm-provider-settings): Configure > Models. Needs llm.settings.manage; the tenant-wide controls inside also need an Admin and show a read-only state on a 403.
         path: 'models',

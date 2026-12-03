@@ -131,7 +131,7 @@ export function UsageReportView({ groupBy, projectId, label }: { groupBy: readon
         </p>
       )}
       {!invalid && loading && <p className="text-sm text-ink-soft">Loading usage…</p>}
-      {!invalid && error?.kind === 'forbidden' && <ReadOnlyNote>Your personas do not allow viewing usage.</ReadOnlyNote>}
+      {!invalid && error?.kind === 'forbidden' && <ReadOnlyNote>Your roles do not allow viewing usage.</ReadOnlyNote>}
       {!invalid && error && error.kind !== 'forbidden' && <Alert tone="danger">{error.message}</Alert>}
       {!invalid && !loading && !error && report && report.rows.length === 0 && (
         <EmptyState title="No usage in this range" description="No LLM calls were recorded for these days." />

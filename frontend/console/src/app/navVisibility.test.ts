@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { NAV_GROUPS } from './navConfig';
 import { visibleNavGroups } from './navVisibility';
 
-const OPEN_READS = ['Projects', 'Personas'];
+const OPEN_READS = ['Projects', 'Access'];
 
 /**
  * Flattens the visible labels for one set of codes.
@@ -39,11 +39,13 @@ describe('visibleNavGroups', () => {
     expect(labelsFor(undefined)).toEqual(OPEN_READS);
   });
 
-  it('shows Users only with the persona-management permission (Admin)', () => {
-    expect(labelsFor([])).not.toContain('Users');
-    expect(labelsFor([PERMISSIONS.projectsManage])).not.toContain('Users');
-    expect(labelsFor([PERMISSIONS.personasManage])).toContain('Users');
-    expect(labelsFor(undefined)).not.toContain('Users');
+  it('shows one Access item to everyone, and no Users or Personas item to anyone', () => {
+    for (const codes of [[], [PERMISSIONS.projectsManage], [PERMISSIONS.personasManage], undefined]) {
+      const labels = labelsFor(codes);
+      expect(labels.filter((l) => l === 'Access')).toHaveLength(1);
+      expect(labels).not.toContain('Users');
+      expect(labels).not.toContain('Personas');
+    }
   });
 
   it('drops a group left with no visible link', () => {
