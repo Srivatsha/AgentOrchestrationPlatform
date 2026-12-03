@@ -9,6 +9,9 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-12-03: Router demo script (branch feat/router-step; chunk build-router-step; NOT YET MERGED)
+- `scripts/demo/swyft-invoice-router.ps1` builds the "4. Invoice Router" demo workflow (Router with three named lines, one the fallback) in a given project as drafts, idempotently, through the platform's routes only; prints reused items, created items, the server's promotion check and the manual steps. Publishing stays with a second person. Run twice on OwnerTest (Test Main, `tst-` project): second run created nothing. Follow-up: line names cannot contain spaces (dash form used); allowing spaces is an owner decision.
+
 ## 2026-12-02: Router step, back end (branch feat/router-step; chunk build-router-step, queue step 17.1a; NOT YET MERGED; no migration)
 - New workflow step `agent.router` ("Router", palette group Logic): a pinned Classifier / Router agent picks exactly one of the lines the author drew and records a reason; the model can only answer with a drawn line name (the output schema's enum is built from the version's lines), with the one repair attempt of ADR 0002.
 - A fallback line is required (validate and publish refuse a Router without one, ROUTER_FALLBACK_MISSING; the same rule is the shared `RouterContract` Studio must mirror). It is taken, with reason `fallback` and a plain cause, when the model fails or times out, the answer is still invalid after the repair, or the budget is used up.
