@@ -15,6 +15,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- build-agents-as-tools: the agent-call contract (Agent Card, call result, task states) is owned by the Agent Catalog Application layer; the shared step allowance by the Harness Application layer. Neither references the Runner. -->
+    <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
+    <ProjectReference Include="..\..\AgentHarness\AgentPlatform.AgentHarness.Application\AgentPlatform.AgentHarness.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- build-scale-baseline: lets the Runner unit tests observe the parse cache a resolver owns privately (BindingParseCache.OnCreatedForTests). -->
     <InternalsVisibleTo Include="AgentPlatform.AgentRunner.Tests" />
   </ItemGroup>

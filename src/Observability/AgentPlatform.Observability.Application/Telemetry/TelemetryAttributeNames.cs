@@ -104,6 +104,12 @@ public static class TelemetryAttributeNames
     /// <summary>The tool name of a tool call.</summary>
     public const string PlatformToolName = "tool.name";
 
+    /// <summary>The kind of an agent (Reasoning, Deterministic, External): a bounded code from ref.AgentKinds, allowed as a metric tag (build-agents-as-tools).</summary>
+    public const string PlatformAgentKind = "agent.kind";
+
+    /// <summary>How many levels below the workflow step's own agent a call is (0 to 3, bounded; build-agents-as-tools).</summary>
+    public const string PlatformDelegationDepth = "delegation.depth";
+
     /// <summary>The connector type of a tool call.</summary>
     public const string PlatformConnectorType = "tool.connector_type";
 

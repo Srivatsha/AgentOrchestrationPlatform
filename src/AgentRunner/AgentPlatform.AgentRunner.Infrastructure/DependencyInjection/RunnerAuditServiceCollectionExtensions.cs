@@ -4,6 +4,7 @@
 
 namespace AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
 
+using AgentPlatform.AgentRunner.Application.AgentCalls;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using AgentPlatform.Audit.Domain;
@@ -57,6 +58,10 @@ public static class RunnerAuditServiceCollectionExtensions
         services.AddSingleton<IAuditEventTypeProvider, BrowserAuditEventTypes>();
         services.RemoveAll<AgentPlatform.BrowserEngine.Application.Sessions.IBrowserSessionAudit>();
         services.AddSingleton<AgentPlatform.BrowserEngine.Application.Sessions.IBrowserSessionAudit, RunnerBrowserAudit>();
+        // build-agents-as-tools (17.1b-1): the agent.delegated audit (granted and refused delegated calls), replacing the quiet default.
+        services.AddSingleton<IAuditEventTypeProvider, AgentDelegationAuditEventTypes>();
+        services.RemoveAll<IAgentDelegationAudit>();
+        services.AddSingleton<IAgentDelegationAudit, AgentDelegationAudit>();
         return services;
     }
 }

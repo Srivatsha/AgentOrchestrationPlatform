@@ -4,6 +4,9 @@
 // build-capabilities-17b: an agent version that DECLARES capabilities (Browser or Sql on a fixed connection, Calculate) also offers the model one action per allowed, enabled operation ({capability}_{operation}),
 // planned here by CapabilityActionPlanner and served by CapabilityActionRuntime through the same project link gate and engine rules as tools. A plan that cannot be built fails the node Validation before any model call;
 // a capability refusal that is the platform's to fix (CAPABILITY_* step codes) fails the node like a link refusal. No orchestration step changed: all of this runs inside this activity.
+// build-agents-as-tools (queue step 17.1b-1): a version may pin other published agent versions as delegates; the shared AgentRunBuilder offers each as one tool, the nested callees run inside THIS activity (so DTF
+// records only this node's result, replay never calls a model, and no orchestration step or version changes), spending from ONE shared allowance of model turns and tool calls. Every step writes a root row of
+// execution.RunAgentCalls (and one row per delegated call, through the binding); a step whose agent has delegates adds a capped "agentTree" summary to its output. A version with no delegates behaves exactly as before.
 // The "agent.invoke" node type: runs one pinned, published agent version inside a workflow.
 //
 // It runs as a DTF activity (like every executor), so reading the agent definition here is replay-safe:
@@ -50,6 +53,7 @@ using AgentPlatform.AgentContracts;
 using AgentPlatform.AgentHarness.Application.Dtos;
 using AgentPlatform.AgentHarness.Application.Interfaces;
 using AgentPlatform.AgentHarness.Domain.ValueObjects;
+using AgentPlatform.AgentRunner.Application.AgentCalls;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Models;
 using AgentPlatform.AgentRunner.Domain.Enums;
@@ -83,6 +87,8 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     private readonly IJsonSchemaValidator _schemas;
     private readonly CapabilityActionPlanner? _capabilityPlanner;
     private readonly CapabilityActionRuntime? _capabilityRuntime;
+    private readonly AgentRunBuilder _builder;
+    private readonly AgentDelegationServices? _delegationServices;
 
     /// <summary>Creates the executor.</summary>
     /// <param name="loader">Loads the pinned agent version through the catalog read contracts.</param>
@@ -98,6 +104,8 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// <param name="schemas">The JSON Schema validator for contract schemas (null: the shared BCL validator).</param>
     /// <param name="capabilityPlanner">Plans the capability actions of a version that declares capabilities (null: such a version fails Validation, so a capability is never silently dropped).</param>
     /// <param name="capabilityRuntime">Serves capability action calls (null with a planner is refused the same way).</param>
+    /// <param name="transports">build-agents-as-tools: the agent-call adapters by Kind (null: a version that calls other agents cannot run here).</param>
+    /// <param name="delegationServices">build-agents-as-tools: the call-row writer and audit writer (null: the step records no agent calls).</param>
     public AgentInvokeNodeExecutor(
         PinnedAgentLoader loader,
         IAgentHarness harness,
@@ -111,8 +119,11 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         ReadDocumentRuntime? documentRuntime = null,
         IJsonSchemaValidator? schemas = null,
         CapabilityActionPlanner? capabilityPlanner = null,
-        CapabilityActionRuntime? capabilityRuntime = null)
+        CapabilityActionRuntime? capabilityRuntime = null,
+        AgentCallTransportRegistry? transports = null,
+        AgentDelegationServices? delegationServices = null)
     {
+        _delegationServices = delegationServices;
         _capabilityPlanner = capabilityPlanner;
         _capabilityRuntime = capabilityRuntime;
         _schemas = schemas ?? JsonSchemaValidator.Default;
@@ -126,6 +137,8 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         _sessionProvider = sessionProvider;
         _redaction = redaction;
         _logger = logger;
+        // The step's own request is built by the shared AgentRunBuilder (the same code builds every nested callee), logging under this executor's logger.
+        _builder = new AgentRunBuilder(connectorRegistry, sessionProvider, logger, definitionRuntime, artifactReader, runAttribution, documentRuntime, _schemas, capabilityPlanner, capabilityRuntime, transports);
     }
 
     /// <summary>The names a capability action may not take: the pinned tools' names and the two built-in tool names (read_artifact and submit_result).</summary>
@@ -156,6 +169,35 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     ///    <see cref="BrowserCrashPolicy"/> (Transient and retried, or Validation when the attempt already submitted and the author did not opt in).
     /// </remarks>
     public async Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken)
+    {
+        // build-agents-as-tools: the root row of execution.RunAgentCalls is finished here, whichever way the step ends.
+        var calls = new StepAgentCallLog(_delegationServices, _runAttribution, _logger);
+        NodeResult result;
+        try
+        {
+            result = await ExecuteCoreAsync(context, calls, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            await calls.EndAsync(null, "CANCELLED").ConfigureAwait(false);
+            throw;
+        }
+        catch
+        {
+            await calls.EndAsync(null, "ERROR").ConfigureAwait(false);
+            throw;
+        }
+
+        await calls.EndAsync(result, null).ConfigureAwait(false);
+        return result;
+    }
+
+    /// <summary>The body of <see cref="ExecuteAsync"/>: everything the step does, with the call log it writes the root row through.</summary>
+    /// <param name="context">The node's context.</param>
+    /// <param name="calls">The step's call log (root row, shared allowance and tree scope).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The node result.</returns>
+    private async Task<NodeResult> ExecuteCoreAsync(NodeContext context, StepAgentCallLog calls, CancellationToken cancellationToken)
     {
         AgentInvokeNodeOptions options;
         bool retryAfterBrowserCrash;
@@ -200,56 +242,6 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
                 "InputBindings can only be used with an agent version that has an input schema; this version has none. Use TaskInput.");
         }
 
-        var reserved = Math.Clamp(version.MaxContextTokens / 4, 1, 1000);
-        var budget = TokenBudget.Create(version.MaxContextTokens, reserved);
-        var schemas = agent.Tools.Select(BuildSchema).ToList();
-
-        // build-capabilities-17b: the capability actions of this step (decision B). A version that declares capabilities needs the planner and the runtime; one without them cannot run (never silently without its capability).
-        var capabilityPlan = CapabilityPlan.Empty;
-        if (version.Capabilities is { Count: > 0 } declaredCapabilities)
-        {
-            if (_capabilityPlanner is null || _capabilityRuntime is null)
-            {
-                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, "This agent version uses capabilities, which this runner cannot run, so the step was not started.");
-            }
-
-            var reservedNames = ReservedActionNames(agent.Tools.Select(t => t.Name));
-            var planned = await _capabilityPlanner.PlanAsync(context.TenantId, declaredCapabilities, reservedNames, cancellationToken).ConfigureAwait(false);
-            if (planned.Plan is null)
-            {
-                _logger.LogWarning("Node {NodeId}: the capabilities of agent version {AgentVersionId} cannot be planned ({Code}); no model call was made.", context.NodeId, options.AgentVersionId, planned.FailureCode);
-                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, planned.FailureMessage!);
-            }
-
-            capabilityPlan = planned.Plan;
-            schemas.AddRange(capabilityPlan.Actions.Select(BuildCapabilitySchema));
-        }
-
-        // build-connector-framework (D9): read_artifact is offered ONLY when the agent pins at least one definition-backed tool (or, build-pdf-document-reading,
-        // a Documents read_document tool, whose large results are stored as artifacts too), with a budget that
-        // lives for this node visit (one binding per execution). The tenant is the run's.
-        DefinitionRunContext? definitionContext = null;
-        if (_definitionRuntime is not null)
-        {
-            var readArtifact = _artifactReader is not null && _runAttribution is not null
-                && (agent.Tools.Any(t => t.Definition.IsDefinitionBacked || ConnectorOperationRule.IsReadDocument(t.Definition.ConnectorType, t.Definition.EffectiveOperationKey)) || capabilityPlan.Actions.Any(a => a.ConnectionId is not null))
-                ? new ReadArtifactTool(_artifactReader, _runAttribution, _logger)
-                : null;
-            definitionContext = new DefinitionRunContext(context.TenantId, _definitionRuntime, readArtifact);
-            if (readArtifact is not null)
-            {
-                schemas.Add(JsonSerializer.Serialize(new
-                {
-                    name = ReadArtifactTool.ToolName,
-                    description = ReadArtifactTool.Description,
-                    input_schema = JsonDocument.Parse(ReadArtifactTool.InputSchemaJson).RootElement
-                }));
-            }
-        }
-
-        var documentContext = _documentRuntime is null ? null : new DocumentRunContext(context.TenantId, _documentRuntime);
-        var capabilityContext = capabilityPlan.Actions.Count == 0 || _capabilityRuntime is null ? null : new CapabilityRunContext(context.TenantId, capabilityPlan, _capabilityRuntime);
-        var binding = new PinnedToolBinding(agent.Tools, context.NodeId, _connectorRegistry, _sessionProvider, _logger, definitionContext, documentContext, capabilityContext);
         var taskInput = structuredInput ?? options.TaskInput ?? context.PreviousOutputPayloadJson ?? string.Empty;
         if (structuredInput is null && AgentPlatform.WorkflowRegistry.Application.Validation.ArtifactBindingRule.IsArtifactRef(taskInput))
         {
@@ -268,44 +260,24 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
             taskInput = summary;
         }
 
-        // Agent contracts: an agent with an output schema ends its turn only on the built-in submit_result tool (always the last tool offered).
-        var systemInstructions = version.SystemInstructions;
-        HarnessResultSubmission? submission = null;
-        if (agent.OutputSchemaJson is { } outputSchema)
-        {
-            if (agent.Tools.Any(t => string.Equals(t.Definition.ToolName, ResultEnvelopeSchema.ToolName, StringComparison.Ordinal)))
-            {
-                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation,
-                    $"The agent pins a tool named '{ResultEnvelopeSchema.ToolName}', which is reserved for the built-in result tool of an agent with an output schema.");
-            }
+        // build-agents-as-tools: the step's call record. It writes the root row (depth 0) of execution.RunAgentCalls and, for a version that calls other agents, creates the ONE shared allowance and the
+        // tree scope the nested callees spend from. A version with no delegates shares nothing, so its run is exactly what it was before.
+        await calls.BeginAsync(context, agent, cancellationToken).ConfigureAwait(false);
 
-            using var submitSchema = JsonDocument.Parse(ResultEnvelopeSchema.BuildSubmitInputSchema(outputSchema));
-            schemas.Add(JsonSerializer.Serialize(new
-            {
-                name = ResultEnvelopeSchema.ToolName,
-                description = ResultEnvelopeSchema.ToolDescription,
-                input_schema = submitSchema.RootElement
-            }));
-            systemInstructions += "\n\nOutput contract: when you have finished, call the " + ResultEnvelopeSchema.ToolName
-                + " tool exactly once with your result, and never answer in plain text. Use other tools first if you need them. "
-                + "Refer to files or data sets only by artifact reference, never by pasting their contents.";
-            submission = new HarnessResultSubmission(
-                ResultEnvelopeSchema.ToolName,
-                (json, token) => ValidateSubmissionAsync(context, outputSchema, json, token));
+        // The tools, capability actions, delegate agents, binding, typed-result contract and limits are built by the one shared builder (also used for every nested callee).
+        var built = await _builder.BuildAsync(
+            new AgentRunSpec(
+                context.TenantId, context.RunId, context.NodeId, agent, taskInput, version.MaxIterations,
+                agent.EffectiveToolCallLimits.MaxToolCallsPerResponse, agent.EffectiveToolCallLimits.MaxToolCallsPerNode,
+                calls.Allowance, calls.RootUsage, calls.Scope, calls.RootPosition),
+            cancellationToken).ConfigureAwait(false);
+        if (built.Request is null)
+        {
+            return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, built.FailureMessage!);
         }
 
-        var request = new HarnessRequest(
-            RunId: context.RunId,
-            NodeId: context.NodeId,
-            TenantId: context.TenantId,
-            SystemInstructions: systemInstructions,
-            TaskInput: taskInput,
-            ToolSchemas: schemas,
-            Budget: budget,
-            Agent: new HarnessAgentOptions(
-                binding, version.ModelAlias, version.MaxIterations,
-                agent.EffectiveToolCallLimits.MaxToolCallsPerResponse, agent.EffectiveToolCallLimits.MaxToolCallsPerNode, submission,
-                agent.EffectiveToolResultWindow));
+        var capabilityPlan = built.CapabilityPlan;
+        var request = built.Request;
 
         HarnessResult result;
         try
@@ -334,7 +306,7 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
             envelope = AgentResultEnvelope.FromText(result.FinalAnswerText ?? string.Empty);
         }
 
-        var output = BuildOutput(options, version.AgentName, version.VersionNumber, result, envelope, result.Outcome == HarnessOutcome.ResultInvalid ? result.ResultErrors : null);
+        var output = BuildOutput(options, version.AgentName, version.VersionNumber, result, envelope, result.Outcome == HarnessOutcome.ResultInvalid ? result.ResultErrors : null, calls.TreeSummary());
         switch (result.Outcome)
         {
             case HarnessOutcome.ResultInvalid:
@@ -553,9 +525,10 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// 3. Add, only when there is an envelope: status, result, summary, artifacts, evidence, issues and confidence (and text for a free-text answer), so a
     ///    binding like {{nodes.x.output.result.total}} resolves. Members are added, never renamed.
     /// 4. Add validationErrors (capped lines) for a contract failure.
+    /// 5. (build-agents-as-tools) Add agentTree, the capped summary of the delegated calls, only when the step's agent has delegates; a step without them gets no new member.
     /// </remarks>
     private string BuildOutput(
-        AgentInvokeNodeOptions options, string agentName, int versionNumber, HarnessResult result, AgentResultEnvelope? envelope = null, IReadOnlyList<string>? validationErrors = null)
+        AgentInvokeNodeOptions options, string agentName, int versionNumber, HarnessResult result, AgentResultEnvelope? envelope = null, IReadOnlyList<string>? validationErrors = null, JsonObject? agentTree = null)
     {
         var records = (result.ToolCalls ?? Array.Empty<HarnessToolCallRecord>())
             .Where(c => !string.Equals(c.ToolName, ResultEnvelopeSchema.ToolName, StringComparison.Ordinal) || result.Outcome is HarnessOutcome.FinalAnswer)
@@ -611,6 +584,11 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         if (validationErrors is { Count: > 0 })
         {
             output["validationErrors"] = new JsonArray(validationErrors.Take(10).Select(e => (JsonNode?)JsonValue.Create(Cap(e))).ToArray());
+        }
+
+        if (agentTree is not null)
+        {
+            output["agentTree"] = agentTree;
         }
 
         return output.ToJsonString();
@@ -691,47 +669,6 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         {
             return false;
         }
-    }
-
-    /// <summary>Validates one submit_result call for the Harness: the envelope and result against the schemas, then each artifact reference against this run's artifacts.</summary>
-    /// <param name="context">The node's context (tenant and run).</param>
-    /// <param name="outputSchemaJson">The pinned output schema.</param>
-    /// <param name="submittedJson">The arguments the model sent.</param>
-    /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>The problems as short lines; empty accepts the result. Lines hold paths and fixed text, never a submitted value.</returns>
-    /// <remarks>
-    /// Steps:
-    /// 1. Validate the envelope and the result (ResultEnvelopeSchema.Validate).
-    /// 2. When that passes, require every artifacts[].ref to name a readable artifact of this run in the run's project (metadata only; the content is never read). A guessed or
-    ///    foreign id is refused with the same message as a missing one. If the artifact reader or run attribution is not available the check cannot be made, so every
-    ///    reference is refused (fail closed); a disabled store reads nothing, so it refuses them too.
-    /// </remarks>
-    private async Task<IReadOnlyList<string>> ValidateSubmissionAsync(NodeContext context, string outputSchemaJson, string submittedJson, CancellationToken cancellationToken)
-    {
-        var errors = ResultEnvelopeSchema.Validate(_schemas, outputSchemaJson, submittedJson).ToList();
-        if (errors.Count == 0)
-        {
-            using var document = JsonDocument.Parse(submittedJson);
-            if (document.RootElement.TryGetProperty("artifacts", out var artifacts) && artifacts.ValueKind == JsonValueKind.Array)
-            {
-                var index = 0;
-                foreach (var artifact in artifacts.EnumerateArray())
-                {
-                    var reference = artifact.GetProperty("ref").GetString();
-                    var reachable = _artifactReader is not null && _runAttribution is not null
-                        && ResultEnvelopeSchema.TryReadArtifactId(reference, out var artifactId)
-                        && await ArtifactRefResolver.IsRunArtifactAsync(_artifactReader, _runAttribution, context.TenantId, context.RunId, artifactId, cancellationToken).ConfigureAwait(false);
-                    if (!reachable)
-                    {
-                        errors.Add(new SchemaError($"$.artifacts[{index}].ref", "This does not name an artifact of this run. Use an artifact id taken from a tool result."));
-                    }
-
-                    index++;
-                }
-            }
-        }
-
-        return ResultEnvelopeSchema.ToLines(errors);
     }
 
     /// <summary>Caps recorded text so node output stays small.</summary>
