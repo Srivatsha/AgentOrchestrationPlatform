@@ -1,0 +1,109 @@
+---
+name: build-agents-as-tools
+description: Queue step 17.1b (ADR 0007 section 5, owner answers 2026-11-28; mockup https://claude.ai/artifact/GRp3edKid9LxUSW9LmMZUK tabs 2 and 3) - a lead agent version pins published agent versions it may call; the Harness offers each as a tool built from the callee's typed contract; calls run through the one tool-calling path with the same caps, depth 3 hard maximum, cycles refused, limits shared with the caller (not reset); every call recorded in execution.RunAgentCalls and audited; the run page shows a sub-steps tree for every agent step. Two parts, built and tested one after the other - 17.1b-1 back end, 17.1b-2 screens.
+---
+<!-- File: SKILL.md. Build brief for queue step 17.1b, written 2026-12-03 against master d581f6e9 (Router step 17.1a merged as d7af89ff). Mockup approved 2026-12-03. Needs the owner's go-ahead on the pre-start summary before it starts. -->
+
+# Build: Agents as tools, and the run-page sub-steps tree (17.1b)
+
+## Read first
+- `docs/architecture/decisions/0007-guarded-agentic-orchestration.md`: sections 3 (Kind), 5 (agents as tools), 8 (RunAgentCalls), 9 (T5, T6), 11.1 (owner answers: **depth 3 is the hard maximum**).
+- Mockup https://claude.ai/artifact/GRp3edKid9LxUSW9LmMZUK: tab 2 (Agent Hub, "Another agent"), tab 3 (run page sub-steps tree and refusals).
+- The one tool-calling path:
+  - `src/AgentHarness/.../Interfaces/IToolBinding.cs` and `IToolInvoker.cs`;
+  - `src/AgentHarness/.../Dtos/HarnessAgentOptions.cs` (MaxIterations, MaxToolCallsPerResponse, MaxToolCallsPerRun, ResultSubmission);
+  - `src/AgentRunner/.../AgentInvoke/PinnedToolBinding.cs` (the allow-list and dispatcher; the only path from a model's tool call to anything).
+- Capabilities in runs (17b): how declared capability actions are offered next to pinned tools, and the project link gate. Agents become a third entry in the same offer.
+- Tool pins and limits: `agents.AgentVersionTools` (0033), `agents.AgentVersionCapabilities` (0082), `CatalogModels.cs` (MaxToolCallsPerResponse, MaxToolCallsPerNode), `CatalogPorts.cs` `ToolCallLimits` (tenant maximums).
+- Typed contracts (ADR 0002): input and output schemas on agent versions; `submit_result` with one repair.
+- `AgentInvokeNodeExecutor` and `AgentRouterNodeExecutor` (17.1a): how a pinned agent version is run inside an activity, with the project's credentials, assets and model key (build-agent-sharing rule).
+- Run page: the agent step's details today (tokens, cost, tool calls) from `execution.NodeExecutionLog`, and the Router "Took" box.
+- CLAUDE.md, `.claude/agent-working-rules.md`, and the audit rules in `docs/audit.md`.
+
+## What the owner wants
+1. **A lead agent can call other published agents, like tools.**
+   - In Agent Hub, a draft agent version adds "Another agent" to its tools. Only published versions of agents that have both an input and an output schema are offered. Pinning is by version, never "latest".
+   - The callee's contract becomes the tool's fields. The caller cannot edit them.
+2. **One calling path.** A delegated call goes through the same Harness tool path and the same Runner dispatcher as a tool. No second gate, no second dispatcher.
+3. **Limits (owner):**
+   - **Depth:** at most **3** levels below the workflow step. This is a hard maximum. A tenant setting may lower it (1 to 3), never raise it.
+   - **Cycles:** the chain of (agent id, version) is carried in the call. A call that repeats an entry already in the chain is refused with `DELEGATION_CYCLE`, before the callee runs.
+   - **Not reset:** a delegated call counts as one tool call of the caller. The callee's own model turns and tool calls spend from the **same per-step allowance** as the caller (one shared counter for the whole tree), and the callee can never be given more than is left. The tenant token budget in the LLM Gateway stays in force. See Decision 1 below.
+   - **Same caps:** the per-response and per-step caps and the tenant maximums apply to agent calls exactly as to tool calls.
+4. **Record and show everything.**
+   - `execution.RunAgentCalls`: one row per delegated call (and one for the step's top agent, so the tree has a root).
+   - The run page shows a **sub-steps tree** under every agent step, and under the Router step: model turns, tool and capability calls, called agents (name, version, depth, outcome, tokens, cost, duration) with their own nested steps, and refused calls with the rule ("Refused: DELEGATION_CYCLE", "Refused: depth limit 3", "Refused: not pinned").
+5. **Kind (ADR 0007 section 3).** Agent versions get a Kind. Only **Reasoning** exists now. Deterministic and External are listed but unavailable (17.2 and later).
+
+## Design (agreed shape; the builders confirm against the code)
+- **Where the callee runs.** Inside the caller's activity, as a nested Harness request through the dispatcher. The whole tree is one activity, so DTF records only its result. **No orchestration change and no orchestration version bump.** Replay never calls a model again. Prove this with a counted replay test, like the Router's.
+- **The callee runs with the run's project** (credentials, assets, model key, connection links), exactly as `agent.invoke` does. A callee never gets the caller's credentials or scopes that the project lacks.
+- **The tool offer.** The binding for a version = pinned tools + declared capabilities + pinned delegate agents. The tool name of a delegate is generated from the binding, not from the model. A model-supplied name that is not in the binding is refused as today.
+- **Callee input** is validated against the callee's input schema before it runs (`AGENT_INPUT_MISMATCH` refusal recorded, the caller sees a tool error). **Callee output** is its validated `submit_result`. It goes back to the caller as the tool result, shortened by the existing tool-result window.
+- **Timeouts.** A nested tree runs inside one activity, so the step's timeout covers the whole tree. A callee that times out returns a tool error to the caller; it does not fail the run by itself.
+- **Kind** comes from a seeded `ref.AgentKinds` table (code, label, available flag), not a C# or TypeScript list. The code keeps only the Reasoning runtime, plus a check that every Available row has a runtime (the `HasRuntime` pattern).
+- **Depth limit** is a tenant setting with a seeded default of 3. The hard maximum 3 is enforced in code and at save (a setting above 3 is refused).
+
+## Part 1 - 17.1b-1 back end (build, review, owner test, merge)
+**Migration** (next free number when you finish; the last is 0085):
+- `ref.AgentKinds` (seed Reasoning Available; Deterministic, External not available).
+- `agents.AgentVersions.Kind` (NOT NULL, default Reasoning, FK to the ref table). The published-immutable trigger also freezes it.
+- `agents.AgentVersionDelegates` (AgentVersionId, DelegateAgentVersionId; PK both). Refuse self-pins. Frozen with the version, like tool pins.
+- `execution.RunAgentCalls`: RunId, NodeId, CallId, ParentCallId (null for the root), TenantId, ProjectId, AgentId, AgentVersionId, Kind, Depth, Outcome (Succeeded, Failed, Refused, TimedOut), RefusalCode, InputTokens, OutputTokens, Cost, StartedAt, EndedAt. Indexed by run. Written through the Runner's existing SQL path, with the terminal-status guard pattern. Never store prompts, inputs, outputs or secrets in this table.
+- The tenant setting for the depth limit (in the existing tenant settings data).
+
+**Catalog (AgentCatalog):**
+- Save and publish rules for delegates: the callee version must be Published, not archived, in the same tenant and reachable by the caller's scope rules (build-agent-sharing), with both schemas. Self-pins are refused. A pin graph that already holds a cycle among published versions is refused at publish (`DELEGATION_CYCLE`). The run-time check stays the real guard.
+- Routes to list, add and remove a draft version's delegates, and to list "agents that can be called" for the picker. The routes return the callee's contract fields.
+- Second-person publish is unchanged. A published version's delegates are visible in its version view.
+
+**Runner and Harness:**
+- The delegate entries in the binding: depth, chain and shared-allowance checks, then the nested run. Refusals (`DELEGATION_CYCLE`, `DELEGATION_DEPTH`, `NOT_PINNED`, `AGENT_INPUT_MISMATCH`, `BUDGET_EXHAUSTED`) come back to the caller as tool errors and are recorded.
+- Write `RunAgentCalls` rows. Put the tree summary into the step's recorded output so the run page can show it (sizes capped).
+
+**Audit and telemetry:**
+- Audit event `agent.delegated` (granted and refused), with attributes caller agent and version, callee agent and version, kind, depth, outcome and refusal code. New event type only; the audit table is unchanged.
+- Telemetry attributes `agentKind` and `delegationDepth` (names in `TelemetryAttributeNames`). No prompts, run ids or inputs in spans or labels.
+
+**Tests (OwnerTest, fixed test data, Test Main with `tst-` names):**
+- Unit: chain and cycle (A to B to A refused; A to B to C to D refused at depth 4; A calling B twice is allowed, since a repeat call is not a cycle); the shared allowance runs out across the tree; a self-pin is refused; a callee without schemas is refused; Kind ref rows have runtimes.
+- Integration with a scripted provider: lead calls callee, callee calls a tool, the result returns; refusals recorded; `RunAgentCalls` rows correct; audit written for granted and refused calls.
+- Real-DTF: a counted replay test (no model call on replay); a callee timeout gives the caller a tool error.
+- `PreChangeHistoryReplayTests` still pass. Graphs without delegates issue exactly the same commands.
+- **Suites at merge:** AgentCatalog, AgentHarness, WorkflowRegistry, Audit, the **full AgentRunner suite** (Runner change), and the Gateway node-type tests.
+- **Reviews:** Security (allow-list, cycles, depth, credentials stay the run project's, no secrets in records) and QA (replay, shared allowance, refusals). At most 2 revision cycles.
+
+## Part 2 - 17.1b-2 screens (after Part 1 is merged and the owner has tested it)
+- **Mockup first.** Tabs 2 and 3 of the mockup above are approved. Follow them.
+- **Agent Hub, agent version editor, "Capabilities and tools":** the Add chooser gets "Another agent". The picker lists only callable published versions, from the route. The pinned callee shows its fields read-only, a Kind badge, and "Counts toward the tool-call limit, at most 3 levels deep, shares the limit".
+- **Run page:** the sub-steps tree under every agent step and the Router step, as in tab 3. Nested agents expand, refusals in plain words, tokens and cost per node. Text is shown as plain text, shortened and cleaned (the Router's reason-cleaning rules).
+- Help pages: Agent Hub (calling other agents) and Runs (reading the sub-steps tree).
+- **Tests:** vitest for the chooser, the picker (route-driven, no fixed lists), the read-only fields, the tree (nesting, refusals, fallback wording), and `npm run build`. Console suite at merge. Review: QA (and Security only if the tree shows anything new from the server).
+
+## Out of scope
+- Deterministic and External kinds (17.2 and later): only the Kind column and ref rows now.
+- Autonomy zones, zone budgets, ask-a-person and the live delegation view with budget bars (step 17.3).
+- Delegates on the Router's own agent: the Router keeps "only `submit_result`" (17.1a rule, unchanged).
+- A per-run cost budget in currency: not built. Decision 1 explains the shared allowance used instead.
+
+## Decisions for the owner (asked in the pre-start summary)
+1. **What "budget inherited" means today.** No per-run money budget exists. The proposal is that the whole tree shares the step's allowance (model turns and tool calls), and the tenant token budget stays in force. A money budget comes with zones (17.3).
+2. **Delegates on a Router's agent:** not allowed (proposed). The Router stays one quick decision.
+3. **Split into two parts** (back end, then screens), each tested by you before the next. Proposed, per the small-chunk rule.
+
+## Rules
+- Follow CLAUDE.md:
+  - OwnerTest only; apply the migration with the migration tool and `--connection-string` to OwnerTest; never create or drop a database;
+  - header and doc comments with "Steps:"; NLog only;
+  - audit through `IAuditWriter`; no hard-coded growable lists (Kind is data);
+  - project access through `IProjectAccessPolicy`;
+  - no AI mention and no Co-Authored-By in commits; never push, never merge;
+  - no hand-written DML or DDL outside migrations.
+- If a tool call is refused, stop and report it.
+- **Isolation:**
+  - worktree `C:\wt\agtools`, branch `feat/agents-as-tools` (Part 2: `feat/agents-as-tools-ui`) from master;
+  - ports 75xx; test Console 5196;
+  - never 5000, 5173-5180, 5190-5195, 8443, 8800, 8844 or 66xx; 8843 only for the full AgentRunner suite, one run at a time.
+- **Memory is tight (16 GB):** one heavy build or test at a time; `MSBUILDDISABLENODEREUSE=1`, `-nodeReuse:false`, and `dotnet build-server shutdown` after each.
+- **Docs:** `docs/platform-status.md`, `docs/implementation-log.md` (marked NOT YET MERGED), and the help pages (Part 2).
+- Expected size: Part 1 about 1.5 to 2 builder-days; Part 2 about 1 builder-day.
