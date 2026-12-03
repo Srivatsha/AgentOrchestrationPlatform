@@ -9,7 +9,7 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
-## 2026-12-02: Access page (branch feat/access-page; chunk build-access-page; NOT YET MERGED)
+## 2026-12-02: Access page (branch feat/access-page; chunk build-access-page; MERGED 2026-12-02)
 - Console only. Configure > Users and Configure > Personas merged into one nav item, **Access** (`/access`), with tabs People, Roles and permissions, Approval rule (`?tab=people|roles|approvals`).
 - People tab is the user by role grid; email and a Status column show only with `personas.manage`. `UsersPage` removed; nothing it did is lost (assign and revoke are the grid cells; status is a column for Admins).
 - Old links redirect: `/users`, `/personas` (and its `tab=permissions|approvals`), `/help/personas`, `/help/users`.
