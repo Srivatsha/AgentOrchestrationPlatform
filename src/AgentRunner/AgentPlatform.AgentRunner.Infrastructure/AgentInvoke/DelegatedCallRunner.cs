@@ -22,7 +22,7 @@ using AgentPlatform.AgentCatalog.Application.Delegation;
 using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.AgentContracts;
 using AgentPlatform.AgentHarness.Application.Models;
-using AgentPlatform.AgentRunner.Application.AgentCalls;
+using AgentPlatform.AgentRunner.Infrastructure.AgentCalls;
 using AgentPlatform.Observability.Application.Telemetry;
 using Microsoft.Extensions.Logging;
 

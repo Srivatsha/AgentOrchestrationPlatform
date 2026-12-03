@@ -10,7 +10,7 @@ namespace AgentPlatform.AgentRunner.Tests.TestSupport;
 using System.Text.Json;
 using AgentPlatform.AgentCatalog.Application.Delegation;
 using AgentPlatform.AgentCatalog.Application.Models;
-using AgentPlatform.AgentRunner.Application.AgentCalls;
+using AgentPlatform.AgentRunner.Infrastructure.AgentCalls;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Models;
 using AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;

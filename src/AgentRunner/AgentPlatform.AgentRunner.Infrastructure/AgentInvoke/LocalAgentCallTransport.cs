@@ -13,7 +13,7 @@ using AgentPlatform.AgentCatalog.Application.Delegation;
 using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.AgentHarness.Application.Dtos;
 using AgentPlatform.AgentHarness.Application.Interfaces;
-using AgentPlatform.AgentRunner.Application.AgentCalls;
+using AgentPlatform.AgentRunner.Infrastructure.AgentCalls;
 using AgentPlatform.AgentRunner.Infrastructure.Options;
 using AgentPlatform.AgentContracts;
 using Microsoft.Extensions.DependencyInjection;

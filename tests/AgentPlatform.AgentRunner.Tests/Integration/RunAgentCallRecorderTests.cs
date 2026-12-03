@@ -9,7 +9,7 @@
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
 using AgentPlatform.AgentCatalog.Application.Delegation;
-using AgentPlatform.AgentRunner.Application.AgentCalls;
+using AgentPlatform.AgentRunner.Infrastructure.AgentCalls;
 using AgentPlatform.AgentRunner.Infrastructure.AgentInvoke;
 using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using AgentPlatform.AgentRunner.Tests.TestSupport;

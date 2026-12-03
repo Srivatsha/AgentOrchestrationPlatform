@@ -7,7 +7,7 @@
 
 namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 
-using AgentPlatform.AgentRunner.Application.AgentCalls;
+using AgentPlatform.AgentRunner.Infrastructure.AgentCalls;
 using AgentPlatform.Audit.Application;
 using AgentPlatform.Audit.Domain;
 using Microsoft.Extensions.Logging;

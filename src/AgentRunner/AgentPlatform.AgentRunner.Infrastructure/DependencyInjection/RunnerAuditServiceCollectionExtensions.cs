@@ -4,7 +4,7 @@
 
 namespace AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
 
-using AgentPlatform.AgentRunner.Application.AgentCalls;
+using AgentPlatform.AgentRunner.Infrastructure.AgentCalls;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using AgentPlatform.Audit.Domain;

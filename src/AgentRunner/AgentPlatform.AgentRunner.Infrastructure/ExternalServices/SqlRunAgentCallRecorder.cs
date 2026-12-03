@@ -5,7 +5,7 @@
 // It stores only ids, the kind, the depth, the state, an upper-case code, token counts, cost and times: never a prompt, an input, an output or a secret (the table has no column for one).
 // BEST EFFORT: a failed write (a missing run row in a test, a trigger refusal, a lost connection) is logged with the exception type and the SQL error number and is swallowed, so a failing record never fails the step.
 
-using AgentPlatform.AgentRunner.Application.AgentCalls;
+using AgentPlatform.AgentRunner.Infrastructure.AgentCalls;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 

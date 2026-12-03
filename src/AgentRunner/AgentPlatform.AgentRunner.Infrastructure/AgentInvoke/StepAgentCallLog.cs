@@ -12,7 +12,7 @@ using System.Diagnostics;
 using System.Text.Json.Nodes;
 using AgentPlatform.AgentCatalog.Application.Delegation;
 using AgentPlatform.AgentHarness.Application.Models;
-using AgentPlatform.AgentRunner.Application.AgentCalls;
+using AgentPlatform.AgentRunner.Infrastructure.AgentCalls;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Models;
 using AgentPlatform.Observability.Application.Telemetry;

@@ -5,7 +5,7 @@
 // a call to an agent whose kind has no adapter is refused at run time (AGENT_KIND_NOT_AVAILABLE), so nothing runs unchecked. The same check runs as a unit test against the real ref table.
 
 using AgentPlatform.AgentCatalog.Application.Delegation;
-using AgentPlatform.AgentRunner.Application.AgentCalls;
+using AgentPlatform.AgentRunner.Infrastructure.AgentCalls;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 

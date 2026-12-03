@@ -19,7 +19,7 @@ using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Enums;
 using AgentPlatform.AgentContracts;
 using AgentPlatform.AgentHarness.Application.Models;
-using AgentPlatform.AgentRunner.Application.AgentCalls;
+using AgentPlatform.AgentRunner.Infrastructure.AgentCalls;
 using AgentPlatform.AgentRunner.Infrastructure.AgentInvoke;
 using AgentPlatform.AgentRunner.Tests.TestSupport;
 using Microsoft.Extensions.Logging.Abstractions;

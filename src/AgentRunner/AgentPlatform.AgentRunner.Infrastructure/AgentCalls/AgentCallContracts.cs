@@ -6,13 +6,14 @@
 //   * DelegationPosition and DelegationStepScope: where in the tree a call is (the chain of (agent, version), the depth, the caller's call id) and what the whole tree of one step shares (the limits,
 //     the ONE allowance counter, the recorder, the audit port and the capped tree summary).
 //   * IRunAgentCallRecorder and IAgentDelegationAudit: the ports for the execution.RunAgentCalls rows and the agent.delegated audit event (Infrastructure implements them).
+// Lives in the Runner's Infrastructure project (not Application) because it names Agent Catalog and Harness Application types, and Runner Application references Domain only.
 // Nothing here holds a prompt, an input, an output, a credential or a secret: only ids, names, codes, counts and times.
 
 using System.Text.Json.Nodes;
 using AgentPlatform.AgentCatalog.Application.Delegation;
 using AgentPlatform.AgentHarness.Application.Models;
 
-namespace AgentPlatform.AgentRunner.Application.AgentCalls;
+namespace AgentPlatform.AgentRunner.Infrastructure.AgentCalls;
 
 /// <summary>One entry of the delegation chain: an agent and the exact version that is running.</summary>
 /// <param name="AgentId">The agent.</param>

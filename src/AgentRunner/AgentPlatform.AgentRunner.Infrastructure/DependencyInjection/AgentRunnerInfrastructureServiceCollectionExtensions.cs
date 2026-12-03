@@ -289,20 +289,20 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Delegation.IAgentDelegateCatalog, AgentPlatform.AgentCatalog.Application.Services.AgentDelegateCatalog>();
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Delegation.IAgentKindReader>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlAgentKindReader(connectionString));
         services.Configure<AgentPlatform.AgentRunner.Infrastructure.Options.AgentDelegationOptions>(configuration.GetSection(AgentPlatform.AgentRunner.Infrastructure.Options.AgentDelegationOptions.SectionName));
-        services.AddSingleton<AgentPlatform.AgentRunner.Application.AgentCalls.IRunAgentCallRecorder>(sp => new SqlRunAgentCallRecorder(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlRunAgentCallRecorder>>()));
-        services.TryAddSingleton<AgentPlatform.AgentRunner.Application.AgentCalls.IAgentDelegationAudit, UnavailableAgentDelegationAudit>();
-        services.AddSingleton<AgentPlatform.AgentRunner.Application.AgentCalls.IAgentCallTransport, AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.LocalAgentCallTransport>();
-        services.AddSingleton<AgentPlatform.AgentRunner.Application.AgentCalls.AgentCallTransportRegistry>();
+        services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentCalls.IRunAgentCallRecorder>(sp => new SqlRunAgentCallRecorder(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlRunAgentCallRecorder>>()));
+        services.TryAddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentCalls.IAgentDelegationAudit, UnavailableAgentDelegationAudit>();
+        services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentCalls.IAgentCallTransport, AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.LocalAgentCallTransport>();
+        services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentCalls.AgentCallTransportRegistry>();
         services.AddSingleton(sp => new AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.AgentRunBuilder(
             sp.GetRequiredService<IConnectorRegistry>(), sp.GetRequiredService<AgentPlatform.AgentRuntime.Application.Interfaces.ISessionProvider>(),
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.AgentRunBuilder>>(),
             sp.GetService<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.DefinitionToolRuntime>(), sp.GetService<AgentPlatform.Artifacts.Application.Interfaces.IArtifactContentReader>(),
             sp.GetService<IRunAttributionReader>(), sp.GetService<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.ReadDocumentRuntime>(), sp.GetService<AgentPlatform.AgentContracts.IJsonSchemaValidator>(),
             sp.GetService<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.CapabilityActionPlanner>(), sp.GetService<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.CapabilityActionRuntime>(),
-            sp.GetRequiredService<AgentPlatform.AgentRunner.Application.AgentCalls.AgentCallTransportRegistry>()));
+            sp.GetRequiredService<AgentPlatform.AgentRunner.Infrastructure.AgentCalls.AgentCallTransportRegistry>()));
         services.AddSingleton(sp => new AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.AgentDelegationServices(
-            sp.GetRequiredService<AgentPlatform.AgentRunner.Application.AgentCalls.IRunAgentCallRecorder>(),
-            sp.GetRequiredService<AgentPlatform.AgentRunner.Application.AgentCalls.IAgentDelegationAudit>()));
+            sp.GetRequiredService<AgentPlatform.AgentRunner.Infrastructure.AgentCalls.IRunAgentCallRecorder>(),
+            sp.GetRequiredService<AgentPlatform.AgentRunner.Infrastructure.AgentCalls.IAgentDelegationAudit>()));
         // build-capabilities-17b: capability actions. The capability list is read from ref.CapabilityCodes and ref.CapabilityOperations (cached 60 s), the argument shapes from the operations catalog;
         // the planner decides what the model is offered, the runtime serves each call through the same project link gate and engine rules as tools. Reference data and ids only; no secret.
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Models.ICapabilityCatalogReader>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlCapabilityCatalogReader(connectionString));
