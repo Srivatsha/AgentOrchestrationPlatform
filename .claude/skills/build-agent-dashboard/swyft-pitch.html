@@ -231,8 +231,13 @@ footer{padding-block:40px 56px;border-top:1px solid var(--line);color:var(--mute
         <li><div>Agent Hub <span>versioned agents with typed contracts, six ready-made agents, tools</span></div></li>
         <li><div>Connections <span>REST APIs, SQL Server (read-only), web portals in a browser, mailboxes and email intake</span></div></li>
         <li><div>Reading PDF invoices <span>text and tables from documents</span></div></li>
-        <li><div>Approvals <span>inbox with run context, SLA escalation</span></div></li>
-        <li><div>Queues <span>one run per item, parallel limits, retries, crash recovery</span></div></li>
+        <li><div>Approvals <span>inbox with run context, SLA escalation; one other person approves, or the tenant allows self-approval</span></div></li>
+        <li><div>Router step <span>an agent picks one of the lines the author drew, says why, and falls back safely if the model fails</span></div></li>
+        <li><div>Calculate step <span>exact arithmetic, totals and comparisons with no model involved</span></div></li>
+        <li><div>Agent capabilities <span>agents use the browser and read-only SQL only on connections approved for their project</span></div></li>
+        <li><div>Queues <span>one run per item, parallel limits, retries, crash recovery; add items and send email from a workflow</span></div></li>
+        <li><div>Spreadsheets <span>read CSV and Excel files into a workflow</span></div></li>
+        <li><div>Clear run outcomes <span>a failed step fails the run unless the author handles it</span></div></li>
         <li><div>Release <span>versions, environments, promotion with readiness checks</span></div></li>
         <li><div>Project links to connections <span>each project uses its own login from the vault, approved by a second person per link</span></div></li>
         <li><div>Read-only database queries <span>write a query, test it on sample rows, approved by a second person; logins that can change data are refused</span></div></li>
@@ -240,9 +245,8 @@ footer{padding-block:40px 56px;border-top:1px solid var(--line);color:var(--mute
         <li><div>Models and cost <span>Anthropic and OpenAI on each project's own keys; usage per project and person</span></div></li>
       </ul></div>
       <div class="col next"><h3>Coming next</h3><ul>
-        <li><div>Spreadsheets <span>read CSV and Excel files into a workflow</span></div></li>
-        <li><div>Queue and email steps <span>add items to a queue from a workflow; send email</span></div></li>
-        <li><div>Clear run failure status <span>a failed step fails the run unless the author handles it</span></div></li>
+        <li><div>Agents that consult agents <span>a lead agent asks published specialists for answers, at most three levels deep, every call shown on the run</span></div></li>
+        <li><div>Bring your own agent <span>call your team's coded agents over the open A2A standard, under the same controls</span></div></li>
         <li><div>The AP invoice process end to end <span>on the demo lab, with metrics</span></div></li>
         <li><div>Reassigning approvals <span>hand a task to a colleague when away</span></div></li>
         <li><div>Single sign-on <span>OpenID Connect, Keycloak first</span></div></li>

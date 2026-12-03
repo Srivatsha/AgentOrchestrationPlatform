@@ -138,13 +138,13 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-30T21:17:50.252Z",
+    "snapshotAt": "2026-12-03T17:40:20.675Z",
     "rosterLastUpdated": "2026-11-28T23:04:06.442Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
       ".claude/skills/master-build-orchestrator/SKILL.md",
-      "all 109 chunk .claude/skills/build-*/SKILL.md files"
+      "all 116 chunk .claude/skills/build-*/SKILL.md files"
     ]
   },
   "agentTypes": [
@@ -2947,6 +2947,101 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-28T16:00:00.000Z"
+    },
+    {
+      "name": "Backend Architect (scale baseline)",
+      "type": "architect",
+      "chunk": "build-scale-baseline",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-30T23:13:10.762Z"
+    },
+    {
+      "name": "Backend Dev (scale baseline)",
+      "type": "middleware-api-agent",
+      "chunk": "build-scale-baseline",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-30T23:13:10.762Z"
+    },
+    {
+      "name": "Observability Dev (scale baseline)",
+      "type": "observability-monitoring-agent",
+      "chunk": "build-scale-baseline",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-30T23:13:10.762Z"
+    },
+    {
+      "name": "Security Architect (simple approvals)",
+      "type": "architect",
+      "chunk": "build-simple-approvals",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-12-02T21:27:00.000Z"
+    },
+    {
+      "name": "Backend Dev (simple approvals)",
+      "type": "middleware-api-agent",
+      "chunk": "build-simple-approvals",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-12-02T21:27:00.000Z"
+    },
+    {
+      "name": "UI Dev (simple approvals)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-simple-approvals",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-12-02T21:27:00.000Z"
+    },
+    {
+      "name": "Backend Dev (router step)",
+      "type": "middleware-api-agent",
+      "chunk": "build-router-step",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-12-03T04:05:00.000Z"
+    },
+    {
+      "name": "UI Dev (router step)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-router-step",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-12-03T05:00:00.000Z"
+    },
+    {
+      "name": "Backend Architect (router step)",
+      "type": "architect",
+      "chunk": "build-router-step",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-12-03T04:02:00.000Z"
+    },
+    {
+      "name": "Backend Architect (agents as tools)",
+      "type": "architect",
+      "chunk": "build-agents-as-tools",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-12-03T17:00:00.000Z"
+    },
+    {
+      "name": "Data Dev (agents as tools)",
+      "type": "data-engineer-agent",
+      "chunk": "build-agents-as-tools",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-12-03T17:10:00.000Z"
+    },
+    {
+      "name": "Backend Dev (agents as tools)",
+      "type": "middleware-api-agent",
+      "chunk": "build-agents-as-tools",
+      "status": "Not started",
+      "presence": "Offline"
     }
   ],
   "chunks": [
@@ -6192,6 +6287,478 @@
       "assignedAgent": null,
       "deliverables": [],
       "definitionOfDone": [],
+      "doNot": []
+    },
+    {
+      "id": "build-scale-baseline (part 1: async NLog, Runner concurrency, binding cache)",
+      "tier": "10",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved (Backend Architect, 2026-11-30: no dependencies, Calculate merged 21d20a9b, no scope collision; worktree C:/wt/perf, branch feat/scale-baseline)",
+      "postCompletion": "Approved with notes (Backend Architect, 2026-11-30; branch feat/scale-baseline at 391a3fcc, not merged; QA Approved, Security Approved with notes)",
+      "revisionCycles": 1,
+      "notes": "Items 4 and 5 deferred to part 2. Full AgentRunner suite on final head: 1563 passed, 3 failed, 1 skipped; two failures (ConnectionTestAndPurgeTests PurgeHostedService..., ConcurrentWorkers_ClaimEachRowOnce) fail identically on master 4de66c36; the third is a flaky DraftCredentialedTestTests case (a different one each run, same RunTestAsync null-row symptom, passes on rerun). Follow-ups: implementation-log revision-2 NLog entry; stale nlog.config header comments (say console); bare CreateLogger names outside AgentPlatform.* (key maintenance etc.); security file retention 400 days for Warn+ lines; nlog-internal.log has no size cap.  Builders: Backend Dev (Runner concurrency, binding cache), Observability Dev (NLog). Reviews: QA, Security (NLog drop policy).",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-scale-baseline part 1",
+      "tier": "10",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "MERGED to master 90c69873 2026-11-30 (owner approval)",
+      "postCompletion": "Async NLog, Runner concurrency settings, binding parse cache; QA Approved, Security Approved with notes; nlog.config headers fixed 2dd26e72",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-run-origin",
+      "tier": "10",
+      "description": "Tier 10 (owner, 2026-11-29/30; mockup approved) - show who or what started each run (Runs list \"Started by\" column and a type filter), and on run details where it ran (machine and a fixed Runner ID) and as which OS account, recorded at run start and at each resume after a wait.",
+      "dependsOn": "",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "MERGED to master 41d7edf9 2026-11-30 (owner approval)",
+      "postCompletion": "Started by column and filter, Ran on / Run as / Resumed on, fixed Runner ID, run host recording behind RecordsRunHost, migration 0081; full AgentRunner suite on the merged head 41d7edf9: 1577 passed, 1 failed, 2 skipped (40 min); the failure, ConnectorCredentialLabEndToEndTests.UpstreamServerError_StillRevokesTheLease_AndAuditsTheRevoke, took 48 s under load and passes on rerun (class 4/4), so flaky; the two master failures noted for scale (purge hosted service, ConcurrentWorkers_ClaimEachRowOnce) passed",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [],
+      "definitionOfDone": [],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17a",
+      "tier": "17",
+      "description": "Queue step 17a (owner go-ahead 2026-12-01; design brief agreed 2026-11-29) - agent versions declare capabilities (\"may use Browser on Vendor Portal\"), with a code registry, the agents.AgentVersionCapabilities table, save/publish validation, second-person publish for write operations, and a capability-types read route. No run-time exposure yet (17b) and no screens (17d).",
+      "dependsOn": "",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "In progress",
+      "revisionCycles": 0,
+      "notes": "Backend Architect, pre-start 2026-12-01: no dependencies. Brief checked against code: agents.AgentVersionTools and TR_AgentVersionTools_Guard (0033, errors 50341-50343) give the immutability and same-tenant pattern; AgentCatalogWriter.PublishVersionAsync already runs maker-checker (MakerCheckerRule) inside the store transaction, so the write/secure-text rule extends needsChecker there; browser operations are Builtin (0056). Builder note: Relational operation keys (describe, readTable, approvedQuery) may not be rows in connectors.ConnectorOperations, so verify real keys first and map the registry to them; report any mismatch instead of inventing rows. Branch feat/capabilities-17a, worktree C:\\wt\\cap.",
+      "assignedAgent": "Backend Architect (capabilities)",
+      "deliverables": [],
+      "definitionOfDone": [],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17a (post-completion)",
+      "tier": "17",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Approved (Backend Architect, 2026-12-02)",
+      "revisionCycles": 0,
+      "notes": "Branch feat/capabilities-17a head 752c139e, migrations 0082 and 0083 (applied to OwnerTest; re-check free at merge). Security Approved with notes; QA Approved with notes. AgentCatalog.Tests 1121/1124 (3 failures in RelationalJobTests/LinkLoginCheckServiceTests/DatabaseRoleSeparationTests; RelationalIntrospectionJobs CHECK conflicts, file untouched by branch, 1 fails on master too); Gateway agent routes 140/140; full AgentRunner 1574/1580 with 4 failures (BrowserOpenRunnerTests.EveryProbeCode, ConnectionTestAndPurgeTests x3 incl. known purge and ConcurrentWorkers) not on master-verified for the first two. Follow-ups: trigger NULL-author hardening, case-variant op-key test, 17b re-check secure-text asset at run time, browser write ops (set_text etc.) not in registry. NOT MERGED.",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17a",
+      "tier": "17",
+      "description": "Queue step 17a (owner go-ahead 2026-12-01; design brief agreed 2026-11-29) - agent versions declare capabilities (\"may use Browser on Vendor Portal\"), with a code registry, the agents.AgentVersionCapabilities table, save/publish validation, second-person publish for write operations, and a capability-types read route. No run-time exposure yet (17b) and no screens (17d).",
+      "dependsOn": "",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "MERGED to master 005c9714 2026-12-02 (owner approval)",
+      "postCompletion": "Capability declarations, capability list as data (0082, 0083, 0084 browser write operations). Check before merge: BrowserOpenRunnerTests and ConnectionTestAndPurgeTests run alone on master (2 known failures) and branch (1 known failure); the extra two full-suite failures were load-only. Apply 0082-0084 to AgentPlatformDev via the normal path.",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": "Backend Architect (capabilities)",
+      "deliverables": [],
+      "definitionOfDone": [],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17b",
+      "tier": "17",
+      "description": "Queue step 17b (owner go-ahead 2026-12-02 on the pre-start summary) - agents use their declared capabilities in real runs. The Harness offers only declared actions (no connection parameter), the Runner routes them to the Browser, Sql and Calculate engines behind the existing project link gate, secure text is re-checked at run time, audit events gain a capability field, and real end-to-end tests run. No screens (17d), no migration expected, no orchestration change.",
+      "dependsOn": "",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Owner go-ahead 2026-12-02 (pre-start summary)",
+      "postCompletion": "Brief .claude/skills/build-capabilities-17b/SKILL.md; worktree C:/wt/cap2, branch feat/capabilities-17b, ports 72xx.",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": "Backend Architect (capabilities run time)",
+      "deliverables": [],
+      "definitionOfDone": [],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17b (pre-start)",
+      "tier": "17",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved (Backend Architect, 2026-12-02: dependency build-capabilities-17a MERGED 005c9714; owner go-ahead on summary; no scope collision with other in-flight chunks; brief matches 17a code)",
+      "postCompletion": "In progress",
+      "revisionCycles": 0,
+      "notes": "Builder: Backend Dev (middleware-api-agent). Branch feat/capabilities-17b, worktree C:/wt/cap2, ports 72xx.",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17b (post-completion)",
+      "tier": "17",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Approved with notes (Backend Architect, 2026-12-02; revision cycles 1)",
+      "revisionCycles": 1,
+      "notes": "Branch feat/capabilities-17b head dfe1eedb (worktree C:/wt/cap2), no migration, no orchestration change. NOT MERGED. Security: Needs Revision on first review (no exploitable gap; evidence gaps + read_artifact precedence bug), all code findings fixed in cycle 1, not re-reviewed by a second Security pass. QA: Needs Revision on first review, fixed in cycle 1. Full AgentRunner suite on head: 1604 passed, 3 failed, 2 skipped (29m32s); failures ConnectionTestAndPurgeTests.PurgeHostedService_DeletesExpiredArtifacts_UnderASingleLease and ConcurrentWorkers_ClaimEachRowOnce (known, also fail on master) and DraftCredentialedTestTests.OtherHostRedirect_NotFollowed_SecondServerSawNothing(301) (load only: DraftCredentialedTestTests class alone 22/22 pass). Open: live Chromium proof CapabilityActionLiveTests written but not run (BROWSER_LAUNCH_FAILED, same as existing SecureTextLiveTests; needs scripts/install-browsers.ps1); no Sql live proof (no existing fixture runs without creating a database); disabled-op interpretation; N4 (capability actions use newest Published definition version at plan time); approved-query parameter names not shown to model. Skipped: NULL-author trigger hardening (needs migration), case-variant Click test.",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17b (post-completion addendum)",
+      "tier": "17",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Approved with notes (Backend Architect, 2026-12-02, after owner decisions)",
+      "revisionCycles": 1,
+      "notes": "Head 7e583aaf (feat/capabilities-17b, NOT MERGED). Owner scope addition: sql_query description lists approved-query parameter names and types (never SQL). Security second pass: Approved with notes (non-blocking: use \\z not $ in the identifier regexes, plant marker into the same capture in the Runner sweep test, drop circular self-check and empty h.Audit sink in the live test, fixed tenant for live audit rows, MaxListedParameters cap as data). Live Chromium: BrowserEngine CapabilityActionLiveTests, SecureTextLiveTests, CapabilityCallRuntimeTests 34/34 pass. AgentCatalog 1122/1124, the 2 failures (RelationalQueryTestSchemaTests.Trigger_RefusesAResultWhileTheJobIsPending, LinkLoginCheckServiceTests.Request_HourlyLimits_PerUserAndPerTenant) pass alone 38/38. Agent Harness 87/87. Console vitest 3962/3962. RelationalEngine: RuntimeEndToEndLiveTests.ConnectionTestResultHoldsCodesOnly fails on master too; LinkLoginCheckLiveTests failures vary run to run and also fail on master (flaky). Full AgentRunner on dfe1eedb: 1604/3 (see previous row); decision-5 change touched only the planner.",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17b",
+      "tier": "17",
+      "description": "Queue step 17b (owner go-ahead 2026-12-02 on the pre-start summary) - agents use their declared capabilities in real runs. The Harness offers only declared actions (no connection parameter), the Runner routes them to the Browser, Sql and Calculate engines behind the existing project link gate, secure text is re-checked at run time, audit events gain a capability field, and real end-to-end tests run. No screens (17d), no migration expected, no orchestration change.",
+      "dependsOn": "",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "MERGED to master 5a145761 2026-12-02 (owner approval)",
+      "postCompletion": "Capabilities used at run time; no migration. Owner decisions 1-7 (2026-12-02) applied: Chromium 1255 copied offline into the worktree; Sql live proof via owner Swyft Demo run; disabled operation stops published versions too; newest published definition; approved-query parameter names and types; existing link wording; Security second pass Approved with notes. Follow-ups: \\z in four identifier regexes, marker-sweep and live-test tidy, 20-parameter cap into data, NULL author/publisher trigger hardening (migration), case-variant Click test.",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": "Backend Architect (capabilities run time)",
+      "deliverables": [],
+      "definitionOfDone": [],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17d",
+      "tier": "17",
+      "description": "Queue step 17d (owner go-ahead 2026-12-02 on the pre-start summary; mockup approved 2026-12-02) - the capability screens. Agent Hub \"Capabilities and tools\" tab with an Add a capability dialog and a draft-only \"Replace with a capability\" helper for older per-connection tools; Workflow Studio agent step \"Can use\" list with a missing-link warning and a matching validate warning; help pages. Console only, every list from the server.",
+      "dependsOn": "",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Owner go-ahead 2026-12-02 (pre-start summary)",
+      "postCompletion": "Brief .claude/skills/build-capabilities-17d/SKILL.md; worktree C:/wt/capui, branch feat/capabilities-17d, Console port 5191.",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": "Frontend Architect (capabilities screens)",
+      "deliverables": [],
+      "definitionOfDone": [],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17d (pre-start)",
+      "tier": "17",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved (Frontend Architect (capabilities screens), 2026-12-02: dependencies 17a MERGED 005c9714 and 17b MERGED 5a145761; owner go-ahead on summary; no scope collision, no other chunk in flight on agent-hub or studio capability files; link status readable from existing routes GET /api/v1/projects/{id}/connection-links, so no back-end change expected)",
+      "postCompletion": "In progress",
+      "revisionCycles": 0,
+      "notes": "Builder: UI Dev (ui-ux-ax-agent). Branch feat/capabilities-17d, worktree C:/wt/capui, Console port 5191 if needed.",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17d (post-completion)",
+      "tier": "17",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Approved with notes (Frontend Architect (capabilities screens), 2026-12-02; revision cycles 0)",
+      "revisionCycles": 0,
+      "notes": "Branch feat/capabilities-17d head d7c2a6e1 (worktree C:/wt/capui), Console only, no back-end change, no migration. NOT MERGED. QA: Approved, no blocking findings. Security review not required (no route added). New suites 73/73. Notes: SECURE_TEXT_OPERATION_KEY type_into is a Console constant (suggest a server flag); brief \"could not be read\" hint while connections load; missing tests for refused save after Replace and a WorkflowStudioPage-level shared-source check; useAgentVersionPins memo keyed on graph. Known pre-existing flake: AgentHubPage.test.tsx creates an agent and opens it in the editor (fails 3 of 8 on clean tree).",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17d (revision 1)",
+      "tier": "17",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Owner found two agent tabs (Tools and Capabilities and tools); revision 1 made ONE Tools tab with one list (connections and single tools), one Add chooser (a connection or a REST API tool), normalizeTabId maps capabilities to tools; QA findings (hard-coded type list in hint, archived-tool test, raw id label, tab mapping) fixed; owner-approved reword: Add a connection, Edit connection, Replace with a connection, field label Type. Head c507ac57.",
+      "revisionCycles": 1,
+      "notes": "Console suite flaky under load on three full runs (2 agent-hub tests, missing files); both files pass alone 31/31; build passes.",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-capabilities-17d (merge)",
+      "tier": "17",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Merged",
+      "postCompletion": "Owner \"merge now\" 2026-12-02; merged 577270f2 (branch head c507ac57).",
+      "revisionCycles": 1,
+      "notes": "Follow-ups: Console suite flakes under load; coming-soon card should say why (engine not installed on the Runner); ?tab=capabilities URL mapping not parsed on agent page; earlier 17d notes (type_into constant to a ref column, connections-loading hint, two tests, memo nit, empty picker without permission).",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-simple-approvals",
+      "tier": "18",
+      "description": "Owner go-ahead 2026-12-02 (\"just 1 person approval\", answer \"Both\") - one approval per item by any one other person (connections, project links, tools, agents, promotion), the extra third-person rules removed (tool author blocked from agents, draft contributors blocked), a connection's first project link approved in the same step, and a tenant setting \"Require a second person\" (default on) that an admin can turn off to allow audited self-approval.",
+      "dependsOn": "",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "In progress",
+      "revisionCycles": 0,
+      "notes": "Security Architect pre-start 2026-12-02: no Depends list in brief; nothing in flight; 17d merged. Note: build-tenant-settings is still Not started, so the existing tenant settings component does not exist as one place (settings are per-area tables, e.g. agents.TenantAgentSettings); builders add a small approvals-settings table on that pattern and report where the Console toggle lives. Worktree C:/wt/appr, branch feat/simple-approvals from master 3b838ece. Specialists: Backend Dev (simple approvals), UI Dev (simple approvals). Reviews: security-agent (mandatory), qa-test-engineer-agent.",
+      "assignedAgent": null,
+      "deliverables": [],
+      "definitionOfDone": [],
+      "doNot": []
+    },
+    {
+      "id": "build-simple-approvals (post-completion)",
+      "tier": "18",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Security Architect 2026-12-02: branch feat/simple-approvals head 79dd75c3 (9f138e48 back end, 5a8a7546 Console, ed6018d1 revision 1, 79dd75c3 revision 2 test-only). Migration 0085_Tenancy_SimpleApprovals.sql (applied to AgentPlatformOwnerTest only). Security (security-agent): revision 1 for settings-change audit Required (fixed). QA: Needs Revision for six test gaps (fixed). Suites on the branch: AgentRunner 1609 passed 0 failed 2 skipped; AgentCatalog 1146/0; WorkflowRegistry 351/0; PlatformApi 135/0; WebApiGateway 1606 passed 1 failed (fail-closed sweep missing the new PUT route; fixed in rev 2, class re-run 26/26); Console 4066/4066 and npm run build OK. NOT MERGED; owner approval needed.",
+      "revisionCycles": 2,
+      "notes": "Follow-ups: audit Required for self-approved publishes (S2); composite tenant constraint on ConnectionSubmissionLinks (needs migration); drop registry.TenantPromotionPolicy later; AgentEditor self-approved note test; wizard link step cannot add a new login; promotion Console page shows no self-approved note; GET approval-settings readable by agents.view (accepted).",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-simple-approvals (merge)",
+      "tier": "17",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Merged",
+      "postCompletion": "Owner \"merge\" 2026-12-02; merged 7de9d8ae (branch head 79dd75c3), migration 0085.",
+      "revisionCycles": 2,
+      "notes": "Full WebApiGateway rerun after revision 2 running post-merge. Follow-ups: required audit for self-approved publishes and promotion; tenant constraint on connectors.ConnectionSubmissionLinks; drop registry.TenantPromotionPolicy; AgentEditor self-approved note test; wizard link step cannot add a login; promotion page self-approved note.",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-access-page (pre-start)",
+      "tier": "17",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Owner go-ahead 2026-12-02",
+      "postCompletion": "Brief .claude/skills/build-access-page/SKILL.md; worktree C:/wt/access, branch feat/access-page, Console port 5193.",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-access-page (merge)",
+      "tier": "17",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Merged",
+      "postCompletion": "Owner asked for change-and-merge 2026-12-02; merged 1a2f761a (branch head 1ea371a9). Console suite 4078/4079 (internalOperations flake passes alone 6/6), build OK. QA review skipped at owner's request for speed.",
+      "revisionCycles": 0,
+      "notes": "Follow-ups: People grid loads the full user list (Users page had server paging) - wire listUsersPage; server messages still say \"persona\"; PersonaGrantDialog file kept only for describePersonaError.",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-router-step (pre-start)",
+      "tier": "17.1a",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Backend Architect 2026-12-02: no listed dependencies; all prerequisites (agent step, Decision step, canvas connectors, run step details, simple approvals, access page) merged on master; nothing else in flight. Brief .claude/skills/build-router-step/SKILL.md matches ADR 0007 section 6 and 11.1. Worktree C:/wt/router, branch feat/router-step from master b0243285. Specialists: Backend Dev (middleware-api-agent), UI Dev (ui-ux-ax-agent). Reviews: qa-test-engineer-agent, security-agent.",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-simple-approvals (post-merge check)",
+      "tier": "17",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Note",
+      "postCompletion": "Full WebApiGateway suite on the merged code: 1605/1607 (55 min, under load with the side-port app and other builds); the 2 failures (CredentialLoginsHttpTests.Create_DerivesTargetTypes_RefusesRest_AndSuffixesCollisions, ConnectionWizardHttpTests.CredentialLine_ServerApproved_OnlyWhenTheScopeIsAlreadyApprovedForThisDestination) pass alone 2/2 - load flakes, logged with the test-stability follow-ups.",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-router-step (post-completion)",
+      "tier": "17.1a",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Backend Architect 2026-12-03: branch feat/router-step head 56486fe2 (4aa16fda back end, 8fec3960 Console, 7f2508a4 demo script, 56486fe2 revision 1). No migration. OrchestrationVersion stays 1.0 (graphs without a Router issue identical commands; PreChangeHistoryReplayTests pass). Security (security-agent): Approved with 2 Required (exception logging, Unicode format chars in reason), fixed in revision 1. QA (qa-test-engineer-agent): Needs Revision for 3 items (counted replay test, newline-safe name regex, real-DTF timeout fallback test), fixed in revision 1. Suites on the branch: AgentRunner 1660 passed 1 failed 1 skipped (RunFailureStatusDtfTests.CancelWhileAFailingStepIsInFlight_FinalAttemptFails_EndsCancelled, passes alone, load flake); AgentHarness 87/0; WorkflowRegistry 364 passed 3 failed (PromotionServiceIntegrationTests, identical 3 fail on master, shared-DB tenant setting); AgentCatalog 1144 passed 2 failed (SQL timeouts; ArchivedAgent_LeavesListButKeepsPublishedVersionsReadable also fails on master, ArchiveIsAnIdempotentKillSwitch timeout); Console 4112/4112 on rerun (first run had 1 load flake) and npm run build OK. NOT MERGED; owner approval needed.",
+      "revisionCycles": 1,
+      "notes": "Follow-ups: line names cannot hold spaces (demo uses Price-mismatch, Missing-PO, Ready-to-pay; owner decision to allow spaces); Router-only cycle bounded by MaxNodesPerRun not MaxGraphIterations; same exception-log pattern in AgentInvokeNodeExecutor; Simulate and AI chat editor do not know Router; Studio cannot see pinned-agent tools/archive; TimeoutSeconds default 0 = none; CLAUDE.md migration note; demo test rows tst-router-demo* left in Test Main.",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
+      "id": "build-agents-as-tools 17.1b-1 (pre-start)",
+      "tier": "17.1b",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Backend Architect 2026-12-03: owner go-ahead (\"yes start the backend\"); dependency build-router-step MERGED d7af89ff; no scope collision (nothing else in flight on AgentCatalog, AgentRunner or Harness). Brief matches code: IToolBinding/PinnedToolBinding allow-list is the one path; TenantAgentSettingsService is the tenant-settings home for the depth limit. Part 1 only (back end); no Console. Worktree C:/wt/agtools, branch feat/agents-as-tools from master 98a75b2c, ports 75xx, OwnerTest. Builders: Data Dev (migration), Backend Dev (Catalog, Runner, Harness). Reviews: security-agent, qa-test-engineer-agent.",
+      "revisionCycles": 0,
+      "notes": "",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
       "doNot": []
     }
   ]
