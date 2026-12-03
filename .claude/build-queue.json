@@ -211,7 +211,7 @@
         "(new) build-router-and-agent-tools"
       ],
       "note": "ADR 0007 Guarded agentic orchestration (branch docs/adr-0007, owner answers 2026-11-28; mockups https://claude.ai/artifact/4xLeKSw36snPjRmyPBrAcy). agent.router picks one drawn branch and records why; lead agents call published agents through the tool path; Kind column (Reasoning); delegation depth 3 hard maximum, budget inherited, cycles refused. ADR accepted 2026-11-28; walk this chunk through with the owner (design review) before it starts.",
-      "status": "17.1a build-router-step MERGED 2026-12-03 (owner testing); 17.1b agents as tools plus run-page sub-steps for every agent step (RunAgentCalls moved forward from 17.3) waits for owner testing; mockup https://claude.ai/artifact/GRp3edKid9LxUSW9LmMZUK"
+      "status": "17.1a build-router-step MERGED 2026-12-03 (owner testing); 17.1b agents as tools plus run-page sub-steps for every agent step (RunAgentCalls moved forward from 17.3) waits for owner testing; mockup https://claude.ai/artifact/GRp3edKid9LxUSW9LmMZUK. Owner 2026-12-03 option A (ADR 0007 A2): one A2A-shaped agent-call contract, Local adapter now, A2A adapter in 17.2, delegation read-only until 17.3; brief build-agents-as-tools (two parts) awaiting go-ahead"
     },
     {
       "step": 17.2,
