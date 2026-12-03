@@ -126,6 +126,9 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
     /// <summary>The tenant agent settings were changed.</summary>
     public const string AgentSettingsUpdated = "catalog.agent.settings-updated";
 
+    /// <summary>The tenant setting "Require a second person" was changed (build-simple-approvals; the attribute is the new value, a flag).</summary>
+    public const string ApprovalSettingsUpdated = "identity.approval-settings.updated";
+
     /// <summary>An agent was created from a template.</summary>
     public const string AgentTemplateUsed = "catalog.agent-template.used";
 
@@ -241,7 +244,9 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
         Def(AgentCreated, "catalog", Id("agentId")),
         // build-capabilities-17a: a save that declares capabilities records how many and whether any needs a second person to publish (a count and a flag only: never connection ids, operation keys or asset names).
         Def(AgentDraftSaved, "catalog", Id("agentId"), AuditAttributeSpec.Integer("capabilityCount", loggable: true), Flag("capabilitiesNeedChecker")),
-        Def(AgentPublished, "catalog", Id("agentVersionId")),
+        // build-simple-approvals: "selfApproved" is a flag, present (true) only on an approval or publish the maker gave to their own item because the tenant does not require a second person.
+        Def(AgentPublished, "catalog", Id("agentVersionId"), Flag("selfApproved")),
+        Def(ApprovalSettingsUpdated, "identity", Flag("requireSecondPerson")),
         Def(AgentArchived, "catalog", Id("agentId")),
         Def(AgentUpdated, "catalog", Id("agentId")),
         Def(AgentSettingsUpdated, "catalog"),
@@ -250,11 +255,11 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
         Def(ToolDraftSaved, "catalog", Id("toolId")),
         Def(ToolArchived, "catalog", Id("toolId")),
         Def(ToolUnarchived, "catalog", Id("toolId")),
-        Def(ToolPublished, "catalog", Id("toolVersionId")),
+        Def(ToolPublished, "catalog", Id("toolVersionId"), Flag("selfApproved")),
         Def(DefinitionCreated, "catalog", Id("definitionId")),
         Def(DefinitionDraftSaved, "catalog", Id("definitionId")),
         Def(DefinitionArchived, "catalog", Id("definitionId")),
-        Def(DefinitionVersionPublished, "catalog", Id("definitionVersionId")),
+        Def(DefinitionVersionPublished, "catalog", Id("definitionVersionId"), Flag("selfApproved")),
         Def(DefinitionVersionDeprecated, "catalog", Id("definitionVersionId")),
         Def(DefinitionVersionArchived, "catalog", Id("definitionVersionId")),
         Def(DefinitionImported, "catalog", Code("variant", 20), Id("definitionId")),
@@ -262,7 +267,7 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
         Def(ConnectionCreated, "catalog", Code("variant", 20), Id("connectionId")),
         Def(ConnectionUpdated, "catalog", Code("variant", 20), Id("connectionId")),
         Def(ConnectionDraftSaved, "catalog", Code("variant", 20), Id("connectionId"), Id("revisionId"), Id("definitionVersionId"), Code("action", 20), Code("key", 64), Code("keys", 2000), AuditAttributeSpec.Integer("keyCount", loggable: true), AuditAttributeSpec.Integer("itemCount", loggable: true)),
-        Def(ConnectionRevisionActivated, "catalog", Id("revisionId")),
+        Def(ConnectionRevisionActivated, "catalog", Id("revisionId"), Flag("selfApproved")),
         Def(ConnectionDraftDiscarded, "catalog", Id("connectionId")),
         Def(ConnectionArchived, "catalog", Id("connectionId")),
         Def(ChatSessionCreated, "workflows", Id("sessionId")),

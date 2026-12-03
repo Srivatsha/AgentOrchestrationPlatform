@@ -79,6 +79,9 @@ internal static class ConnectionWizardSupport
     /// <summary>The project link store used by the SE-P07 and SE-P16 submission view tests (build-project-connections); null means "not composed".</summary>
     public static AgentPlatform.AgentCatalog.Application.ProjectLinks.IProjectConnectionLinkStore? Links { get; set; }
 
+    /// <summary>The project link service used by the tests of the first link requested with a connection (build-simple-approvals); null means "not composed" and a submission that carries a link is refused.</summary>
+    public static AgentPlatform.AgentCatalog.Application.ProjectLinks.IProjectConnectionLinkService? LinkService { get; set; }
+
     /// <summary>Builds the real services for a caller.</summary>
     /// <param name="tenantId">Tenant.</param>
     /// <param name="userId">User.</param>
@@ -100,14 +103,16 @@ internal static class ConnectionWizardSupport
         var engines = new SqlRegisteredEngineSource(ConnectionString);
         var validator = new ConnectorManifestValidator();
         var types = new ConnectionTypeCatalog(new IConnectionTypeRegistration[] { new RestConnectionTypeRegistration() });
-        var definitions = new ConnectorDefinitionService(definitionStore, engines, validator, new ConnectorImporter(), guard, NullLogger<ConnectorDefinitionService>.Instance);
+        // build-simple-approvals: the real approval policy over the test database's tenant setting (seeded ON).
+        var approvals = CatalogTestSupport.ApprovalPolicyFor();
+        var definitions = new ConnectorDefinitionService(definitionStore, engines, validator, new ConnectorImporter(), guard, NullLogger<ConnectorDefinitionService>.Instance, null, approvals);
         var testAudit = new RecordingTestAudit();
-        var connections = new ConnectionService(connectionStore, Policy, guard, NullLogger<ConnectionService>.Instance, testAudit, HostPolicy, audit, Markers);
+        var connections = new ConnectionService(connectionStore, Policy, guard, NullLogger<ConnectionService>.Instance, testAudit, HostPolicy, audit, Markers, approvals);
         var toolActor = ActAs(tenantId, userId, codeList);
         return new WizardActor(
             tenantId, userId,
             new ConnectionWizardService(new SqlConnectionWizardStore(ConnectionString), connectionStore, engines, validator, types, Policy, guard, NullLogger<ConnectionWizardService>.Instance),
-            new ConnectionApprovalService(new SqlConnectionApprovalStore(ConnectionString), connectionStore, engines, validator, Policy, guard, NullLogger<ConnectionApprovalService>.Instance, audit, HostPolicy, null, Markers, Links),
+            new ConnectionApprovalService(new SqlConnectionApprovalStore(ConnectionString), connectionStore, engines, validator, Policy, guard, NullLogger<ConnectionApprovalService>.Instance, audit, HostPolicy, null, Markers, Links, LinkService, approvals),
             new SpecImportService(new SqlSpecImportStore(ConnectionString), connectionStore, definitions, Policy, guard, NullLogger<SpecImportService>.Instance, audit),
             connections, definitions,
             new ConnectionDraftToolService(connectionStore, definitionStore, toolActor.Tools, guard, NullLogger<ConnectionDraftToolService>.Instance, audit),

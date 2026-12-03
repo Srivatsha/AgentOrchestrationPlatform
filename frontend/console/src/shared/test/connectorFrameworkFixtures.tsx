@@ -231,10 +231,11 @@ type IConnectorArtifactMock = IArtifactClient & { [K in keyof IArtifactClient]: 
  * @param options Permission codes, initial URL and client overrides (the three framework clients default to fakes).
  * @returns The render result.
  */
-export function renderFramework(ui: ReactElement, options: { codes?: readonly string[]; url?: string; clients?: Partial<Clients> } = {}) {
+export function renderFramework(ui: ReactElement, options: { codes?: readonly string[]; url?: string; clients?: Partial<Clients>; userId?: string } = {}) {
   return renderHub(ui, {
     codes: options.codes,
     url: options.url,
+    userId: options.userId,
     clients: { connectorDefinitionsClient: fakeDefinitionsClient(), connectionsClient: fakeConnectionsClient(), artifactClient: fakeArtifactClient(), connectionWizardClient: wizardFake(), connectionDataClient: fakeDataClient(), credentialScopesClient: scopesFake(), credentialLoginsClient: loginsFake(), ...options.clients },
   });
 }

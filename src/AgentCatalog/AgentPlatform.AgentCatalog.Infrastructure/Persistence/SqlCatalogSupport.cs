@@ -91,8 +91,7 @@ internal static class SqlCatalogSupport
     public static Exception? Translate(SqlException ex) => ex.Number switch
     {
         50324 => new AgentCatalogMakerCheckerException(),
-        50327 => new AgentCatalogMakerCheckerException(
-            "You authored a pinned tool version that writes or needs a credential scope, so a different person must publish this agent version."),
+        // 50327 (the publisher authored a pinned tool) was removed by build-simple-approvals (migration 0085) with its trigger.
         50336 => new AgentCatalogMakerCheckerException(
             "The author of this tool version cannot publish it: it writes or needs a credential scope, so a different person must publish it."),
         50335 => new AgentCatalogConflictException("The tool's name or description changed during publish; review it and publish again."),

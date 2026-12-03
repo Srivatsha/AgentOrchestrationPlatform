@@ -1,5 +1,8 @@
 // File: EfPromotionPolicyProvider.cs
-// EF Core-backed IPromotionPolicyProvider, reading registry.TenantPromotionPolicy (this
+// EF Core-backed IPromotionPolicyProvider.
+// build-simple-approvals (2026-12-02): the tenant answer now comes from the ONE setting "Require a second person" (tenancy.TenantApprovalSettings, migration 0085); the old per-tenant
+// registry.TenantPromotionPolicy value was folded into it by that migration (if either the old value or the new default said "require", it requires) and is no longer read.
+// The rest of this header is the history of the original read, which used registry.TenantPromotionPolicy (this
 // component's own additive table - see IPromotionPolicyProvider.cs's file header for why it
 // exists). Queried with IgnoreQueryFilters(): this read happens on behalf of a specific
 // caller-supplied tenantId (the version author's/approver's tenant), not the ambient
@@ -55,28 +58,16 @@ public sealed class EfPromotionPolicyProvider : IPromotionPolicyProvider
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Look up the policy row for the given tenant, explicitly bypassing the ambient tenant
-    ///    filter - see this file's header for why.
-    ///    TENANT-ISOLATION-OVERRIDE: this method is looking up a specific, caller-supplied
-    ///    tenantId (never the current request's own tenant by coincidence), so filtering by the
-    ///    ambient ITenantContextAccessor.Current would be the wrong comparison, not a stronger one.
-    /// 2. If no row exists, default to true (require maker-checker) - the secure default per this
-    ///    component's own checklist ("Maker-checker enforced server-side, not just hidden in the
-    ///    UI"), so a tenant that has never configured this setting is not silently exempted.
+    /// 1. Read the tenant's "Require a second person" setting (see <see cref="IsSecondPersonRequiredAsync"/>): off means no separation anywhere, whatever an environment asks for.
+    /// 2. If the tenant has no row, the setting is on (require maker-checker) - the secure default, so a tenant that has never configured it is not silently exempted.
     /// 3. A tenant that requires separation still only gets it where the environment asks for it,
     ///    read from ref.EnvironmentCodes (0028_Ref_EnvironmentPromotionReview.sql) so the rule can
     ///    change without a deployment. An environment with no row is treated as requiring it.
     /// </remarks>
     public async Task<bool> IsMakerCheckerRequiredAsync(Guid tenantId, string environmentCode, CancellationToken cancellationToken = default)
     {
-        var tenantIdValue = new TenantId(tenantId);
-        var policy = await _db.TenantPromotionPolicies
-            // TENANT-ISOLATION-OVERRIDE: looks up the caller-supplied tenant, not the ambient one; see step 1 above.
-            .IgnoreQueryFilters()
-            .SingleOrDefaultAsync(p => p.TenantId == tenantIdValue, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (policy is { RequireMakerChecker: false })
+        // build-simple-approvals: the tenant answer is the ONE setting "Require a second person" (migration 0085 folded the old per-tenant promotion value into it).
+        if (!await IsSecondPersonRequiredAsync(tenantId, cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
@@ -87,5 +78,20 @@ public sealed class EfPromotionPolicyProvider : IPromotionPolicyProvider
             .ConfigureAwait(false);
 
         return environment.Count == 0 || environment[0];
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the tenant's row of tenancy.TenantApprovalSettings by the caller-supplied tenant id (a parameterized query; the same explicit-tenant reasoning as the file header).
+    /// 2. No row means "required" (fail closed); a row with RequireSecondPerson = 0 is the only way to turn it off.
+    /// </remarks>
+    public async Task<bool> IsSecondPersonRequiredAsync(Guid tenantId, CancellationToken cancellationToken = default)
+    {
+        var rows = await _db.Database
+            .SqlQuery<bool>($"SELECT RequireSecondPerson AS Value FROM tenancy.TenantApprovalSettings WHERE TenantId = {tenantId}")
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return rows.Count == 0 || rows[0];
     }
 }

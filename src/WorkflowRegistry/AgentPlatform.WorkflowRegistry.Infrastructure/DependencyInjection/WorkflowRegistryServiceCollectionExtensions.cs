@@ -76,6 +76,8 @@ public static class WorkflowRegistryServiceCollectionExtensions
         services.AddScoped<IWorkflowProjectLookup, EfWorkflowProjectLookup>();
         services.AddScoped<IReleaseOverviewReader, EfReleaseOverviewReader>();
         services.AddScoped<IPromotionPolicyProvider, EfPromotionPolicyProvider>();
+        // build-simple-approvals: the per-request note a self-promotion marks (shared with the Agent Catalog's registration through TryAdd).
+        services.TryAddScoped<AgentPlatform.AgentCatalog.Domain.Rules.SelfApprovalNote>();
         services.AddScoped<IDomainEventPublisher, LoggingDomainEventPublisher>();
         services.AddScoped<IPromotionService, EfPromotionService>();
 

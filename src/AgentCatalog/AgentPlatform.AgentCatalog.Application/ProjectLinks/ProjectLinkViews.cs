@@ -269,6 +269,12 @@ public interface IProjectConnectionLinkService
     /// <summary>Requests a change of a link's login and/or data (a Pending revision; the approved one stays in force).</summary>
     Task<LinkRequestedView> ChangeAsync(Guid linkId, ChangeLinkCommand command, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// build-simple-approvals: validates the first project link a maker asks for while submitting a Draft connection (project admin through the one project-access policy, login and data scope by the same
+    /// rules as <see cref="RequestAsync"/>, against the Draft connection's facts) and returns the new link with its Pending first revision for the submission's transaction to insert. Writes nothing.
+    /// </summary>
+    Task<NewLinkRequest> PrepareDraftLinkAsync(Guid connectionId, DraftLinkContext draft, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.SubmissionLinkRequest request, CancellationToken cancellationToken);
+
     /// <summary>The approval view of a revision (connectors.publish).</summary>
     Task<LinkRevisionView> GetRevisionAsync(Guid revisionId, CancellationToken cancellationToken);
 

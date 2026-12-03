@@ -196,7 +196,7 @@ function DetailBody({ detail, onChanged, onFailure }: { detail: DefinitionDetail
     }
     const n = pending.version.versionNumber;
     if (pending.kind === 'publish') {
-      return { title: `Publish version ${n}`, label: 'Publish', tone: 'default' as const, body: `Version ${n} becomes immutable and tools can pin it. You publish exactly what is saved. Another person with publish rights must publish; if you authored this version the server refuses.` };
+      return { title: `Publish version ${n}`, label: 'Publish', tone: 'default' as const, body: `Version ${n} becomes immutable and tools can pin it. You publish exactly what is saved. Another person with publish rights must publish, unless your tenant does not require a second person.` };
     }
     if (pending.kind === 'deprecate') {
       return { title: `Deprecate version ${n}`, label: 'Deprecate', tone: 'danger' as const, body: `Tools that already pin version ${n} keep running; new tools cannot pin it.` };
@@ -313,7 +313,7 @@ function DetailBody({ detail, onChanged, onFailure }: { detail: DefinitionDetail
             </table>
           </div>
         )}
-        {draft && !access.canPublish && !definition.isArchived && <p className="text-xs text-ink-muted">Publishing needs permission to publish connectors, and the person who saved a version cannot publish it.</p>}
+        {draft && !access.canPublish && !definition.isArchived && <p className="text-xs text-ink-muted">Publishing needs permission to publish connectors.</p>}
         {viewId && <ManifestViewer versionId={viewId} />}
       </section>
 

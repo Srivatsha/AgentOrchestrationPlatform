@@ -36,14 +36,71 @@ public sealed class CatalogRulesTests
     public void ToolRequiresChecker_TrueForWriteOrCredentialScope(bool writes, string? scope, bool expected) =>
         Assert.Equal(expected, MakerCheckerRule.ToolRequiresChecker(writes, scope));
 
-    /// <summary>The author is refused only when a tool needs a checker.</summary>
+    /// <summary>build-simple-approvals: the maker is refused while the tenant requires a second person.</summary>
     [Fact]
-    public void IsViolation_OnlyWhenAuthorPublishesAndAToolNeedsAChecker()
+    public void ApprovalRule_MakerRefused_WhileTheSettingIsOn()
     {
-        var author = Guid.NewGuid();
-        Assert.True(MakerCheckerRule.IsViolation(author, author, true));
-        Assert.False(MakerCheckerRule.IsViolation(author, author, false));
-        Assert.False(MakerCheckerRule.IsViolation(Guid.NewGuid(), author, true));
+        var maker = Guid.NewGuid();
+        Assert.Equal(ApprovalVerdict.Refused, ApprovalRule.Evaluate(maker, maker, requireSecondPerson: true));
+        Assert.Equal(ApprovalVerdict.Refused, ApprovalRule.Evaluate(maker, new[] { Guid.NewGuid(), maker }, requireSecondPerson: true));
+    }
+
+    /// <summary>build-simple-approvals: the maker is allowed, and marked self-approved, while the setting is off.</summary>
+    [Fact]
+    public void ApprovalRule_MakerAllowedAsSelfApproved_WhileTheSettingIsOff()
+    {
+        var maker = Guid.NewGuid();
+        Assert.Equal(ApprovalVerdict.SelfApproved, ApprovalRule.Evaluate(maker, maker, requireSecondPerson: false));
+    }
+
+    /// <summary>build-simple-approvals: anyone who is not a maker is allowed whatever the setting says; a contributor who is not a maker is not excluded.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ApprovalRule_AnyOtherPersonIsAllowed(bool requireSecondPerson)
+    {
+        var maker = Guid.NewGuid();
+        Assert.Equal(ApprovalVerdict.Allowed, ApprovalRule.Evaluate(Guid.NewGuid(), maker, requireSecondPerson));
+        Assert.Equal(ApprovalVerdict.Allowed, ApprovalRule.Evaluate(Guid.NewGuid(), Array.Empty<Guid>(), requireSecondPerson));
+    }
+
+    /// <summary>build-simple-approvals: the policy marks the request note on a self-approval only (and a policy with no row requires a second person).</summary>
+    [Fact]
+    public async Task ApprovalPolicy_MarksTheNote_OnlyOnSelfApproval_AndNoRowMeansRequired()
+    {
+        var store = new FakeApprovalSettingsStore();
+        var note = new SelfApprovalNote();
+        var policy = new ApprovalPolicy(store, note, Microsoft.Extensions.Logging.Abstractions.NullLogger<ApprovalPolicy>.Instance);
+        var tenant = Guid.NewGuid();
+        var maker = Guid.NewGuid();
+
+        Assert.True(await policy.RequireSecondPersonAsync(tenant, CancellationToken.None));
+        Assert.Equal(ApprovalVerdict.Refused, policy.Judge(true, maker, new[] { maker }));
+        Assert.Equal(ApprovalVerdict.Allowed, policy.Judge(false, Guid.NewGuid(), new[] { maker }));
+        Assert.False(note.IsSelfApproved);
+
+        store.Rows[tenant] = new TenantApprovalSettings(false, DateTime.UtcNow, maker);
+        Assert.False(await policy.RequireSecondPersonAsync(tenant, CancellationToken.None));
+        Assert.Equal(ApprovalVerdict.SelfApproved, policy.Judge(false, maker, new[] { maker }));
+        Assert.True(note.IsSelfApproved);
+    }
+
+    /// <summary>An in-memory settings store for the policy test.</summary>
+    private sealed class FakeApprovalSettingsStore : IApprovalSettingsStore
+    {
+        /// <summary>Gets the rows by tenant.</summary>
+        public Dictionary<Guid, TenantApprovalSettings> Rows { get; } = new();
+
+        /// <inheritdoc />
+        public Task<TenantApprovalSettings?> FindAsync(Guid tenantId, CancellationToken cancellationToken) =>
+            Task.FromResult(Rows.TryGetValue(tenantId, out var row) ? row : null);
+
+        /// <inheritdoc />
+        public Task UpsertAsync(Guid tenantId, bool requireSecondPerson, Guid actorUserId, CancellationToken cancellationToken)
+        {
+            Rows[tenantId] = new TenantApprovalSettings(requireSecondPerson, DateTime.UtcNow, actorUserId);
+            return Task.CompletedTask;
+        }
     }
 
     /// <summary>Secret-looking keys are found at any depth, in arrays, and by value shape.</summary>

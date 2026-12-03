@@ -26,6 +26,7 @@ using AgentPlatform.Artifacts.Infrastructure;
 using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.MultiTenancy.Infrastructure.DependencyInjection;
 using AgentPlatform.Observability.OpenTelemetry;
+using AgentPlatform.PlatformApi;
 using AgentPlatform.PlatformApi.InProcess;
 using AgentPlatform.PlatformApi.Security.Authentication;
 using AgentPlatform.PlatformApi.Security.Authorization;
@@ -302,6 +303,9 @@ app.UseCors(BrowserClientsCorsPolicy);
 
 // build-platform-audit: before authentication, so the 401 and 403 answers of every later stage are seen and audited (coalesced, deferred).
 app.UseRequestAudit();
+
+// build-simple-approvals: marks the audit record of a request in which a maker approved their own item (the tenant does not require a second person); runs inside the request audit's wrapper.
+app.UseSelfApprovalAuditMarker();
 
 app.UseAuthentication();
 

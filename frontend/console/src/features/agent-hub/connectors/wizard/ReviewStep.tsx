@@ -11,8 +11,10 @@
  * Updated 2026-11-20 (build-console-polish): the summary sits on a card so it reads as one short list to check before submitting.
  * Updated 2026-11-20 (part 2b): a relational connection with nothing ticked (and no real item already saved) cannot be submitted; the step says
  * "Choose at least one table or view in Discover" with a button that goes to Discover.
+ * Updated 2026-12-02 (build-simple-approvals): an optional "Link to a project" section (`linkSection`) sits above the buttons; Submit waits while a ticked link is unfinished; the outcome says the link is approved in the same step.
  * Updated 2026-11-20 (part 2a): a one-sentence lead says what to do here and the "nothing chosen" hint is shorter. Steps, rows, buttons and every rule are unchanged.
  */
+import type { ReactNode } from 'react';
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
 import { Alert, Button } from '@/shared/ui';
 import { TypeIcon } from '@/shared/ui/typeIcons/typeIcons';
@@ -40,7 +42,16 @@ export function ReviewStep({
   onOpen,
   existingItems = false,
   onDiscover,
+  linkSection = null,
+  linkIncomplete = false,
+  linked = false,
 }: {
+  /** The optional "Link to a project" picks, drawn above the buttons (build-simple-approvals). */
+  linkSection?: ReactNode;
+  /** True while the picks of a ticked link are unfinished: Submit waits. */
+  linkIncomplete?: boolean;
+  /** True when the submit carried a project link (the outcome then says one approval covers both). */
+  linked?: boolean;
   /** True when the resumed draft's definition already holds a real table or view (not only the placeholder). */
   existingItems?: boolean;
   /** Goes back to the Discover step (offered with the "choose a table" message). */
@@ -99,6 +110,7 @@ export function ReviewStep({
           </>
         )}
       </dl>
+      {outcome !== 'submitted' && linkSection}
       {note && (
         <Alert tone="info" title={note.title}>
           {note.text}
@@ -106,7 +118,8 @@ export function ReviewStep({
       )}
       {outcome === 'submitted' ? (
         <Alert tone="success" title="Submitted for approval">
-          Another person with publish rights must approve this connection before it can be used. They will see exactly what you see here. Until then it stays a draft.
+          Another person with publish rights must approve this connection before it can be used (if your tenant does not require a second person, you can approve it yourself). They will see exactly what you see here. Until then it stays a draft.
+          {linked && <span className="mt-1 block">The project link you chose is approved in the same step.</span>}
           <span className="ml-2">
             <Button size="sm" onClick={onOpen}>
               Open connection
@@ -118,9 +131,14 @@ export function ReviewStep({
           <Button disabled={busy} onClick={onSave}>
             Save draft
           </Button>
-          <Button variant="primary" disabled={busy || needsItem} onClick={onSubmit}>
+          <Button variant="primary" disabled={busy || needsItem || linkIncomplete} onClick={onSubmit}>
             Submit for approval
           </Button>
+          {linkIncomplete && (
+            <span role="status" className="text-sm text-ink" data-testid="link-incomplete-message">
+              Finish choosing the project link, or untick it.
+            </span>
+          )}
           {needsItem && (
             <span role="alert" className="flex items-center gap-2 text-sm text-ink" data-testid="choose-item-message">
               {`${CHOOSE_ITEM_MESSAGE}.`}

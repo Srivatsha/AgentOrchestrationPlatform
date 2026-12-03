@@ -243,14 +243,41 @@ export interface CredentialLine {
 /** Whether the calling user can approve a submission now, and if not, why and who could (computed by the server for the caller). */
 export interface ApprovalGuidance {
   canApprove: boolean;
-  /** CAN_APPROVE, NOT_PENDING, NO_PUBLISH_PERMISSION, CONTRIBUTOR, AWAITING_DISCOVERY, CHANGED_SINCE_SUBMITTED or NO_ELIGIBLE_APPROVER. */
+  /** CAN_APPROVE, CAN_APPROVE_OWN (the caller is the maker and the tenant allows self-approval), NOT_PENDING, NO_PUBLISH_PERMISSION, MAKER (the caller prepared or submitted it), AWAITING_DISCOVERY, CHANGED_SINCE_SUBMITTED or NO_ELIGIBLE_APPROVER. */
   reasonCode: string;
+  /** True when approving would be a self-approval (the caller is the maker and the tenant does not require a second person). Absent from an older server. */
+  selfApproval?: boolean;
   /** A ready plain sentence to show beside a disabled Approve. */
   reason: string;
-  /** Display names of tenant users who hold connectors.publish and did not work on the draft. */
+  /** Display names of tenant users who hold connectors.publish and are not the maker. */
   eligibleApprovers: string[];
   /** True when nobody in the tenant can approve it. */
   noEligibleApprover: boolean;
+}
+
+/** The first project link a maker asked for together with the connection (build-simple-approvals). */
+export interface SubmissionLink {
+  linkId: string;
+  revisionId: string;
+  /** The project, or null when the caller may not know it. */
+  projectId: string | null;
+  projectName: string | null;
+  status: 'Pending' | 'Approved' | 'Withdrawn' | string;
+  /** The login's asset id, or null for a connection that uses no login. */
+  assetId: string | null;
+  targetType: string | null;
+  scopeName: string | null;
+  dataScope: 'All' | 'Selected' | string;
+  /** The picked item keys for a Selected scope; empty for All. */
+  operations: string[];
+}
+
+/** The optional project link sent with a submit (build-simple-approvals). */
+export interface SubmitLinkInput {
+  projectId: string;
+  credentialAssetId: string | null;
+  dataScope: 'all' | 'selected';
+  operations: string[];
 }
 
 /** The approver's view of one submission. */
@@ -266,7 +293,9 @@ export interface SubmissionView {
   readyForApproval?: boolean;
   /** Whether the caller can approve, and why not (starter agents 2). Absent from an older server: the panel falls back to its own rules. */
   approval?: ApprovalGuidance;
-  /** User ids of everyone who saved any part, plus the submitter. */
+  /** The project link submitted with the connection (build-simple-approvals), or null/absent when none: one Approve approves both. */
+  link?: SubmissionLink | null;
+  /** User ids of everyone who saved any part, plus the submitter (display only; they are no longer barred from approving). */
   contributors: string[];
   /** The submitter's display name ("Unknown user" when not a member of this tenant). */
   submitterName?: string;
@@ -356,13 +385,13 @@ export interface IConnectionWizardClient {
   importByUrl(input: { format: 'openapi' | 'postman'; url: string; connectionId?: string }): Promise<SpecImportJob>;
   /** Reads an import job. */
   getImportJob(jobId: string): Promise<SpecImportJob>;
-  /** Submits the Draft for the one approval. */
-  submit(connectionId: string): Promise<SubmissionRecord>;
+  /** Submits the Draft for the one approval, optionally with the connection's first project link (refusals carry a `code`: PROJECT_ADMIN_REQUIRED, LINK_TARGET_NOT_FOUND, LOGIN_REQUIRED, LOGIN_KIND_NOT_ACCEPTED, DATA_SCOPE_INVALID, OPERATION_UNKNOWN, LINK_RATE_LIMITED, LINK_UNAVAILABLE). */
+  submit(connectionId: string, link?: SubmitLinkInput): Promise<SubmissionRecord>;
   /** The newest submission's review view, or null when the connection never had one. */
   getLatestSubmission(connectionId: string): Promise<SubmissionView | null>;
   /** Reads one submission's review view. */
   getSubmission(submissionId: string): Promise<SubmissionView>;
-  /** Approves with If-Match (the view's `revisionRowVersion`) and the echoed hashes; the submitter and contributors are refused with code MAKER_CHECKER. */
+  /** Approves with If-Match (the view's `revisionRowVersion`) and the echoed hashes; the maker is refused with code MAKER_CHECKER unless the tenant does not require a second person. Approving also approves the tied link. */
   approve(submissionId: string, echo: { rowVersion: string; manifestSha256: string; revisionSha256: string }): Promise<void>;
   /** Withdraws a Pending submission. */
   withdraw(submissionId: string): Promise<void>;

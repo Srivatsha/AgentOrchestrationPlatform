@@ -24,6 +24,7 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
     private readonly CatalogCallerGuard _guard;
     private readonly CatalogValidation _validation;
     private readonly ILogger<ToolCatalogWriter> _logger;
+    private readonly IApprovalPolicy? _approvals;
 
     /// <summary>Creates the writer.</summary>
     /// <param name="store">The persistence port.</param>
@@ -31,13 +32,16 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="validation">Content rules.</param>
     /// <param name="logger">Records publishes.</param>
+    /// <param name="approvals">The one approval policy (build-simple-approvals); null keeps the strict rule: a second person is required.</param>
     public ToolCatalogWriter(
         IToolCatalogStore store,
         IProjectValidator projects,
         CatalogCallerGuard guard,
         CatalogValidation validation,
-        ILogger<ToolCatalogWriter> logger)
+        ILogger<ToolCatalogWriter> logger,
+        IApprovalPolicy? approvals = null)
     {
+        _approvals = approvals;
         _store = store;
         _projects = projects;
         _guard = guard;
@@ -111,6 +115,7 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ToolsPublish).ConfigureAwait(false);
         var expected = RowVersionToken.Parse(expectedRowVersion);
+        var requireSecondPerson = await _approvals.RequireSecondPersonOrStrictAsync(tenantId, cancellationToken).ConfigureAwait(false);
         try
         {
             await _store.PublishAsync(tenantId, toolVersionId, userId, expected, version =>
@@ -185,8 +190,9 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
                         $"The tool's name must match {ToolNameRule.Pattern} (letters, digits, underscore and hyphen, up to 64 characters) so every model provider accepts it. Rename the tool, then publish.");
                 }
 
-                if (MakerCheckerRule.IsToolPublishViolation(
-                        userId, version.AuthoredBy, version.SideEffect == ToolSideEffect.Write, version.CredentialScopeName))
+                // The one approval rule (build-simple-approvals): only a tool that writes or has a credential scope needs a second person, and then only the author is refused.
+                if (MakerCheckerRule.ToolRequiresChecker(version.SideEffect == ToolSideEffect.Write, version.CredentialScopeName)
+                    && _approvals.JudgeOrStrict(requireSecondPerson, userId, new[] { version.AuthoredBy }) == ApprovalVerdict.Refused)
                 {
                     throw new AgentCatalogMakerCheckerException(
                         "The author of this tool version cannot publish it: it writes or needs a credential scope, so a different person must publish it.");

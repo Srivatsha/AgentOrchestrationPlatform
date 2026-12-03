@@ -7,11 +7,15 @@
 // build-project-connections-b (slice B3b): the approval also locks the definition row (UPDLOCK, HOLDLOCK) after the connection, so the bundle it hands to the validation callback carries the manifests of
 // every ever-published version (SE-B10: PublishedAt IS NOT NULL) read under that lock; the bundle carries the newest write-rights result for the revision being activated (SE-B11); and
 // ReadViewFactsAsync reads the approver's extra facts (finished query tests, link counts, tools pinned to a removed key). Nothing here reads a query result, a value or a secret.
+// build-simple-approvals: the triggers now repeat only the "approver is not the submitter or author" rule, read against tenancy.TenantApprovalSettings (the contributor rule is gone). A submission
+// may carry the first project link of the connection (connectors.ConnectionSubmissionLinks): it is inserted with the submission, approved in the approval's own transaction, and withdrawn by a trigger
+// when the submission is withdrawn or superseded.
 
 using System.Security.Cryptography;
 using System.Text;
 using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
+using AgentPlatform.AgentCatalog.Application.ProjectLinks;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using Microsoft.Data.SqlClient;
 
@@ -67,7 +71,7 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
     /// </remarks>
     public Task<SubmissionRecord> InsertSubmissionAsync(
         Guid tenantId, Guid userId, Guid connectionId, Guid submissionId, Func<SubmissionBundle, bool> verify, Func<SubmissionBundle, SubmissionHashes> hash,
-        Guid? replaceSubmissionId, Func<SubmissionBundle, bool> mayReplace, CancellationToken cancellationToken) =>
+        Guid? replaceSubmissionId, Func<SubmissionBundle, bool> mayReplace, CancellationToken cancellationToken, NewLinkRequest? link = null) =>
         SqlConnectorSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
         {
             await LockConnectionAsync(connection, transaction, tenantId, connectionId, cancellationToken).ConfigureAwait(false);
@@ -126,8 +130,77 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
                 await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            if (link is not null)
+            {
+                // build-simple-approvals: the first project link and its Pending revision, in the same transaction, tied to this submission.
+                try
+                {
+                    await SqlProjectConnectionLinkStore.InsertLinkWithFirstRevisionAsync(connection, transaction, link with { ConnectionId = connectionId, TenantId = tenantId, UserId = userId }, cancellationToken).ConfigureAwait(false);
+                }
+                catch (SqlException ex) when (SqlProjectConnectionLinkStore.Translate(ex) is { } refusal)
+                {
+                    throw new AgentCatalogConflictException(refusal.Code, refusal.Message);
+                }
+
+                await using var tie = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    "INSERT INTO connectors.ConnectionSubmissionLinks (SubmissionId, TenantId, LinkId, RevisionId) VALUES (@S, @T, @L, @R);",
+                    ("@S", submissionId), ("@T", tenantId), ("@L", link.LinkId), ("@R", link.RevisionId));
+                await tie.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             return await ReadSubmissionAsync(connection, transaction, tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         }, cancellationToken);
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: join the tie row to the link, its revision, the project name and the revision's operation keys, all filtered by the caller's tenant; no tie row is null.</remarks>
+    public async Task<SubmissionLinkView?> FindSubmissionLinkAsync(Guid tenantId, Guid submissionId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        Guid linkId, revisionId;
+        Guid? projectId, assetId;
+        string? projectName, targetType, scopeName;
+        string status, dataScope;
+        await using (var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT l.LinkId, r.RevisionId, l.ProjectId, p.Name, r.[Status], r.CredentialAssetId, r.CredentialTargetType, r.CredentialScopeName, r.DataScope
+              FROM connectors.ConnectionSubmissionLinks sl
+              INNER JOIN connectors.ProjectConnectionLinkRevisions r ON r.RevisionId = sl.RevisionId AND r.TenantId = sl.TenantId
+              INNER JOIN connectors.ProjectConnectionLinks l ON l.LinkId = sl.LinkId AND l.TenantId = sl.TenantId
+              LEFT JOIN projects.Projects p ON p.ProjectId = l.ProjectId AND p.TenantId = l.TenantId
+              WHERE sl.SubmissionId = @S AND sl.TenantId = @T;",
+            ("@S", submissionId), ("@T", tenantId)))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            linkId = reader.GetGuid(0);
+            revisionId = reader.GetGuid(1);
+            projectId = reader.IsDBNull(2) ? null : reader.GetGuid(2);
+            projectName = reader.IsDBNull(3) ? null : reader.GetString(3);
+            status = reader.GetString(4);
+            assetId = reader.IsDBNull(5) ? null : reader.GetGuid(5);
+            targetType = reader.IsDBNull(6) ? null : reader.GetString(6);
+            scopeName = reader.IsDBNull(7) ? null : reader.GetString(7);
+            dataScope = reader.GetString(8);
+        }
+
+        var keys = new List<string>();
+        await using (var operations = SqlCatalogSupport.Command(
+            connection, null, "SELECT OperationKey FROM connectors.ProjectConnectionLinkOperations WHERE RevisionId = @R AND TenantId = @T ORDER BY OperationKey;", ("@R", revisionId), ("@T", tenantId)))
+        await using (var reader = await operations.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                keys.Add(reader.GetString(0));
+            }
+        }
+
+        return new SubmissionLinkView(linkId, revisionId, projectId, projectName, status, assetId, targetType, scopeName, dataScope, keys);
+    }
 
     /// <inheritdoc/>
     /// <remarks>
@@ -136,9 +209,13 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
     /// 2. The revision must be the submitted Draft and its row version must equal the If-Match token (stale conflict).
     /// 3. Run the service's validation over the locked bundle (status, maker-checker, recomputed hashes versus the echo, validators). It throws on any refusal and nothing has changed.
     /// 4. Publish the version (publisher = approver, the manifest hash computed here), supersede the old Active revision, activate the revision, move ActiveRevisionId and mark the
-    ///    submission Approved by the approver. The triggers refuse an approver who is a contributor or the author, and roll everything back.
+    ///    submission Approved by the approver. The triggers refuse an approver who is the submitter or the author while the tenant requires a second person, and roll everything back.
+    /// 5. When the submission carries a tied first project link (connectors.ConnectionSubmissionLinks), approve its Pending revision in the same transaction with the link store's own approval core,
+    ///    after the connection is Active; any refusal rolls back the whole approval.
     /// </remarks>
-    public Task ApproveAsync(Guid tenantId, Guid approverId, Guid submissionId, byte[] expectedRowVersion, Action<SubmissionBundle> validate, CancellationToken cancellationToken) =>
+    public Task ApproveAsync(
+        Guid tenantId, Guid approverId, Guid submissionId, byte[] expectedRowVersion, Action<SubmissionBundle> validate, CancellationToken cancellationToken,
+        Func<ApprovalSnapshot, string?>? linkValidate = null) =>
         SqlConnectorSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
         {
             var first = await ReadSubmissionAsync(connection, transaction, tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
@@ -211,6 +288,28 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
             if (await decide.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
             {
                 throw new AgentCatalogConflictException("SUBMISSION_NOT_PENDING", "This submission is no longer waiting for approval.");
+            }
+
+            // build-simple-approvals: the first project link requested with the connection is approved by the same approver in the same transaction, after the connection is Active (the link re-check reads
+            // the connection as the approval just left it). A refusal rolls back the whole approval.
+            await using (var tied = SqlCatalogSupport.Command(
+                connection, transaction, "SELECT RevisionId FROM connectors.ConnectionSubmissionLinks WHERE SubmissionId = @S AND TenantId = @T;", ("@S", submissionId), ("@T", tenantId)))
+            {
+                if (await tied.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is Guid linkRevisionId)
+                {
+                    try
+                    {
+                        await SqlProjectConnectionLinkStore.ApproveCoreAsync(connection, transaction, tenantId, linkRevisionId, approverId, null, null, linkValidate, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (AgentPlatform.AgentCatalog.Domain.Exceptions.ProjectConnectionLinkException refusal)
+                    {
+                        throw new AgentCatalogConflictException(refusal.Code, refusal.Message);
+                    }
+                    catch (SqlException ex) when (SqlProjectConnectionLinkStore.Translate(ex) is { } translated)
+                    {
+                        throw new AgentCatalogConflictException(translated.Code, translated.Message);
+                    }
+                }
             }
 
             return true;

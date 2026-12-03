@@ -137,9 +137,16 @@ public interface IConnectionApprovalStore
     /// When <paramref name="replaceSubmissionId"/> names the Pending submission and <paramref name="mayReplace"/> still accepts it over the LOCKED rows, that submission is marked
     /// Superseded (decided by <paramref name="userId"/>) in the same transaction as the insert, so there is never a moment with none or two Pending.
     /// </summary>
+    /// <remarks>
+    /// build-simple-approvals: when <paramref name="link"/> is given, the link row and its Pending first revision (requested by <paramref name="userId"/>) are inserted in the SAME transaction and tied to the new
+    /// submission (connectors.ConnectionSubmissionLinks); one Approve activates both, and withdrawing or superseding the submission withdraws the link revision (trigger).
+    /// </remarks>
     Task<SubmissionRecord> InsertSubmissionAsync(
         Guid tenantId, Guid userId, Guid connectionId, Guid submissionId, Func<SubmissionBundle, bool> verify, Func<SubmissionBundle, SubmissionHashes> hash,
-        Guid? replaceSubmissionId, Func<SubmissionBundle, bool> mayReplace, CancellationToken cancellationToken);
+        Guid? replaceSubmissionId, Func<SubmissionBundle, bool> mayReplace, CancellationToken cancellationToken, AgentPlatform.AgentCatalog.Application.ProjectLinks.NewLinkRequest? link = null);
+
+    /// <summary>build-simple-approvals: reads the project link tied to a submission (tenant filtered), or null when the submission carries none.</summary>
+    Task<SubmissionLinkView?> FindSubmissionLinkAsync(Guid tenantId, Guid submissionId, CancellationToken cancellationToken);
 
     /// <summary>The tenant's users who hold <paramref name="permissionCode"/> through their personas (the grant chain the permission checker reads), with display names only; never e-mail.</summary>
     Task<IReadOnlyList<PersonRef>> ListUsersWithPermissionAsync(Guid tenantId, string permissionCode, CancellationToken cancellationToken);
@@ -148,8 +155,12 @@ public interface IConnectionApprovalStore
     /// ONE transaction: lock the connection, then the definition version, then the revision; compare the revision row version (stale conflict); run <paramref name="validate"/> over
     /// the locked rows (it throws on any refusal); then publish the definition version (when the submission names one), supersede the old Active revision, activate the revision,
     /// move the pointer and mark the submission Approved by <paramref name="approverId"/>.
+    /// build-simple-approvals: when the submission carries a tied project link, the same transaction then approves that link revision (the link rules re-check, <paramref name="linkValidate"/>, run over the rows
+    /// the activation just wrote); any refusal rolls back the whole approval (409 LINK_CHANGED or the link's own code).
     /// </summary>
-    Task ApproveAsync(Guid tenantId, Guid approverId, Guid submissionId, byte[] expectedRowVersion, Action<SubmissionBundle> validate, CancellationToken cancellationToken);
+    Task ApproveAsync(
+        Guid tenantId, Guid approverId, Guid submissionId, byte[] expectedRowVersion, Action<SubmissionBundle> validate, CancellationToken cancellationToken,
+        Func<AgentPlatform.AgentCatalog.Application.ProjectLinks.ApprovalSnapshot, string?>? linkValidate = null);
 
     /// <summary>Marks a Pending submission Withdrawn by <paramref name="userId"/>. Not found when missing or foreign; conflict when it is not Pending.</summary>
     Task WithdrawAsync(Guid tenantId, Guid userId, Guid submissionId, CancellationToken cancellationToken);
@@ -253,15 +264,38 @@ public sealed record SubmissionView(
     IReadOnlyList<Guid> Contributors, string ManifestSha256, string RevisionSha256, string RevisionRowVersion,
     string SubmitterName = "", IReadOnlyList<PersonRef>? ContributorNames = null, bool AwaitingDiscovery = false, bool ReadyForApproval = false,
     ApprovalGuidance? Approval = null, SubmissionWriteRights? WriteRights = null, bool QueryApprovalBlocked = false, string? QueryApprovalBlockedCode = null,
-    string? QueryApprovalBlockedMessage = null, IReadOnlyList<string>? QueriesAdded = null, IReadOnlyList<string>? QueriesRemoved = null, int ItemsAdded = 0);
+    string? QueryApprovalBlockedMessage = null, IReadOnlyList<string>? QueriesAdded = null, IReadOnlyList<string>? QueriesRemoved = null, int ItemsAdded = 0,
+    SubmissionLinkView? Link = null);
+
+/// <summary>build-simple-approvals: the project link requested together with a connection submission, as the approver sees it (ids and names; the login is a pointer, never a value).</summary>
+/// <param name="LinkId">The link.</param>
+/// <param name="RevisionId">The Pending link revision that one Approve activates together with the connection.</param>
+/// <param name="ProjectId">The project the connection is linked to, or null for workflows outside a project.</param>
+/// <param name="ProjectName">The project's name, or null.</param>
+/// <param name="Status">The link revision status: Pending, Approved or Withdrawn.</param>
+/// <param name="AssetId">The login asset chosen for this project, or null.</param>
+/// <param name="TargetType">The frozen credential target type, or null.</param>
+/// <param name="ScopeName">The frozen credential scope name, or null.</param>
+/// <param name="DataScope">All or Selected.</param>
+/// <param name="Operations">The operation keys of a Selected scope.</param>
+public sealed record SubmissionLinkView(
+    Guid LinkId, Guid RevisionId, Guid? ProjectId, string? ProjectName, string Status, Guid? AssetId, string? TargetType, string? ScopeName, string DataScope, IReadOnlyList<string> Operations);
+
+/// <summary>build-simple-approvals: the optional first project link a maker asks for when submitting a connection (the same choices as the link request: a project, a login and the data scope).</summary>
+/// <param name="ProjectId">The project to link the connection to (validated through the project-access policy: the caller must be a project admin of it).</param>
+/// <param name="CredentialAssetId">The login asset (a Credential asset); null only for a connection that signs in with none.</param>
+/// <param name="DataScope">all or selected (null means all).</param>
+/// <param name="Operations">The operation keys of a selected scope.</param>
+public sealed record SubmissionLinkRequest(Guid ProjectId, Guid? CredentialAssetId, string? DataScope, IReadOnlyList<string?>? Operations);
 
 /// <summary>Whether the calling user can approve a submission now, and if not, why, and who in the tenant could.</summary>
-/// <param name="CanApprove">True when this caller may press Approve (permission held, not a contributor, submission Pending, unchanged and not awaiting Discover).</param>
-/// <param name="ReasonCode">CAN_APPROVE, NOT_PENDING, NO_PUBLISH_PERMISSION, CONTRIBUTOR, AWAITING_DISCOVERY, CHANGED_SINCE_SUBMITTED, or NO_ELIGIBLE_APPROVER (the caller cannot approve and nobody else in the tenant can either).</param>
+/// <param name="CanApprove">True when this caller may press Approve (permission held, not the maker unless the tenant allows self-approval, submission Pending, unchanged and not awaiting Discover).</param>
+/// <param name="ReasonCode">CAN_APPROVE, CAN_APPROVE_OWN (the caller made it and the tenant does not require a second person), NOT_PENDING, NO_PUBLISH_PERMISSION, MAKER (the caller made it and a second person is required), AWAITING_DISCOVERY, CHANGED_SINCE_SUBMITTED, or NO_ELIGIBLE_APPROVER (the caller cannot approve and nobody else in the tenant can either).</param>
 /// <param name="Reason">A plain sentence for the Console.</param>
-/// <param name="EligibleApprovers">Display names (never e-mail) of the tenant users who hold connectors.publish and are neither the submitter nor a contributor.</param>
+/// <param name="EligibleApprovers">Display names (never e-mail) of the tenant users who hold connectors.publish and may approve this item (everyone with the right when the tenant does not require a second person, else all but the maker).</param>
 /// <param name="NoEligibleApprover">True when <paramref name="EligibleApprovers"/> is empty.</param>
-public sealed record ApprovalGuidance(bool CanApprove, string ReasonCode, string Reason, IReadOnlyList<string> EligibleApprovers, bool NoEligibleApprover);
+/// <param name="SelfApproval">True when the caller may approve and would be approving their own item (the tenant's "Require a second person" is off); the Console then shows a note and the audit record is marked self-approved.</param>
+public sealed record ApprovalGuidance(bool CanApprove, string ReasonCode, string Reason, IReadOnlyList<string> EligibleApprovers, bool NoEligibleApprover, bool SelfApproval = false);
 
 /// <summary>What the approver sends back: the two hashes of what they were shown.</summary>
 /// <param name="ManifestSha256">The manifest hash.</param>
@@ -307,10 +341,13 @@ public enum WizardAuditAction
 /// <param name="ItemsAdded">For a Granted approval: how many tables or views it adds.</param>
 /// <param name="QueryKeysAdded">For a Granted approval: the added query keys, comma separated (keys are not secrets; never SQL).</param>
 /// <param name="QueryKeysRemoved">For a Granted approval: the removed query keys, comma separated.</param>
+/// <param name="SelfApproved">build-simple-approvals: true on a Granted approval the submitter or an author gave to their own submission (the tenant does not require a second person); recorded as the "selfApproved" flag.</param>
+/// <param name="LinkRevisionId">build-simple-approvals: on a Granted approval, the project link revision that the same approval activates (the first link requested with the connection), or null.</param>
 public sealed record WizardAuditEvent(
     WizardAuditAction Action, WizardAuditOutcome Outcome, string? ReasonCode, Guid TenantId, Guid? ConnectionId = null, Guid? RevisionId = null, Guid? DefinitionVersionId = null,
     Guid? SubmissionId = null, Guid? JobId = null, string? ManifestSha256 = null, string? RevisionSha256 = null, string? Kind = null, string? Host = null, int? Count = null,
-    int? QueriesAdded = null, int? QueriesRemoved = null, int? ItemsAdded = null, string? QueryKeysAdded = null, string? QueryKeysRemoved = null);
+    int? QueriesAdded = null, int? QueriesRemoved = null, int? ItemsAdded = null, string? QueryKeysAdded = null, string? QueryKeysRemoved = null,
+    bool? SelfApproved = null, Guid? LinkRevisionId = null);
 
 /// <summary>The outcome of an audited wizard action.</summary>
 public enum WizardAuditOutcome

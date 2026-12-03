@@ -7,7 +7,8 @@
 //   * Approve (connectors.publish): the caller must be neither the SUBMITTER nor a CONTRIBUTOR (anyone who saved any part of the revision OR inserted or edited the submitted Draft definition
 //     version, with or without a Draft revision: A saves, B saves, A approves is refused), must send If-Match
 //     (the Draft revision's token) and ECHO both hashes of what was shown; under the lock the hashes are recomputed (409 SUBMISSION_STALE on any difference), the validators run
-//     again over the locked content, and only then are the version published and the revision activated, atomically. SQL triggers repeat the contributor and author rules.
+//     again over the locked content, and only then are the version published and the revision activated, atomically. SQL triggers repeat the "approver is not the submitter or author" rule against the tenant setting (the contributor rule was removed by build-simple-approvals, 2026-12-02).
+// build-simple-approvals: the maker may ask for the connection's first project link in the same submission (a Pending link revision tied to it); one Approve activates both in ONE transaction, and withdrawing or superseding the submission withdraws the link.
 //   * Withdraw (connectors.manage): returns a Pending submission to Draft; only the submitter or a tenant Admin may (owner decision SE-D02 (a), 403 MAKER_CHECKER otherwise).
 //   * The read model shows the approver the generated definition (the whole manifest when new, else the diff with methods of added and removed operations), the revision diff, the
 //     credential line "Credential <scope> will be sent to <host:port>: this connection's destination only" (or that another approved connection binds the credential elsewhere), the contributors and the two hashes.
@@ -38,8 +39,11 @@ namespace AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 /// <summary>Submit, approve, withdraw and read the one approval of a connection.</summary>
 public interface IConnectionApprovalService
 {
-    /// <summary>Submits the connection's Draft (revision plus owned definition Draft) for approval. Needs connectors.manage.</summary>
-    Task<SubmissionRecord> SubmitAsync(Guid connectionId, CancellationToken cancellationToken);
+    /// <summary>
+    /// Submits the connection's Draft (revision plus owned definition Draft) for approval. Needs connectors.manage.
+    /// build-simple-approvals: <paramref name="link"/> optionally asks for the connection's first project link in the same step (a Pending link revision tied to the submission; one Approve activates both).
+    /// </summary>
+    Task<SubmissionRecord> SubmitAsync(Guid connectionId, CancellationToken cancellationToken, SubmissionLinkRequest? link = null);
 
     /// <summary>Reads one submission with the generated definition diff, the revision diff, the credential line and the contributors. Needs agents.view.</summary>
     Task<SubmissionView> GetAsync(Guid submissionId, CancellationToken cancellationToken);
@@ -47,7 +51,7 @@ public interface IConnectionApprovalService
     /// <summary>Reads the connection's newest submission (any status) as <see cref="GetAsync"/> does. Needs agents.view. Not found when the connection never had one.</summary>
     Task<SubmissionView> GetLatestAsync(Guid connectionId, CancellationToken cancellationToken);
 
-    /// <summary>Approves a submission: connectors.publish, If-Match, both hashes echoed, a caller who is neither submitter nor contributor.</summary>
+    /// <summary>Approves a submission: connectors.publish, If-Match, both hashes echoed, a caller the one approval rule accepts (not the submitter or an author, unless the tenant allows self-approval). Approves the tied first project link, if any, in the same transaction.</summary>
     Task ApproveAsync(Guid submissionId, string? expectedRowVersion, ApprovalEcho echo, CancellationToken cancellationToken);
 
     /// <summary>Withdraws a Pending submission. Needs connectors.manage.</summary>
@@ -69,6 +73,8 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     private readonly ICredentialLoginMarkerReader? _markers;
     private readonly IProjectConnectionLinkStore? _links;
     private readonly ILogger<ConnectionApprovalService> _logger;
+    private readonly IProjectConnectionLinkService? _linkService;
+    private readonly IApprovalPolicy? _approvals;
 
     /// <summary>Creates the service.</summary>
     /// <param name="store">Persistence and the atomic approval.</param>
@@ -83,11 +89,16 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// <param name="relationalChecker">The relational details rules (SQL Server connections); null refuses to submit or approve a relational connection (fail closed).</param>
     /// <param name="markers">Reads the "login replaced" marker of the credential pair for the credential line (SE-L01). Null leaves it empty.</param>
     /// <param name="links">build-project-connections: reads how many project links use the current login (SE-P07) and whether a submitted pair is a project's login (SE-P16) for the credential line. Null leaves both empty.</param>
+    /// <param name="linkService">build-simple-approvals: validates the first project link a maker asks for at submission. Null refuses a submission that carries a link (fail closed).</param>
+    /// <param name="approvals">The one approval policy (build-simple-approvals); null keeps the strict rule: a second person is required.</param>
     public ConnectionApprovalService(
         IConnectionApprovalStore store, IConnectionStore connections, IRegisteredEngineSource engines, EngineManifestValidator validator, BaseUrlPolicy baseUrlPolicy,
         CatalogCallerGuard guard, ILogger<ConnectionApprovalService> logger, IConnectionWizardAudit? audit = null, ICredentialHostPolicy? hostPolicy = null,
-        RelationalDetailsChecker? relationalChecker = null, ICredentialLoginMarkerReader? markers = null, IProjectConnectionLinkStore? links = null)
+        RelationalDetailsChecker? relationalChecker = null, ICredentialLoginMarkerReader? markers = null, IProjectConnectionLinkStore? links = null,
+        IProjectConnectionLinkService? linkService = null, IApprovalPolicy? approvals = null)
     {
+        _linkService = linkService;
+        _approvals = approvals;
         _links = links;
         _markers = markers;
         _relationalChecker = relationalChecker;
@@ -116,7 +127,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     ///    otherwise), supersedes the replaced submission in the SAME transaction (when it is still not ready), and otherwise refuses a Pending one (409 SUBMISSION_ALREADY_PENDING naming who submitted it).
     ///    A failure after the audit records writes best-effort Error records.
     /// </remarks>
-    public async Task<SubmissionRecord> SubmitAsync(Guid connectionId, CancellationToken cancellationToken)
+    public async Task<SubmissionRecord> SubmitAsync(Guid connectionId, CancellationToken cancellationToken, SubmissionLinkRequest? link = null)
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
         var bundle = await _store.ReadDraftBundleAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
@@ -149,6 +160,28 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
                 "SUBMISSION_ALREADY_PENDING", $"{refused} already submitted this connection and it is still pending. Ask {refused}, or a tenant Admin, to submit again or withdraw it.");
         }
 
+        // build-simple-approvals: the optional first project link. It is validated BEFORE any Granted record is written (a refusal is a Denied record only), by the link service with the same
+        // rules as a link request (project admin through the one project-access policy, login and data scope), against the facts of this Draft connection.
+        NewLinkRequest? newLink = null;
+        if (link is not null)
+        {
+            if (_linkService is null)
+            {
+                await DeniedAsync(WizardAuditAction.Submitted, "LINK_UNAVAILABLE", tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+                throw new AgentCatalogConflictException("LINK_UNAVAILABLE", "A project link cannot be requested with a connection on this host.");
+            }
+
+            try
+            {
+                newLink = await _linkService.PrepareDraftLinkAsync(connectionId, DraftContextOf(bundle), link, cancellationToken).ConfigureAwait(false);
+            }
+            catch (AgentPlatform.AgentCatalog.Domain.Exceptions.ProjectConnectionLinkException refusal)
+            {
+                await DeniedAsync(WizardAuditAction.Submitted, refusal.Code, tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+                throw;
+            }
+        }
+
         if (replace is not null)
         {
             await AuditAsync(
@@ -158,12 +191,12 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
 
         await AuditAsync(
             new WizardAuditEvent(WizardAuditAction.Submitted, WizardAuditOutcome.Granted, null, tenantId, connectionId, bundle.Revision.RevisionId, bundle.DraftVersion?.DefinitionVersionId, submissionId,
-                ManifestSha256: hashes.ManifestSha256, RevisionSha256: hashes.RevisionSha256), required: true, cancellationToken).ConfigureAwait(false);
+                ManifestSha256: hashes.ManifestSha256, RevisionSha256: hashes.RevisionSha256, LinkRevisionId: newLink?.RevisionId), required: true, cancellationToken).ConfigureAwait(false);
         SubmissionRecord submission;
         try
         {
             submission = await _store.InsertSubmissionAsync(
-                tenantId, userId, connectionId, submissionId, locked => HashesOf(locked) == hashes, HashesOf, replace?.Submission!.SubmissionId, locked => !IsReady(locked), cancellationToken).ConfigureAwait(false);
+                tenantId, userId, connectionId, submissionId, locked => HashesOf(locked) == hashes, HashesOf, replace?.Submission!.SubmissionId, locked => !IsReady(locked), cancellationToken, newLink).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is AgentCatalogConflictException or AgentCatalogNotFoundException or AgentCatalogValidationException)
         {
@@ -183,6 +216,18 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
 
         _logger.LogInformation("Connection wizard: connection {ConnectionId} submitted as {SubmissionId} by {UserId} in tenant {TenantId}.", connectionId, submission.SubmissionId, userId, tenantId);
         return submission;
+    }
+
+    /// <summary>Builds the facts the link rules need from a Draft connection's bundle (build-simple-approvals).</summary>
+    /// <param name="bundle">The Draft bundle.</param>
+    /// <returns>The Draft connection's name, type key, pair, mailbox protocol and the operations of its Draft manifest.</returns>
+    /// <remarks>Steps: the manifest in force (Draft, else Published) gives the engine, provider and operations; the Draft revision gives the credential pair; mailbox details give the protocol.</remarks>
+    private static DraftLinkContext DraftContextOf(SubmissionBundle bundle)
+    {
+        var version = bundle.DraftVersion ?? bundle.PublishedVersion;
+        var typeKey = version is null ? "rest-api" : ConnectionTypeKeys.For(version.Engine, version.Provider);
+        var operations = version is null ? Array.Empty<ConnectionOperation>() : LinkOperationReader.Read(version.ManifestJson);
+        return new DraftLinkContext(bundle.Connection.Name, typeKey, bundle.Revision.CredentialTargetType, bundle.Revision.CredentialScopeName, bundle.MailboxDetails?.Protocol, operations);
     }
 
     /// <summary>The reason code the audit record of a submission replaced by its submitter's (or an Admin's) resubmission carries.</summary>
@@ -222,9 +267,20 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         return current.ManifestSha256 == submission.ManifestSha256 && current.RevisionSha256 == submission.RevisionSha256 && !CarriesDiscoveryPlaceholder(bundle);
     }
 
-    /// <summary>The ONE maker-checker rule for approval: the submitter and every contributor are refused. Used by approval (<see cref="Check"/>) and by the read model's guidance.</summary>
-    private static bool IsSubmitterOrContributor(SubmissionBundle bundle, Guid userId) =>
-        userId == bundle.Submission!.SubmittedBy || bundle.Contributors.Contains(userId);
+    /// <summary>
+    /// The makers of a submission, for the ONE approval rule (<see cref="ApprovalRule"/>): the person who submitted it and the authors of the content being approved (the Draft revision and, when one is submitted,
+    /// the owned Draft definition version: the last person to save each). Contributors who saved earlier are NOT makers any more (build-simple-approvals). Used by approval (<see cref="Check"/>) and by the read model's guidance.
+    /// </summary>
+    private static IReadOnlyList<Guid> MakersOf(SubmissionBundle bundle)
+    {
+        var makers = new List<Guid> { bundle.Submission!.SubmittedBy, bundle.Revision.AuthoredBy };
+        if (bundle.DraftVersion is { Status: "Draft" } draft)
+        {
+            makers.Add(draft.AuthoredBy);
+        }
+
+        return makers;
+    }
 
     /// <inheritdoc/>
     public async Task<SubmissionView> GetAsync(Guid submissionId, CancellationToken cancellationToken)
@@ -247,7 +303,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// <remarks>
     /// Steps:
     /// 1. Require connectors.publish (a caller without it is a 403 that the gateway audits with every other 403; this service knows no tenant for them); parse If-Match (missing 428, malformed 400); read the bundle (tenant filtered).
-    /// 2. Pre-check without the lock, so a refusal is cheap and audited with its code: the submission is Pending, the caller is neither the submitter nor a contributor
+    /// 2. Pre-check without the lock, so a refusal is cheap and audited with its code: the submission is Pending, the one approval rule accepts the caller (not the submitter or an author, unless the tenant allows self-approval)
     ///    (403 MAKER_CHECKER), and both echoed hashes equal what the submission recorded (409 SUBMISSION_STALE).
     /// 3. Write the REQUIRED Granted audit record, then run the atomic approval: under the connection, version and revision locks the store compares the row version (stale 409),
     ///    and this service re-checks status, maker-checker, the recomputed hashes against the echo and the validators over the LOCKED content; then the version is published, the
@@ -263,10 +319,11 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         var scopeAllowed = bundle.Revision.CredentialScopeName is null
             || await _connections.IsScopeAllowedAsync(tenantId, bundle.Revision.CredentialTargetType!, bundle.Revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
         var registered = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
+        var requireSecondPerson = await _approvals.RequireSecondPersonOrStrictAsync(tenantId, cancellationToken).ConfigureAwait(false);
 
         try
         {
-            Check(bundle, userId, echo, scopeAllowed, registered);
+            Check(bundle, userId, echo, scopeAllowed, registered, requireSecondPerson);
         }
         catch (Exception ex) when (ex is AgentCatalogConflictException or ConnectorMakerCheckerException or AgentCatalogValidationException)
         {
@@ -276,13 +333,19 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
 
         var submission = bundle.Submission!;
         var changes = DefinitionChanges.Compute(bundle);
+        // The one approval rule decided in Check above (a refusal never reaches here); a self-approval is marked on the Granted record. The tied link, when there is one, is named by its revision id.
+        var selfApproved = ApprovalRule.Evaluate(userId, MakersOf(bundle), requireSecondPerson) == ApprovalVerdict.SelfApproved;
+        var tiedLink = await _store.FindSubmissionLinkAsync(tenantId, submissionId, cancellationToken).ConfigureAwait(false);
         await AuditAsync(
             new WizardAuditEvent(WizardAuditAction.Approved, WizardAuditOutcome.Granted, null, tenantId, connectionId, submission.RevisionId, submission.DefinitionVersionId, submissionId,
                 ManifestSha256: submission.ManifestSha256, RevisionSha256: submission.RevisionSha256, QueriesAdded: changes.QueriesAdded.Count, QueriesRemoved: changes.QueriesRemoved.Count,
-                ItemsAdded: changes.ItemsAdded, QueryKeysAdded: KeysText(changes.QueriesAdded), QueryKeysRemoved: KeysText(changes.QueriesRemoved)), required: true, cancellationToken).ConfigureAwait(false);
+                ItemsAdded: changes.ItemsAdded, QueryKeysAdded: KeysText(changes.QueriesAdded), QueryKeysRemoved: KeysText(changes.QueriesRemoved),
+                SelfApproved: selfApproved ? true : null, LinkRevisionId: tiedLink is { Status: "Pending" } ? tiedLink.RevisionId : null), required: true, cancellationToken).ConfigureAwait(false);
         try
         {
-            await _store.ApproveAsync(tenantId, userId, submissionId, expected, locked => Check(locked, userId, echo, scopeAllowed, registered), cancellationToken).ConfigureAwait(false);
+            await _store.ApproveAsync(
+                tenantId, userId, submissionId, expected, locked => Check(locked, userId, echo, scopeAllowed, registered, requireSecondPerson), cancellationToken,
+                ProjectConnectionLinkService.RecheckForConnectionApproval).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is AgentCatalogConflictException or ConnectorMakerCheckerException or AgentCatalogValidationException or AgentCatalogNotFoundException)
         {
@@ -356,13 +419,13 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// <remarks>
     /// Steps:
     /// 1. The submission must be Pending (Superseded is SUBMISSION_STALE: it changed since it was submitted; anything else is SUBMISSION_NOT_PENDING).
-    /// 2. Maker-checker: the approver is neither the submitter nor a contributor (403 MAKER_CHECKER).
+    /// 2. The one approval rule: the approver is not the submitter or an author of the content, unless the tenant does not require a second person (403 MAKER_CHECKER).
     /// 3. The hashes recomputed from these rows must equal both the recorded ones and the approver's echo (409 SUBMISSION_STALE).
     /// 4. The manifest (when a Draft version is submitted) and the revision content are validated again (400).
     /// 5. SE-B10: the Draft version is checked against every version that was ever published (400 OPERATION_KEY_REUSED); at approval the store reads those versions under the definition row lock.
     /// 6. SE-B11 (owner change): a submission that adds or changes a query is refused (409 WRITABLE_LOGIN_NOT_ALLOWED) when the newest write-rights result says the login can change data or there is none.
     /// </remarks>
-    private void Check(SubmissionBundle bundle, Guid approverId, ApprovalEcho echo, bool scopeAllowed, RegisteredEngines registered)
+    private void Check(SubmissionBundle bundle, Guid approverId, ApprovalEcho echo, bool scopeAllowed, RegisteredEngines registered, bool requireSecondPerson)
     {
         var submission = bundle.Submission ?? throw new AgentCatalogNotFoundException();
         if (!string.Equals(submission.Status, "Pending", StringComparison.Ordinal))
@@ -372,9 +435,9 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
                 : new AgentCatalogConflictException("SUBMISSION_NOT_PENDING", "This submission is no longer waiting for approval.");
         }
 
-        if (IsSubmitterOrContributor(bundle, approverId))
+        if (_approvals.JudgeOrStrict(requireSecondPerson, approverId, MakersOf(bundle)) == ApprovalVerdict.Refused)
         {
-            throw new ConnectorMakerCheckerException("Someone who submitted or edited this connection cannot approve it: a different person with connectors.publish must review and approve it.");
+            throw new ConnectorMakerCheckerException("The person who prepared or submitted this connection cannot approve it: a different person with connectors.publish must review and approve it.");
         }
 
         var current = HashesOf(bundle);
@@ -527,45 +590,52 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
             Approval: await GuidanceAsync(tenantId, callerId, bundle, pending, changed, awaitingDiscovery, cancellationToken).ConfigureAwait(false),
             WriteRights: bundle.WriteRights is { } rights ? new SubmissionWriteRights(rights.Checked, rights.LoginCanWrite, rights.CheckedAt) : null,
             QueryApprovalBlocked: blocked, QueryApprovalBlockedCode: blocked ? WriteRightsRule.RefusalCode : null, QueryApprovalBlockedMessage: blocked ? WriteRightsRule.RefusalMessage : null,
-            QueriesAdded: changes.QueriesAdded, QueriesRemoved: changes.QueriesRemoved, ItemsAdded: changes.ItemsAdded);
+            QueriesAdded: changes.QueriesAdded, QueriesRemoved: changes.QueriesRemoved, ItemsAdded: changes.ItemsAdded,
+            Link: await _store.FindSubmissionLinkAsync(tenantId, submission.SubmissionId, cancellationToken).ConfigureAwait(false));
     }
 
     /// <summary>Explains to the CALLER whether they can approve this submission, and if not why, and who in the tenant could (names only).</summary>
     /// <remarks>
     /// Steps:
-    /// 1. Eligible approvers (names listed only when the caller holds connectors.publish or connectors.manage, SE-4): the tenant's connectors.publish holders (through personas) minus the submitter and the contributors, by the ONE contributor rule approval uses (<see cref="IsSubmitterOrContributor"/>).
-    /// 2. The first matching reason wins: not Pending (NOT_PENDING); caller lacks connectors.publish (NO_PUBLISH_PERMISSION); caller is the submitter or a contributor (CONTRIBUTOR);
-    ///    awaiting Discover (AWAITING_DISCOVERY, naming the submitter); changed since submitted (CHANGED_SINCE_SUBMITTED); otherwise CAN_APPROVE.
-    /// 3. When the caller cannot approve because THEY are the wrong person (no permission, or a contributor) and nobody else is eligible either, the code is NO_ELIGIBLE_APPROVER with the
+    /// 1. Eligible approvers (names listed only when the caller holds connectors.publish or connectors.manage, SE-4): the tenant's connectors.publish holders (through personas) judged by the ONE approval rule approval uses (<see cref="MakersOf"/> and <see cref="ApprovalRule"/>): all but the makers while the tenant requires a second person, everyone while it does not.
+    /// 2. The first matching reason wins: not Pending (NOT_PENDING); caller lacks connectors.publish (NO_PUBLISH_PERMISSION); caller is a maker and a second person is required (MAKER);
+    ///    awaiting Discover (AWAITING_DISCOVERY, naming the submitter); changed since submitted (CHANGED_SINCE_SUBMITTED); a maker allowed to approve their own item (CAN_APPROVE_OWN); otherwise CAN_APPROVE.
+    /// 3. When the caller cannot approve because THEY are the wrong person (no permission, or a maker) and nobody else is eligible either, the code is NO_ELIGIBLE_APPROVER with the
     ///    "give someone the Approver or Admin persona" sentence. The real approval still enforces everything (this is explanation, never authorization).
     /// </remarks>
     private async Task<ApprovalGuidance> GuidanceAsync(
         Guid tenantId, Guid callerId, SubmissionBundle bundle, bool pending, bool changed, bool awaitingDiscovery, CancellationToken cancellationToken)
     {
+        var requireSecondPerson = await _approvals.RequireSecondPersonOrStrictAsync(tenantId, cancellationToken).ConfigureAwait(false);
+        var makers = MakersOf(bundle);
         var holders = await _store.ListUsersWithPermissionAsync(tenantId, CatalogCallerGuard.ConnectorsPublish, cancellationToken).ConfigureAwait(false);
-        var eligible = holders.Where(h => !IsSubmitterOrContributor(bundle, h.UserId)).Select(h => h.DisplayName).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).Take(50).ToList();
+        // The one approval rule decides who is eligible: with "Require a second person" on, everyone with the right but the makers; with it off, everyone with the right.
+        var eligible = holders.Where(h => ApprovalRule.Evaluate(h.UserId, makers, requireSecondPerson) != ApprovalVerdict.Refused)
+            .Select(h => h.DisplayName).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).Take(50).ToList();
         var none = eligible.Count == 0;
         var holdsPublish = await _guard.HoldsAsync(tenantId, callerId, CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
         // SE-4: names go only to callers who work with connections (publish or manage); an agents.view-only caller gets an empty list (NoEligibleApprover and the reason still tell the truth).
         var mayListNames = holdsPublish || await _guard.HoldsAsync(tenantId, callerId, CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
-        var contributor = IsSubmitterOrContributor(bundle, callerId);
+        var verdict = ApprovalRule.Evaluate(callerId, makers, requireSecondPerson);
+        var maker = verdict == ApprovalVerdict.Refused;
         const string NoOneElse = "No one else in this tenant can approve connections: give someone the Approver or Admin persona.";
 
-        var (code, reason) = (pending, holdsPublish, contributor, awaitingDiscovery, changed) switch
+        var (code, reason) = (pending, holdsPublish, maker, awaitingDiscovery, changed) switch
         {
             (false, _, _, _, _) => ("NOT_PENDING", "This submission is no longer waiting for approval."),
             (_, false, _, _, _) => ("NO_PUBLISH_PERMISSION", "You do not have permission to approve connections. Someone with the Approver or Admin persona must approve it."),
-            (_, _, true, _, _) => ("CONTRIBUTOR", "You worked on this draft, so someone else must approve it."),
+            (_, _, true, _, _) => ("MAKER", "You prepared or submitted this connection, so someone else must approve it."),
             (_, _, _, true, _) => ("AWAITING_DISCOVERY", $"Waiting for {NameOf(bundle, bundle.Submission!.SubmittedBy)} to choose tables in Discover."),
             (_, _, _, _, true) => ("CHANGED_SINCE_SUBMITTED", "This connection changed after it was submitted: it must be submitted again before it can be approved."),
+            _ when verdict == ApprovalVerdict.SelfApproved => ("CAN_APPROVE_OWN", "You can approve this connection yourself because your tenant does not require a second person."),
             _ => ("CAN_APPROVE", "You can review and approve this connection."),
         };
-        if (none && code is "CONTRIBUTOR" or "NO_PUBLISH_PERMISSION")
+        if (none && code is "MAKER" or "NO_PUBLISH_PERMISSION")
         {
             (code, reason) = ("NO_ELIGIBLE_APPROVER", NoOneElse);
         }
 
-        return new ApprovalGuidance(code == "CAN_APPROVE", code, reason, mayListNames ? eligible : new List<string>(), none);
+        return new ApprovalGuidance(code is "CAN_APPROVE" or "CAN_APPROVE_OWN", code, reason, mayListNames ? eligible : new List<string>(), none, code == "CAN_APPROVE_OWN");
     }
 
     /// <summary>

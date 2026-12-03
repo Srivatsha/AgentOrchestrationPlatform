@@ -91,8 +91,9 @@ internal static class SqlConnectorSupport
         50365 => new ConnectorMakerCheckerException("The author of this revision cannot activate it: a different person with connectors.publish must review and activate it."),
         50351 or 50352 or 50353 or 50355 or 50356 or 50357 or 50358 or 50361 or 50362 or 50363 or 50364 or 50366 or 50367 or 50368 or 50369 =>
             new AgentCatalogConflictException("A published or activated record cannot be changed."),
-        // build-connection-wizard (migration 0054): owner, submission and contributor rules.
-        50494 or 50495 => new ConnectorMakerCheckerException("Someone who edited this connection cannot approve or activate it: a different person with connectors.publish must review it."),
+        // build-connection-wizard (migration 0054), reworded by build-simple-approvals (migration 0085): the person who submitted the connection cannot approve it while the tenant requires a second person.
+        // 50526 is the same rule for a project link request (its requester cannot decide it).
+        50494 or 50495 or 50526 => new ConnectorMakerCheckerException("The person who submitted this connection cannot approve it: a different person with connectors.publish must review and approve it."),
         // build-data-engine-relational (migration 0052): details are written only while the revision is a Draft and never deleted afterwards.
         50470 or 50471 or 50472 or 50473 => new AgentCatalogConflictException("DETAILS_FROZEN", "The details of an activated revision cannot be changed: save a new revision."),
         50490 or 50491 or 50492 or 50493 or 50496 => new AgentCatalogConflictException("A record of the connection wizard cannot be changed that way."),

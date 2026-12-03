@@ -108,11 +108,11 @@ describe('ApprovalPanel', () => {
     expect(await screen.findByText(/Approved\. The connection is active/)).toBeInTheDocument();
   });
 
-  it('shows the plain maker-checker message to the submitter or a contributor', async () => {
+  it('shows the plain maker-checker message to the maker', async () => {
     mount(submissionView(), PUBLISH, { approve: vi.fn().mockRejectedValue(new ApiError('Forbidden', 403, 'forbidden', 'MAKER_CHECKER')) });
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Approve' }));
-    expect(await screen.findByText('You cannot approve this connection because you submitted it or helped author it. Another person with publish rights must approve it.')).toBeInTheDocument();
+    expect(await screen.findByText('You prepared or submitted this connection, so someone else must approve it.')).toBeInTheDocument();
     expect(screen.getByText('A second person is needed')).toBeInTheDocument();
   });
 

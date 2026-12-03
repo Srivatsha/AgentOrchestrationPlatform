@@ -52,6 +52,7 @@ internal static class LockedTenantPurge
         "DELETE FROM registry.WorkflowDefinitions WHERE TenantId = @T;",
         "DELETE FROM connectors.RelationalQueryTestPayloads WHERE TenantId = @T;",
         "DELETE FROM connectors.RelationalIntrospectionJobs WHERE TenantId = @T;",
+        "DELETE FROM connectors.ConnectionSubmissionLinks WHERE TenantId = @T;", // build-simple-approvals: refers to the link revisions below and to the submissions
         "DELETE FROM connectors.ProjectConnectionLinkOperations WHERE TenantId = @T;",
         "UPDATE connectors.ProjectConnectionLinks SET ApprovedRevisionId = NULL WHERE TenantId = @T AND ApprovedRevisionId IS NOT NULL;",
         "DELETE FROM connectors.ProjectConnectionLinkRevisions WHERE TenantId = @T;",

@@ -219,6 +219,7 @@ WHEN MATCHED THEN UPDATE SET MaxActiveRuns = 50, MaxTokensPerDay = 5000000, MaxC
 WHEN NOT MATCHED THEN INSERT (TenantId, MaxActiveRuns, MaxTokensPerDay, MaxCredentialLeasesPerHour, MaxQueueTriggerConcurrency) VALUES (s.TenantId, 50, 5000000, 500, 5);
 DELETE FROM llm.TenantSettings WHERE TenantId = @TenantId;
 DELETE FROM agents.TenantAgentSettings WHERE TenantId = @TenantId;
+DELETE FROM tenancy.TenantApprovalSettings WHERE TenantId = @TenantId; -- build-simple-approvals: no row means "Require a second person" is ON (the default), so a test that left it off cannot leak into the next one
 
 UPDATE t SET DisplayName = s.DisplayName FROM tenancy.Users t JOIN @Users s ON s.UserId = t.UserId WHERE s.TenantId = @TenantId AND t.DisplayName <> s.DisplayName;
 

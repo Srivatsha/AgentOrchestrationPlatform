@@ -11,6 +11,7 @@
  *
  * Rewritten 2026-11-25 (polish final, owner: "2 tabs, Users to Role Mapping, Role to Permissions mapping as grid"): replaces the persona
  * cards and the Assign/Revoke dialog buttons. The shared PersonaGrantDialog stays for the Users page.
+ * Updated 2026-12-02 (build-simple-approvals): a third tab "Approval rule" holds the tenant's "Require a second person" switch (`ApprovalRulePanel`).
  * Earlier history: 2026-11-08 design system and permission gating; 2026-11-13 holders and user pickers; 2026-11-08 "?" help link (`/help/personas`).
  */
 import { useState } from 'react';
@@ -27,9 +28,10 @@ import { useAdminUsers } from './hooks/useAdminUsers';
 import { describePersonaError } from './PersonaGrantDialog';
 import { PersonaUserGrid, cellKey } from './PersonaUserGrid';
 import { PersonaPermissionGrid } from './PersonaPermissionGrid';
+import { ApprovalRulePanel } from './ApprovalRulePanel';
 
 /** The two tabs. */
-type PersonasTab = 'users' | 'permissions';
+type PersonasTab = 'users' | 'permissions' | 'approvals';
 
 /**
  * The Personas page.
@@ -45,7 +47,8 @@ type PersonasTab = 'users' | 'permissions';
 export function PersonasPage() {
   const { personaClient } = useClients();
   const [params, setParams] = useSearchParams();
-  const tab: PersonasTab = params.get('tab') === 'permissions' ? 'permissions' : 'users';
+  const rawTab = params.get('tab');
+  const tab: PersonasTab = rawTab === 'permissions' ? 'permissions' : rawTab === 'approvals' ? 'approvals' : 'users';
   const { personas, isLoading, error } = usePersonas();
   const canAssign = useCanDo('persona.assign');
   const canRevoke = useCanDo('persona.revoke');
@@ -104,6 +107,7 @@ export function PersonasPage() {
             tabs={[
               { id: 'users', label: 'Users and personas' },
               { id: 'permissions', label: 'Personas and permissions' },
+              { id: 'approvals', label: 'Approval rule' },
             ]}
           />
         }
@@ -161,6 +165,8 @@ export function PersonasPage() {
       {!isLoading && !error && tab === 'permissions' && (
         <PersonaPermissionGrid personas={personas} />
       )}
+
+      {tab === 'approvals' && <ApprovalRulePanel />}
 
       {confirm && (
         <ConfirmDialog

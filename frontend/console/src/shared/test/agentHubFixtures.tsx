@@ -18,6 +18,7 @@ import type { INodeTypeReferenceClient, NodeTypeDescriptor } from '@/shared/api/
 import serverNodeTypes from '@/features/studio/nodeTypes.server.json';
 import type { IProjectClient } from '@/shared/api/IProjectClient';
 import type { IToolCatalogClient, ToolSummary, ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
+import { fakeApprovalSettingsClient } from './fakeApprovalSettingsClient';
 
 export const AGENT_ID = '11111111-1111-1111-1111-111111111111';
 export const AGENT_V1 = '22222222-2222-2222-2222-222222222221';
@@ -284,11 +285,13 @@ export const NO_PROJECTS: IProjectClient = { listProjects: async () => [] } as u
  * @param options Permission codes (default none), initial URL, and the clients to inject.
  * @returns The render result.
  */
-export function renderHub(ui: ReactElement, options: { codes?: readonly string[]; url?: string; clients?: Partial<Clients> } = {}) {
+export function renderHub(ui: ReactElement, options: { codes?: readonly string[]; url?: string; clients?: Partial<Clients>; userId?: string } = {}) {
+  // build-simple-approvals: a signed-in caller when a test names one; every hub page reads the approval rule, so a quiet default (rule on) keeps tests off the network.
+  const session = options.userId ? { userId: options.userId, tenantId: 't1', expiresAtUtc: new Date('2099-01-01T00:00:00Z') } : null;
   return render(
     <MemoryRouter initialEntries={[options.url ?? '/agent-hub']}>
-      <AuthContextTestHarness session={null} permissions={options.codes ?? []}>
-        <ClientProvider clients={{ projectClient: NO_PROJECTS, connectorOperationsClient: fakeOperationsClient(), nodeTypeReferenceClient: fakeNodeTypeClient(), ...options.clients }}>{ui}</ClientProvider>
+      <AuthContextTestHarness session={session} permissions={options.codes ?? []}>
+        <ClientProvider clients={{ projectClient: NO_PROJECTS, connectorOperationsClient: fakeOperationsClient(), nodeTypeReferenceClient: fakeNodeTypeClient(), approvalSettingsClient: fakeApprovalSettingsClient(), ...options.clients }}>{ui}</ClientProvider>
       </AuthContextTestHarness>
     </MemoryRouter>,
   );

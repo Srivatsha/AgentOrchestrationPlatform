@@ -18,6 +18,7 @@
 // link revision's frozen pair against the connection's ACTIVE destination (no data is read); the revision view shows the evidence; approving a revision of a Relational connection whose scope can use
 // queries is refused 409 WRITABLE_LOGIN_NOT_ALLOWED unless the newest matching evidence says read-only (LinkLoginRule: the same pure functions in the view, the early check and the approval transaction).
 
+using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.AgentCatalog.Domain.Rules;
@@ -39,6 +40,7 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     private readonly IProjectLinkLoginStore _logins;
     private readonly CatalogCallerGuard _guard;
     private readonly ILogger<ProjectConnectionLinkService> _logger;
+    private readonly IApprovalPolicy? _approvals;
 
     /// <summary>Creates the service.</summary>
     /// <param name="store">The SQL store.</param>
@@ -48,10 +50,12 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     /// <param name="logins">Whether this platform can store a login.</param>
     /// <param name="guard">The validated caller and the permission check.</param>
     /// <param name="logger">Logs by id and code only.</param>
+    /// <param name="approvals">The one approval policy (build-simple-approvals); null keeps the strict rule: a second person is required.</param>
     public ProjectConnectionLinkService(
         IProjectConnectionLinkStore store, IProjectLinkProjectAccess access, IProjectLinkAudit audit, IProjectLinkRateLimiter limiter, IProjectLinkLoginStore logins,
-        CatalogCallerGuard guard, ILogger<ProjectConnectionLinkService> logger)
+        CatalogCallerGuard guard, ILogger<ProjectConnectionLinkService> logger, IApprovalPolicy? approvals = null)
     {
+        _approvals = approvals;
         _store = store;
         _access = access;
         _audit = audit;
@@ -230,6 +234,30 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
+    /// 1. Rate limit (429). The caller must be a project admin of the project (404 for an unreachable or missing one, 403 PROJECT_ADMIN_REQUIRED), through the one IProjectAccessPolicy; a link outside a project needs a tenant Admin.
+    /// 2. Validate the login and the data scope with the SAME rules as a link request, against the facts of the Draft connection (its Draft revision's pair, its type, and the operations of its Draft manifest).
+    /// 3. Return the new link and its Pending first revision for the submission's transaction to insert; nothing is written here and no audit record is written here (the submission's own audit records
+    ///    the link revision id, and the approval's record carries it too).
+    /// </remarks>
+    public async Task<NewLinkRequest> PrepareDraftLinkAsync(Guid connectionId, DraftLinkContext draft, SubmissionLinkRequest request, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = _guard.Current();
+        Limit(userId);
+        await RequireWriterAsync(tenantId, userId, request.ProjectId, cancellationToken).ConfigureAwait(false);
+        var facts = new LinkConnectionFacts(connectionId, draft.Name, draft.TypeKey, false, true, draft.PairTargetType, draft.PairScopeName, draft.MailboxProtocol, null);
+        var (asset, scope, keys) = await ValidateContentAsync(
+            tenantId, facts, request.ProjectId, request.CredentialAssetId, string.IsNullOrWhiteSpace(request.DataScope) ? "all" : request.DataScope, request.Operations, cancellationToken, draft.Operations).ConfigureAwait(false);
+        return new NewLinkRequest(tenantId, Guid.NewGuid(), Guid.NewGuid(), connectionId, request.ProjectId, userId, asset, scope, keys, false);
+    }
+
+    /// <summary>The approval re-check (SE-P10) the connection approval runs over the tied link, over the rows its own transaction just wrote.</summary>
+    /// <param name="snapshot">The locked facts.</param>
+    /// <returns>Null when everything still holds; otherwise a short reason (the answer is 409 LINK_CHANGED).</returns>
+    public static string? RecheckForConnectionApproval(ApprovalSnapshot snapshot) => Recheck(snapshot);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
     /// 1. Rate limit. The link must be live (404); the caller must be a project admin of its project (404, 403) or a tenant Admin for an outside-project link.
     /// 2. An open change is 409 CHANGE_PENDING. The connection must still be Active.
     /// 3. Validate the content as for a request; compare with the approved revision: nothing different is 400 NO_CHANGE, else the change kind is login, data or both.
@@ -302,7 +330,8 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
         var previous = link.Approved is { } approved && approved.RevisionId != revision.RevisionId ? approved : null;
         var previousKeys = previous is null ? Array.Empty<string>() : (await _store.FindRevisionAsync(tenantId, previous.RevisionId, cancellationToken).ConfigureAwait(false))?.Operations ?? Array.Empty<string>();
         var names = await _store.ReadDisplayNamesAsync(tenantId, revision.RequestedBy is { } requester ? new[] { requester } : Array.Empty<Guid>(), cancellationToken).ConfigureAwait(false);
-        var own = revision.RequestedBy == userId;
+        // build-simple-approvals: your own request can be approved by you only when the tenant does not require a second person (the real decision is made again on Approve).
+        var own = revision.RequestedBy == userId && await _approvals.RequireSecondPersonOrStrictAsync(tenantId, cancellationToken).ConfigureAwait(false);
         var pending = revision.Status == ProjectLinkRules.StatusPending && link.RemovedAt is null;
         var evidence = await _store.ReadLoginEvidenceAsync(tenantId, link.LinkId, link.ConnectionId, revision.TargetType, revision.ScopeName, cancellationToken).ConfigureAwait(false);
         var cannotCheck = CannotCheck(connection, link, revision) ?? (evidence.JobOpen ? LinkLoginRule.JobOpenCode : null);
@@ -448,11 +477,17 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     public async Task ApproveAsync(Guid revisionId, string? comment, CancellationToken cancellationToken)
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
-        var detail = await DecidableAsync(tenantId, userId, revisionId, comment, cancellationToken).ConfigureAwait(false);
+        var (detail, selfApproved) = await DecidableAsync(tenantId, userId, revisionId, comment, cancellationToken).ConfigureAwait(false);
         if (await LoginBlocksAsync(tenantId, detail, cancellationToken).ConfigureAwait(false))
         {
             // Early and advisory (no Granted record for a refusal known up front); the approval transaction repeats it under the locks and stays the authority.
             throw new ProjectConnectionLinkException(LinkLoginRule.RefusalCode, 409, LinkLoginRule.RefusalMessage);
+        }
+
+        if (selfApproved)
+        {
+            // Marked only for an approval, and only once every refusal above has passed (S3): the record the next line writes carries SelfApproved.
+            _audit.Describe(new ProjectLinkAuditFacts(SelfApproved: true));
         }
 
         await _audit.RequireAsync(cancellationToken).ConfigureAwait(false);
@@ -465,7 +500,7 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     public async Task RejectAsync(Guid revisionId, string? comment, CancellationToken cancellationToken)
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
-        var detail = await DecidableAsync(tenantId, userId, revisionId, comment, cancellationToken).ConfigureAwait(false);
+        var (detail, _) = await DecidableAsync(tenantId, userId, revisionId, comment, cancellationToken).ConfigureAwait(false);
         await _audit.RequireAsync(cancellationToken).ConfigureAwait(false);
         await _store.RejectAsync(tenantId, revisionId, userId, comment, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Project link revision rejected: link {LinkId}, revision {RevisionId}, tenant {TenantId}, decider {UserId}.", detail.Link.LinkId, revisionId, tenantId, userId);
@@ -549,14 +584,14 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
         return LinkLoginRule.Blocks(evidence.Verdict);
     }
 
-    /// <summary>The checks both decisions share: comment shape, the revision exists and is Pending, and the decider is not the requester. Describes the audit facts on the way.</summary>
+    /// <summary>The checks both decisions share: comment shape, the revision exists and is Pending, and the decider is not the requester. Describes the audit facts on the way, except the self-approved mark, which the caller sets (approval only).</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="userId">The decider.</param>
     /// <param name="revisionId">The revision.</param>
     /// <param name="comment">The comment.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>The revision with its link.</returns>
-    private async Task<LinkRevisionDetail> DecidableAsync(Guid tenantId, Guid userId, Guid revisionId, string? comment, CancellationToken cancellationToken)
+    /// <returns>The revision with its link, and whether the decider is the requester and the tenant allows it (a self-approval; the approve path marks the audit, reject never does).</returns>
+    private async Task<(LinkRevisionDetail Detail, bool SelfApproved)> DecidableAsync(Guid tenantId, Guid userId, Guid revisionId, string? comment, CancellationToken cancellationToken)
     {
         _audit.Describe(new ProjectLinkAuditFacts(RevisionId: revisionId));
         if (!ProjectLinkRules.IsValidComment(comment))
@@ -571,12 +606,16 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
             throw AlreadyDecided();
         }
 
-        if (detail.Revision.RequestedBy == userId)
+        // The one approval rule (build-simple-approvals): the requester is refused only while the tenant requires a second person; otherwise the decision is marked self-approved.
+        var requireSecondPerson = await _approvals.RequireSecondPersonOrStrictAsync(tenantId, cancellationToken).ConfigureAwait(false);
+        var makers = detail.Revision.RequestedBy is { } requester ? new[] { requester } : Array.Empty<Guid>();
+        var verdict = _approvals.JudgeOrStrict(requireSecondPerson, userId, makers);
+        if (verdict == ApprovalVerdict.Refused)
         {
             throw new ProjectConnectionLinkException("MAKER_CHECKER", 403, "You cannot approve or reject your own request. A different person with connectors.publish must decide it.");
         }
 
-        return detail;
+        return (detail, verdict == ApprovalVerdict.SelfApproved);
     }
 
     /// <summary>Describes the audit facts of a stored revision.</summary>
@@ -707,7 +746,8 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     /// 2. Data: all takes no keys; selected takes 1 to 500 distinct keys, each an operation of the connection (400 OPERATION_UNKNOWN); a connection with no operations is always all (400 DATA_SCOPE_INVALID).
     /// </remarks>
     private async Task<(LinkAssetFacts? Asset, string Scope, IReadOnlyList<string> Keys)> ValidateContentAsync(
-        Guid tenantId, LinkConnectionFacts connection, Guid? projectId, Guid? assetId, string? dataScope, IReadOnlyList<string?>? operations, CancellationToken cancellationToken)
+        Guid tenantId, LinkConnectionFacts connection, Guid? projectId, Guid? assetId, string? dataScope, IReadOnlyList<string?>? operations, CancellationToken cancellationToken,
+        IReadOnlyList<ConnectionOperation>? offeredOverride = null)
     {
         LinkAssetFacts? asset = null;
         if (connection.PairTargetType is null)
@@ -758,7 +798,7 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
             return (asset, scope, keys);
         }
 
-        var offered = await _store.ListOperationsAsync(tenantId, connection.ConnectionId, cancellationToken).ConfigureAwait(false);
+        var offered = offeredOverride ?? await _store.ListOperationsAsync(tenantId, connection.ConnectionId, cancellationToken).ConfigureAwait(false);
         if (offered.Count == 0 || keys.Count == 0)
         {
             throw new ProjectConnectionLinkException("DATA_SCOPE_INVALID", 400, offered.Count == 0
