@@ -75,7 +75,8 @@ public sealed class IntakeAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Text("to", 2000),
             AuditAttributeSpec.Text("cc", 2000),
             AuditAttributeSpec.Text("bcc", 2000),
-            AuditAttributeSpec.Text("recipientListSha256", 64),
+            // A Digest, not Text: a 64-character hex hash matches the secret guard's long-hex rule, so as Text every send with recipients was refused.
+            AuditAttributeSpec.Digest("recipientListSha256"),
             AuditAttributeSpec.Flag("hasAttachment", loggable: true),
             AuditAttributeSpec.Flag("html", loggable: true),
             AuditAttributeSpec.Flag("test", loggable: true),
