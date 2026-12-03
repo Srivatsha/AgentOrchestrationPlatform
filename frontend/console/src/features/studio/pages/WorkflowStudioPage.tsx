@@ -538,7 +538,7 @@ export function WorkflowStudioPage() {
    */
   async function handlePublish(): Promise<void> {
     if (!canAuthor) {
-      setPublishState({ kind: 'failed', message: 'Your personas do not allow saving workflows.' });
+      setPublishState({ kind: 'failed', message: 'Your roles do not allow saving workflows.' });
       return;
     }
     if (draftLoading) return;

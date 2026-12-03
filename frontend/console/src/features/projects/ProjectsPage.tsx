@@ -373,7 +373,7 @@ export function ProjectsPage() {
         tabs={{ label: 'Project sections', tabs: visibleTabs.map((t) => ({ id: t.key, label: t.key === 'connections' ? connectionsLabel : t.label })), value: activeTab, onChange: (id) => setActiveTab(id as TabKey) }}
         notices={
           <>
-            {readOnly && <ReadOnlyNote>You can view projects, but your personas do not allow creating, editing or archiving them.</ReadOnlyNote>}
+            {readOnly && <ReadOnlyNote>You can view projects, but your roles do not allow creating, editing or archiving them.</ReadOnlyNote>}
             {archiveError && (
               <p className="text-sm text-danger" role="alert">
                 {archiveError}
@@ -452,7 +452,7 @@ export function ProjectsPage() {
         tabs={<Tabs label="Projects sections" value="projects" tabs={[{ id: 'projects', label: 'Projects' }, { id: 'shared', label: 'Shared assets' }]} onChange={(id) => id === 'shared' && navigate(SHARED_PROJECTS_PATH)} />}
       />
 
-      {readOnly && <ReadOnlyNote>You can view projects, but your personas do not allow creating, editing or archiving them.</ReadOnlyNote>}
+      {readOnly && <ReadOnlyNote>You can view projects, but your roles do not allow creating, editing or archiving them.</ReadOnlyNote>}
 
       {isLoading && <p className="text-sm text-ink-soft">Loading projects…</p>}
       {error && (

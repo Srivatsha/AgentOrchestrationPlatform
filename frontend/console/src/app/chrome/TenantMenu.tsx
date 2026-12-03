@@ -132,7 +132,7 @@ export function TenantMenu({ label, tenantId, memberships, onSwitch, switching }
               <span className="min-w-0">
                 <span className="block truncate font-medium">{m.tenantName}</span>
                 <span className="block truncate text-xs text-ink-muted">
-                  {m.personas.length > 0 ? m.personas.join(', ') : 'No personas'}
+                  {m.personas.length > 0 ? m.personas.join(', ') : 'No roles'}
                   {m.isCurrent ? ' (current)' : ''}
                 </span>
               </span>

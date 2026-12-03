@@ -11,6 +11,7 @@
  *
  * Updated 2026-11-25 (build-setup-getting-started): Configure gains Connections (connections, Advanced definitions, email intakes), moved out of Agent Hub; it shows to holders of connectors.manage.
  * Updated 2026-11-25 (starter agents 2): Connections also shows to holders of connectors.publish (the Approver persona), who get read-only pages plus Approve.
+ * Updated 2026-12-02 (build-access-page): Configure's Users and Personas items became one item, Access (/access).
  * Updated 2026-11-15 (build-console-nav-consolidation): Queues and Assets left the nav (owner decision). Queues are a tab of
  * Runs; assets live under Projects, with a "Shared" entry for tenant-wide ones. The old /queues and /assets routes redirect.
  */
@@ -22,7 +23,6 @@ import {
   IconDashboard,
   IconModels,
   IconPersonas,
-  IconUsers,
   IconProjects,
   IconRelease,
   IconRuns,
@@ -91,8 +91,8 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
       { to: '/projects', label: 'Projects', icon: (size) => <IconProjects size={size} />, scoped: true },
       // Connections (build-setup-getting-started, owner 2026-11-25): moved here from Agent Hub; tenant and project admins, i.e. holders of connectors.manage, or connectors.publish for the read-only approve view.
       { to: '/connections', label: 'Connections', icon: (size) => <IconConnections size={size} />, anyPermission: [PERMISSIONS.connectorsManage, PERMISSIONS.connectorsPublish], scoped: true },
-      { to: '/users', label: 'Users', icon: (size) => <IconUsers size={size} />, permission: PERMISSIONS.personasManage },
-      { to: '/personas', label: 'Personas', icon: (size) => <IconPersonas size={size} /> },
+      // Access (build-access-page, owner 2026-12-02): replaces Users and Personas; tabs People, Roles and permissions, Approval rule. Open to everyone signed in; email and status inside need personas.manage.
+      { to: '/access', label: 'Access', icon: (size) => <IconPersonas size={size} /> },
       { to: '/models', label: 'Models', icon: (size) => <IconModels size={size} />, permission: PERMISSIONS.llmSettingsManage },
     ],
   },

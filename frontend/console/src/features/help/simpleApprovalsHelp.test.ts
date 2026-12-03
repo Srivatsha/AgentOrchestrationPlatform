@@ -1,6 +1,6 @@
 /**
  * File: simpleApprovalsHelp.test.ts
- * Added 2026-12-02 (build-simple-approvals). Proves the help pages carry the one-person approval rule: Personas documents the "Approval rule" tab
+ * Added 2026-12-02 (build-simple-approvals). Proves the help pages carry the one-person approval rule: Access documents the "Approval rule" tab
  * (default on, Admin only, confirmation before turning it off, audited self-approval), and the agent, connector and environment pages no longer say
  * the author may never publish (the rule now follows the tenant setting).
  */
@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { findGuidePage } from './guide';
 
 describe('Simple approvals help', () => {
-  it('documents the Approval rule on the Personas page', () => {
-    const page = findGuidePage('personas');
+  it('documents the Approval rule on the Access page', () => {
+    const page = findGuidePage('access');
     expect(page?.headings.map((h) => h.text)).toContain('Approval rule');
     const text = page?.markdown ?? '';
     expect(text).toContain('Require a second person to approve');

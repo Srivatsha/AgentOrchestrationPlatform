@@ -44,7 +44,7 @@ export function usePersonas(): UsePersonasResult {
         if (!cancelled) setPersonas(result);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof ApiError ? err : new ApiError('Failed to load personas.', null, 'unknown'));
+        if (!cancelled) setError(err instanceof ApiError ? err : new ApiError('Failed to load roles.', null, 'unknown'));
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false);

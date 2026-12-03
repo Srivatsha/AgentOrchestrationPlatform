@@ -83,7 +83,7 @@ If the delete fails, an error is shown above the list.
 
 ## If you cannot see New asset, Edit or Delete
 
-Your personas do not include the permission to manage assets. See [Getting started](/help/getting-started#personas-and-what-each-can-do).
+Your roles do not include the permission to manage assets. See [Getting started](/help/getting-started#roles-and-what-each-can-do).
 
 ## Long lists
 

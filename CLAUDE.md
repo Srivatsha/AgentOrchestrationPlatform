@@ -84,5 +84,5 @@ cd frontend/console; npm run build; npx vitest run
   - Build: Workflow Studio, Agent Hub (agents, templates, tools, node types; for developers and business users, who create agents on top of connections)
   - Release: Environments
   - Execution: Runs (with a Queues tab), Approvals
-  - Configure: Projects (with project and shared assets), Connections (connections, connector definitions, email intakes; tenant and project admins only, owner 2026-11-25), Users, Personas, Models
+  - Configure: Projects (with project and shared assets), Connections (connections, connector definitions, email intakes; tenant and project admins only, owner 2026-11-25), Access (people, roles, approval rule; replaces Users and Personas, owner 2026-12-02; the word "persona" is code-only, the screen says "role"), Models
 - **Product names:** the workflow builder is "Workflow Studio". Agents, tools, connectors and node types live in **Agent Hub** (owner, 2026-11-12; formerly planned as "Library"; not "Marketplace", which would imply third-party listings). The chunk keeps its id `build-library-console`.

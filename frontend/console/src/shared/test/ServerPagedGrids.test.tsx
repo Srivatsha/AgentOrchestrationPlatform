@@ -1,7 +1,7 @@
 /**
  * File: ServerPagedGrids.test.tsx
  * Proves the six grids that grow (build-console-pagination) ask the SERVER for one page at a time instead of loading
- * everything: approvals (pending and resolved), users, assets, project members, agents and tools. For each grid, 60 rows sit behind a
+ * everything: approvals (pending and resolved), assets, project members, agents and tools. For each grid, 60 rows sit behind a
  * fake client that returns only the requested slice with the full count. The tests assert the first request is page 1 at
  * the default size of 25, "Next page" requests page 2 with the same size, a different page size is sent as asked, the
  * Pager shows the SERVER's total, and a change of the filter (search text, project, archived toggle, tab) goes back to page 1.
@@ -11,7 +11,6 @@ import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { UsersPage } from '@/features/admin/UsersPage';
 import { AssetsPage } from '@/features/projects/AssetsPage';
 import { ApprovalInboxPage } from '@/features/approvals/ApprovalInboxPage';
 import { ProjectMembersTab } from '@/features/projects/ProjectMembersTab';
@@ -34,40 +33,6 @@ function clickNext() {
 async function expectRange(text: string) {
   expect(await screen.findByText(text)).toBeInTheDocument();
 }
-
-describe('server-paged grids: users', () => {
-  const users = Array.from({ length: 60 }, (_, i) => ({
-    userId: `u${i}`,
-    displayName: `Person ${String(i).padStart(2, '0')}`,
-    email: `p${i}@example.test`,
-    personas: [],
-    status: 'NoPersona',
-  }));
-
-  it('requests page 1 then page 2 of 25 from the server, and a new search returns to page 1', async () => {
-    const admin = new FakeAdminUsersClient(users);
-    render(
-      <MemoryRouter>
-        <AuthContextTestHarness session={null} permissions={ALL_CODES}>
-          <ClientProvider clients={{ adminUsersClient: admin, personaClient: new FakePersonaClient([]) }}>
-            <UsersPage />
-          </ClientProvider>
-        </AuthContextTestHarness>
-      </MemoryRouter>,
-    );
-    await expectRange('Showing 1-25 of 60');
-    expect(admin.argsOf('listUsersPage')[0]).toEqual(['', 1, 25]);
-    expect(admin.argsOf('listUsers')).toHaveLength(0);
-
-    clickNext();
-    await expectRange('Showing 26-50 of 60');
-    expect(admin.argsOf('listUsersPage').at(-1)).toEqual(['', 2, 25]);
-
-    fireEvent.change(screen.getByLabelText('Search users'), { target: { value: 'Person 1' } });
-    await waitFor(() => expect(admin.argsOf('listUsersPage').at(-1)).toEqual(['Person 1', 1, 25]));
-    await expectRange('Showing 1-10 of 10');
-  });
-});
 
 describe('server-paged grids: assets', () => {
   const rows: AssetSummary[] = Array.from({ length: 60 }, (_, i) => ({

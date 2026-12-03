@@ -21,7 +21,7 @@ On **All projects** the table shows each project's **Workflows**, **Members**, *
 - **Assets:** the project's [assets](/help/assets).
 - **Queues:** a link to the Queues tab of Runs, filtered to this project. Queues are managed there. See [queues](/help/queues).
 - **Runs:** the project's [runs](/help/runs). Back from a run returns to this tab.
-- **Members:** who belongs to the project and with which persona. See below.
+- **Members:** who belongs to the project and with which role. See below.
 - **AI keys:** the project's own AI provider keys. It shows if you may manage LLM settings. See below.
 - **Usage:** the project's AI tokens and cost. It shows if you may view usage. See below.
 
@@ -38,10 +38,10 @@ Anyone signed in can look at Shared. Creating, editing and deleting need the sam
 
 Membership decides who can see a project and its workflows, runs, queues and assets. A person who is not a member does not see the project at all. A project you cannot see is reported as not found.
 
-The **Members** tab lists each member's name and persona. If you are an Admin or an owner of the project, you also see the controls:
+The **Members** tab lists each member's name and role. If you are an Admin or an owner of the project, you also see the controls:
 
 1. Choose a **User** from the tenant. People who are already members are not offered.
-2. Choose the **Persona in this project**: Project Owner, Author, Approver, Viewer or Operator (an Operator runs and watches workflows but cannot edit or publish them). Admin cannot be a project persona.
+2. Choose the **Role in this project**: Project Owner, Author, Approver, Viewer or Operator (an Operator runs and watches workflows but cannot edit or publish them). Admin cannot be a project role.
 3. Select **Add member**.
 
 To remove someone, select **Remove** on their row and confirm. They can no longer see the project. Their account and other projects are not affected.
@@ -62,7 +62,7 @@ The **AI keys** tab lists each AI provider with **Set** or **Not set**, the last
 
 Keys are write-only. Paste a key and select **Set key** or **Replace**. It is saved and the field is emptied. You can never see or copy it afterwards. **Delete** removes it after you confirm. If the tab says key storage is not configured, setting a key is disabled until the server is set up (see [Models](/help/models#provider-keys)).
 
-The **Usage** tab shows AI tokens (prompt and completion), cost in US dollars and the number of calls for a date range, by model or by user, with a total row. The default is the last 30 days and the most is 366. If you cannot see these tabs, your personas do not include the matching permission. An Admin or an owner of the project can manage its keys.
+The **Usage** tab shows AI tokens (prompt and completion), cost in US dollars and the number of calls for a date range, by model or by user, with a total row. The default is the last 30 days and the most is 366. If you cannot see these tabs, your roles do not include the matching permission. An Admin or an owner of the project can manage its keys.
 
 ## Connections tab
 
@@ -105,7 +105,7 @@ Restoring deletes nothing. If it fails, for example because you are not allowed,
 
 ## If you cannot see New project, Edit or Archive
 
-Your personas do not include the permission to manage projects. The page then shows a note that it is read-only. See [Getting started](/help/getting-started#personas-and-what-each-can-do).
+Your roles do not include the permission to manage projects. The page then shows a note that it is read-only. See [Getting started](/help/getting-started#roles-and-what-each-can-do).
 
 ## Long lists
 

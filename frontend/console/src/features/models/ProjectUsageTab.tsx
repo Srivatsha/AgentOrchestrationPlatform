@@ -20,7 +20,7 @@ import { useLlmAccess } from './useLlmAccess';
 export function ProjectUsageTab({ projectId }: { projectId: string }) {
   const { canViewUsage } = useLlmAccess();
   const [group, setGroup] = useState<UsageGroup>('model');
-  if (!canViewUsage) return <ReadOnlyNote>Your personas do not allow viewing LLM usage.</ReadOnlyNote>;
+  if (!canViewUsage) return <ReadOnlyNote>Your roles do not allow viewing LLM usage.</ReadOnlyNote>;
   return (
     <div className="flex flex-col gap-3">
       <Tabs

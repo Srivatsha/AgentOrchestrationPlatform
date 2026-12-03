@@ -16,8 +16,7 @@ import approvals from './content/approvals.md?raw';
 import queues from './content/queues.md?raw';
 import projects from './content/projects.md?raw';
 import assets from './content/assets.md?raw';
-import personas from './content/personas.md?raw';
-import users from './content/users.md?raw';
+import access from './content/access.md?raw';
 import models from './content/models.md?raw';
 import glossary from './content/glossary.md?raw';
 import extending from './content/extending-node-types-and-connectors.md?raw';
@@ -94,8 +93,7 @@ const PAGE_DEFS: ReadonlyArray<{ slug: string; group: string; markdown: string }
   { slug: 'add-a-connection', group: 'Configure', markdown: addConnection },
   { slug: 'project-connections', group: 'Configure', markdown: projectConnections },
   { slug: 'connectors', group: 'Configure', markdown: connectorDefs },
-  { slug: 'users', group: 'Configure', markdown: users },
-  { slug: 'personas', group: 'Configure', markdown: personas },
+  { slug: 'access', group: 'Configure', markdown: access },
   { slug: 'models', group: 'Configure', markdown: models },
   { slug: 'key-rotation', group: 'Configure', markdown: keyRotation },
   { slug: 'glossary', group: 'Reference', markdown: glossary },

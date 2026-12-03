@@ -108,7 +108,7 @@ export function PersonaPermissionGrid({
         </div>
       </div>
       <div className="text-sm text-ink-soft">
-        <p>Built-in personas; changing permissions comes later.</p>
+        <p>Built-in roles; changing permissions comes later.</p>
         <p>
           Levels follow today&apos;s rules; separate Tenant Admin and Project
           Admin permissions come later.
@@ -121,7 +121,7 @@ export function PersonaPermissionGrid({
           onMouseLeave={() => setHotCol(null)}
         >
           <caption className="sr-only">
-            Which permissions each persona grants
+            Which permissions each role grants
           </caption>
           <colgroup>
             <col className="w-[38%]" />

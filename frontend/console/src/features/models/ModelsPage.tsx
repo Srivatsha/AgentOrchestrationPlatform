@@ -195,7 +195,7 @@ export function ModelsPage() {
       {!canManageTenant && (
         <ReadOnlyNote>
           You can view these settings, but changing them needs the Admin
-          persona.
+          role.
         </ReadOnlyNote>
       )}
       {pageError && <Alert tone="danger">{pageError}</Alert>}

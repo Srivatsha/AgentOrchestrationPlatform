@@ -72,8 +72,8 @@ const NOUNS: Readonly<Record<string, string>> = {
   queue: 'queues',
   queues: 'queues',
   usage: 'usage',
-  persona: 'personas',
-  personas: 'personas',
+  persona: 'roles',
+  personas: 'roles',
   user: 'users',
   users: 'users',
 };

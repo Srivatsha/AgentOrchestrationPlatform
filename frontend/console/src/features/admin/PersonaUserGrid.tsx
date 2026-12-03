@@ -1,7 +1,8 @@
 /**
  * File: PersonaUserGrid.tsx
- * The Personas page's "Users and personas" grid: one row per user (about 40px high), one column per persona, a checked box where the
- * user holds the persona. For a caller who may manage personas every box is a real checkbox button that assigns or revokes (the
+ * The Access page's People grid (build-access-page: email and a Status column show only when the page passes `showEmail` and
+ * `showStatus`, i.e. to holders of `personas.manage`): one row per user (about 40px high), one column per role, a checked box where the
+ * user holds the role. For a caller who may manage roles every box is a real checkbox button that assigns or revokes (the
  * page decides what happens on click); without that permission the same grid is read-only (the check is plain text with an
  * accessible name). Fixed layout: the user column takes about 30% and the personas share the rest, so there is no sideways scroll at
  * normal widths. The user cell is a plain white cell (name in regular case, email small and muted beneath), not a header cell.
@@ -25,7 +26,14 @@ export interface PersonaUserGridProps {
   readonly busyKey: string | null;
   /** Called with the user and persona of the clicked cell. */
   readonly onToggle: (user: AdminUser, persona: Persona) => void;
+  /** Show each person's email under their name (callers holding `personas.manage` only). Defaults to false. */
+  readonly showEmail?: boolean;
+  /** Show a Status column (callers holding `personas.manage` only). Defaults to false. */
+  readonly showStatus?: boolean;
 }
+
+/** The words on screen for a user status (the API's `NoPersona` reads "No role"). */
+export const statusLabel = (status: string): string => (status === 'NoPersona' ? 'No role' : status);
 
 /** The key that names one cell. */
 export const cellKey = (userId: string, roleId: string): string => `${userId}|${roleId}`;
@@ -41,16 +49,17 @@ export const cellKey = (userId: string, roleId: string): string => `${userId}|${
  * 3. With manage permission, render a checkbox named "<User>: <Persona>, assigned. Click to revoke" (or "not assigned. Click to assign");
  *    otherwise render the state as text only.
  */
-export function PersonaUserGrid({ users, personas, canManage, busyKey, onToggle }: PersonaUserGridProps) {
+export function PersonaUserGrid({ users, personas, canManage, busyKey, onToggle, showEmail = false, showStatus = false }: PersonaUserGridProps) {
   return (
     <div className="table-card overflow-x-auto">
       <table className="data-table table-fixed" data-testid="persona-user-grid">
-        <caption className="sr-only">Which users hold which personas</caption>
+        <caption className="sr-only">Which users hold which roles</caption>
         <colgroup>
           <col className="w-[30%]" />
           {personas.map((p) => (
             <col key={p.roleId} />
           ))}
+          {showStatus && <col className="w-[10%]" />}
         </colgroup>
         <thead>
           <tr>
@@ -60,6 +69,7 @@ export function PersonaUserGrid({ users, personas, canManage, busyKey, onToggle 
                 {p.name}
               </th>
             ))}
+            {showStatus && <th scope="col">Status</th>}
           </tr>
         </thead>
         <tbody>
@@ -67,7 +77,7 @@ export function PersonaUserGrid({ users, personas, canManage, busyKey, onToggle 
             <tr key={u.userId} data-testid={`persona-user-row-${u.userId}`} className="h-10">
               <td data-testid="persona-user-cell" className="truncate bg-surface py-1 text-left text-ink">
                 <span className="font-medium">{u.displayName}</span>
-                <span className="block truncate text-xs text-ink-muted">{u.email}</span>
+                {showEmail && <span className="block truncate text-xs text-ink-muted">{u.email}</span>}
               </td>
               {personas.map((p) => {
                 const held = u.personas.some((h) => h.personaRoleId === p.roleId);
@@ -97,6 +107,11 @@ export function PersonaUserGrid({ users, personas, canManage, busyKey, onToggle 
                   </td>
                 );
               })}
+              {showStatus && (
+                <td data-testid="persona-user-status" className={`truncate py-1 text-sm ${u.status === 'Active' ? 'text-success' : 'text-warning'}`}>
+                  {statusLabel(u.status)}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

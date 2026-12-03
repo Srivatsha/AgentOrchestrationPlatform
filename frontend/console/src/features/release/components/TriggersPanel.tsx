@@ -267,7 +267,7 @@ export function TriggersPanel({ workflowId, client, onClose, projectId = null, q
 
           {!canAuthor && (
             <p className="text-xs text-ink-muted" data-testid="triggers-read-only">
-              Read-only: your personas do not allow changing triggers. You can see what is configured.
+              Read-only: your roles do not allow changing triggers. You can see what is configured.
             </p>
           )}
 

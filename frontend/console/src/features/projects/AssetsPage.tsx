@@ -302,7 +302,7 @@ export function AssetsPage({
         }
       />
 
-      {readOnly && <ReadOnlyNote>You can view assets, but your personas do not allow creating, editing or deleting them.</ReadOnlyNote>}
+      {readOnly && <ReadOnlyNote>You can view assets, but your roles do not allow creating, editing or deleting them.</ReadOnlyNote>}
 
       {actionError && (
         <p className="text-sm text-danger" role="alert">

@@ -46,7 +46,7 @@ To undo a promotion, choose **Roll back** for that environment and select **Conf
 
 #### Maker-checker
 
-Some environments require a separate approver. The page tells you which ("Promoting to Staging or Prod must be approved by someone other than the version's author", for example). When you try to promote a version you saved yourself to one of those, the server refuses and the page shows its message beginning **Refused by maker-checker**. Ask another person who holds the promote permission to promote it. This follows the tenant's **Require a second person** setting (Personas > Approval rule): when an Admin turns it off, you can promote your own version.
+Some environments require a separate approver. The page tells you which ("Promoting to Staging or Prod must be approved by someone other than the version's author", for example). When you try to promote a version you saved yourself to one of those, the server refuses and the page shows its message beginning **Refused by maker-checker**. Ask another person who holds the promote permission to promote it. This follows the tenant's **Require a second person** setting (Roles > Approval rule): when an Admin turns it off, you can promote your own version.
 
 Which environments need a separate approver is configuration on the server. By default Dev does not, and Staging and Prod do.
 

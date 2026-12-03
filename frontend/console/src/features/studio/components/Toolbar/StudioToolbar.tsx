@@ -137,7 +137,7 @@ export function saveVersionState(p: {
 }): { disabled: boolean; title: string } {
   const disabled = !p.canAuthor || p.draftLoading || p.blockingIssueCount > 0 || p.publishState.kind === 'publishing' || p.conflictActive;
   const title = !p.canAuthor
-    ? `Your personas do not allow saving workflows (${ACTION_PERMISSIONS['workflow.author']}).`
+    ? `Your roles do not allow saving workflows (${ACTION_PERMISSIONS['workflow.author']}).`
     : p.draftLoading
     ? 'Loading the draft. Save version is available once it has loaded.'
     : p.conflictActive
@@ -202,7 +202,7 @@ export function StudioLifecycleActions(props: StudioLifecycleActionsProps) {
       <Button
         onClick={onTestRun}
         disabled={!hasWorkflow || !canStartRun || testRunState.kind === 'starting'}
-        title={!canStartRun ? `Your personas do not allow starting runs (${ACTION_PERMISSIONS['run.start']}).` : hasWorkflow ? 'Choose an input and run the version promoted to Dev (not this draft), then open it in Runs' : 'Open a workflow first'}
+        title={!canStartRun ? `Your roles do not allow starting runs (${ACTION_PERMISSIONS['run.start']}).` : hasWorkflow ? 'Choose an input and run the version promoted to Dev (not this draft), then open it in Runs' : 'Open a workflow first'}
         className={BAR_BUTTON}
         data-testid="test-run-button"
       >
@@ -280,7 +280,7 @@ export function StudioToolbar({
 }: StudioToolbarProps) {
   const saveDisabled = !canAuthor || draftLoading || blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
   const saveTitle = !canAuthor
-    ? `Your personas do not allow saving workflows (${ACTION_PERMISSIONS['workflow.author']}).`
+    ? `Your roles do not allow saving workflows (${ACTION_PERMISSIONS['workflow.author']}).`
     : draftLoading
     ? 'Loading the draft. Save version is available once it has loaded.'
     : conflictActive
@@ -380,7 +380,7 @@ export function StudioToolbar({
         size="sm"
         onClick={onTestRun}
         disabled={!hasWorkflow || !canStartRun || testRunState.kind === 'starting'}
-        title={!canStartRun ? `Your personas do not allow starting runs (${ACTION_PERMISSIONS['run.start']}).` : hasWorkflow ? 'Choose an input and run the version promoted to Dev (not this draft), then open it in Runs' : 'Open a workflow first'}
+        title={!canStartRun ? `Your roles do not allow starting runs (${ACTION_PERMISSIONS['run.start']}).` : hasWorkflow ? 'Choose an input and run the version promoted to Dev (not this draft), then open it in Runs' : 'Open a workflow first'}
         className={BAR_BUTTON}
         data-testid="test-run-button"
       >

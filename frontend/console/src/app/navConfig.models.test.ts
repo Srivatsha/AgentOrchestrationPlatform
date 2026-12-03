@@ -1,7 +1,7 @@
 /**
  * File: navConfig.models.test.ts
  * Added 2026-11-12 (build-llm-provider-settings). Configure > Models sits in the Configure group beside
- * Projects and Personas, and shows only to users holding llm.settings.manage.
+ * Projects and Access, and shows only to users holding llm.settings.manage.
  */
 import { describe, expect, it } from 'vitest';
 import { NAV_GROUPS } from './navConfig';
@@ -13,11 +13,11 @@ function configureLabels(codes: string[]): string[] {
 }
 
 describe('Configure > Models nav entry', () => {
-  it('is in the Configure group after Personas', () => {
-    expect(configureLabels(['llm.settings.manage'])).toEqual(['Projects', 'Personas', 'Models']);
+  it('is in the Configure group after Access', () => {
+    expect(configureLabels(['llm.settings.manage'])).toEqual(['Projects', 'Access', 'Models']);
   });
 
   it('is hidden without llm.settings.manage', () => {
-    expect(configureLabels([])).toEqual(['Projects', 'Personas']);
+    expect(configureLabels([])).toEqual(['Projects', 'Access']);
   });
 });

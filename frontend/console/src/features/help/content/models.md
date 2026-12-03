@@ -2,7 +2,7 @@
 
 The **Models** page (Configure > Models) is where your tenant decides which AI model answers each request, and which provider keys are used to pay for the calls. Agents and workflows never name a real model. They name an **alias** such as `standard` or `high-accuracy`, and this page says what that alias means today. Changing it takes effect on the next call, with no change to any agent or workflow.
 
-You need the permission to manage LLM settings to open the page. Changing the routing table, the project-keys setting and the tenant default keys also needs the Admin persona. Without it you see the table but no buttons, and a note says why. See [Personas](/help/personas).
+You need the permission to manage LLM settings to open the page. Changing the routing table, the project-keys setting and the tenant default keys also needs the Admin role. Without it you see the table but no buttons, and a note says why. See [Access](/help/access).
 
 The page has three tabs:
 - **Models**: the routing table, with **New route** (at the top right of the page), **Edit** and **Delete**.

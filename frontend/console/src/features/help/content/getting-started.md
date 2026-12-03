@@ -15,17 +15,17 @@ If the page says the dev sign-in is not available, this environment has turned t
 
 The user menu at the top right holds **Help**, the **Theme** choice and **Sign out**. Theme offers **System** (follow your device's light or dark setting, the default), **Light** or **Dark**. Your choice is remembered in this browser, and it applies as the page loads. Your session lives in the browser tab's memory, so reloading the page signs you out.
 
-## Personas and what each can do
+## Roles and what each can do
 
-What you can see and do depends on your **personas**. A persona is a named set of permissions, and an administrator assigns personas to users. The Console hides links and buttons you cannot use. That is a convenience only: the server checks every request, and if it refuses one the Console shows the server's message.
+What you can see and do depends on your **roles**. A role is a named set of permissions, and an administrator assigns roles to users. The Console hides links and buttons you cannot use. That is a convenience only: the server checks every request, and if it refuses one the Console shows the server's message.
 
-These are the personas a new tenant starts with. Your tenant may have changed them: the **Personas** page always shows the real list.
+These are the roles a new tenant starts with. Your tenant may have changed them: the **Access** page always shows the real list.
 
-- **Admin:** everything, including assigning and revoking personas, and seeing every project.
-- **Project Owner:** everything except assigning and revoking personas, and archiving or unarchiving tools (only an Admin can do that).
+- **Admin:** everything, including assigning and revoking roles, and seeing every project.
+- **Project Owner:** everything except assigning and revoking roles, and archiving or unarchiving tools (only an Admin can do that).
 - **Author:** view and start runs, cancel runs, build workflows in Workflow Studio, and manage queues and assets. An Author cannot promote a workflow or decide an approval.
 - **Approver:** view runs and workflows, decide approvals, promote workflows, and approve connections (view only otherwise).
-- **Operator:** run and watch workflows without building them: view workflows and runs (including each step's details), start and re-run runs, cancel runs, and manage queues. An Operator cannot build or promote workflows, decide approvals, manage connections, assets, users or personas.
+- **Operator:** run and watch workflows without building them: view workflows and runs (including each step's details), start and re-run runs, cancel runs, and manage queues. An Operator cannot build or promote workflows, decide approvals, manage connections, assets, users or roles.
 - **Viewer:** view runs and workflows, and nothing more.
 
 If a whole page has nothing you are allowed to do, it says so with a short read-only note. If a link you expect is missing from the left navigation, you do not hold the permission it needs. The [glossary](/help/glossary) lists every permission.
@@ -36,7 +36,7 @@ A **tenant** is your organisation's private space on the platform. You only ever
 
 ### Switching tenant
 
-If you belong to more than one tenant, the tenant name at the top right of the header, next to the environment name, is a menu. It lists only the tenants you belong to, with your personas in each, and marks the current one. Choose another tenant to act in it. The Console then drops the project scope (it lives in the page address) and anything loaded for the previous tenant, and takes you to the Dashboard. What you can see and do follows your personas in the tenant you chose, so a link or button you had in one tenant may be missing in another. Your session stays signed in; only a page reload signs you out. If you belong to just one tenant, the header shows its name and no menu.
+If you belong to more than one tenant, the tenant name at the top right of the header, next to the environment name, is a menu. It lists only the tenants you belong to, with your roles in each, and marks the current one. Choose another tenant to act in it. The Console then drops the project scope (it lives in the page address) and anything loaded for the previous tenant, and takes you to the Dashboard. What you can see and do follows your roles in the tenant you chose, so a link or button you had in one tenant may be missing in another. Your session stays signed in; only a page reload signs you out. If you belong to just one tenant, the header shows its name and no menu.
 
 A **project** groups related workflows, assets, queues and runs.
 
@@ -54,7 +54,7 @@ The left navigation has five groups.
 - **Build:** [Workflow Studio](/help/workflow-studio).
 - **Release:** [Environments](/help/environments).
 - **Execution:** [Runs](/help/runs) (its **Queues** tab holds the [queues](/help/queues)) and [Approvals](/help/approvals).
-- **Configure:** [Projects](/help/projects) (a project's [assets](/help/assets) are on its tabs, and tenant-wide ones are under **Shared**), [Personas](/help/personas) and, for Admins, [Users](/help/users).
+- **Configure:** [Projects](/help/projects) (a project's [assets](/help/assets) are on its tabs, and tenant-wide ones are under **Shared**), [Access](/help/access) (people, roles and the approval rule; Admins also see email and status).
 
 Each page has a small **?** beside its title. It opens the part of this guide that explains that page. **Help** in the user menu and the footer **Docs** link open this guide too.
 

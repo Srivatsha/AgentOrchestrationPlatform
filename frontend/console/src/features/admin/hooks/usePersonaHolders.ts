@@ -48,7 +48,7 @@ export function usePersonaHolders(enabled: boolean): UsePersonaHoldersResult {
         if (!cancelled) setHolders(result);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof ApiError ? err : new ApiError('Failed to load persona holders.', null, 'unknown'));
+        if (!cancelled) setError(err instanceof ApiError ? err : new ApiError('Failed to load role holders.', null, 'unknown'));
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false);

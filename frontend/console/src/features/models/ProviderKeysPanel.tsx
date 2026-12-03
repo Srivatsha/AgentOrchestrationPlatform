@@ -253,7 +253,7 @@ export function ProviderKeysPanel({ scope, canChange }: { scope: KeyScope; canCh
           </Link>
         </Alert>
       )}
-      {!canChange && <ReadOnlyNote>You can see which keys are set, but your personas do not allow changing them.</ReadOnlyNote>}
+      {!canChange && <ReadOnlyNote>You can see which keys are set, but your roles do not allow changing them.</ReadOnlyNote>}
       {actionError && <Alert tone="danger">{actionError}</Alert>}
       {notice && <Alert tone="success">{notice}</Alert>}
       <div className="overflow-x-auto rounded-md border border-line bg-surface">
