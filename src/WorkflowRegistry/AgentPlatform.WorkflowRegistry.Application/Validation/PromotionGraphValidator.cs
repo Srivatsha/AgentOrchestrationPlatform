@@ -41,6 +41,8 @@ public static class PromotionGraphValidator
     private static readonly IReadOnlyDictionary<string, string[]> RequiredPropertiesByNodeType = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         ["agent.invoke"] = new[] { "AgentId", "AgentVersionId" },
+        // build-router-step (17.1a): the pin only; the lines and the required fallback are reported with their own codes by RouterRules (ROUTER_FALLBACK_MISSING and the rest), so a missing one is not also a generic missing property.
+        [RouterRules.RouterNodeType] = new[] { "AgentId", "AgentVersionId" },
         ["approval.human"] = new[] { "AssigneeRule", "SlaWindowMinutes" },
         ["decision"] = new[] { "Field", "Operator", "ExpectedValue" },
         ["harness.turn"] = new[] { "SystemInstructions" },
@@ -126,6 +128,8 @@ public static class PromotionGraphValidator
         // build-calculate-step: every Calculate line parsed by the shared expression engine, and the Decision's compare-with binding.
         issues.AddRange(CalculateRules.CheckCalculateNodes(graph));
         issues.AddRange(CalculateRules.CheckDecisionCompareWith(graph));
+        // build-router-step (17.1a): lines, the required fallback, the connections they sit on and the pinned agent's Classifier / Router shape.
+        issues.AddRange(RouterRules.CheckRouterNodes(graph, agentPins));
 
         foreach (var node in graph.Nodes)
         {

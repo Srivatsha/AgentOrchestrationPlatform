@@ -143,6 +143,8 @@ public sealed partial class WorkflowOrchestration
         HumanApprovalNodeExecutor.NodeType,
         // build-send-email-step: a send is NEVER retried by the platform (no duplicate emails); the node offers no retry keys and ignores them if a hand-edited graph carries them.
         EmailSendNodeExecutor.NodeType,
+        // build-router-step (17.1a): a Router is never retried by the platform; when the agent cannot decide it takes its fallback line, and its own TimeoutSeconds is applied inside the activity.
+        AgentRouterNodeExecutor.NodeType,
     };
 
     /// <summary>Everything about one run that every walker (main walk, fork branches, loop bodies) shares.</summary>
@@ -332,6 +334,7 @@ public sealed partial class WorkflowOrchestration
                 ControlNodeTypes.ForEach => await ExecuteForEachAsync(run, node, previousOutputPayloadJson, stops, budget).ConfigureAwait(true),
                 ControlNodeTypes.SubWorkflow => await ExecuteSubWorkflowAsync(run, node, previousOutputPayloadJson).ConfigureAwait(true),
                 ControlNodeTypes.Transform => ExecuteTransform(run, node, previousOutputPayloadJson, stops.Loop),
+                AgentRouterNodeExecutor.NodeType => await ExecuteRouterAsync(run, node, previousOutputPayloadJson, stops.Loop).ConfigureAwait(true),
                 _ => new NodeStepResult(await ExecutePlainNodeAsync(run, node, previousOutputPayloadJson, stops.Loop).ConfigureAwait(true))
             };
 
@@ -496,6 +499,59 @@ public sealed partial class WorkflowOrchestration
         var failed = NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, message);
         RecordInlineStep(run, node, failed, run.Context.CurrentUtcDateTime);
         return failed;
+    }
+
+    // ------------------------------------------------------------------ router (build-router-step, 17.1a)
+
+    /// <summary>
+    /// Runs a Router step: the decision is made by its activity, then the outgoing line is chosen from the RECORDED result.
+    /// </summary>
+    /// <param name="run">Shared run state.</param>
+    /// <param name="node">The agent.router node.</param>
+    /// <param name="previousOutputPayloadJson">The previous node's output (the Router's default item).</param>
+    /// <param name="loop">The loop frame the node runs under, or null.</param>
+    /// <returns>The activity's result and, when it succeeded, the step along the chosen line's edge.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Run the node as an ordinary activity (ExecutePlainNodeAsync): the model is called only inside that activity, and DTF records its result in history, so on replay the
+    ///    recorded result is returned and the model is never called again. This adds no new orchestration command type and changes nothing for graphs without a Router,
+    ///    so every existing history replays unchanged (the orchestration version stays 1.0).
+    /// 2. A failed result (the step could not be run at all) takes no line: the normal failure routing applies.
+    /// 3. Otherwise read the recorded "line" from the result's output and find the drawn line with that name in the node's own Lines property (pure functions of recorded data and
+    ///    the immutable graph; no clock, no randomness, no I/O). The line names the outgoing edge it is drawn on; the next step is that edge's target.
+    /// 4. A recorded line that matches no drawn line or edge cannot happen for a published graph; it fails the step Validation rather than guessing a route.
+    /// </remarks>
+    private async Task<NodeStepResult> ExecuteRouterAsync(RunScope run, GraphNode node, string? previousOutputPayloadJson, LoopFrame? loop)
+    {
+        var result = await ExecutePlainNodeAsync(run, node, previousOutputPayloadJson, loop).ConfigureAwait(true);
+        if (result.Status != NodeExecutionStatus.Succeeded)
+        {
+            return new NodeStepResult(result);
+        }
+
+        string? lineName = null;
+        try
+        {
+            using var output = System.Text.Json.JsonDocument.Parse(result.OutputPayloadJson ?? "{}");
+            if (output.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && output.RootElement.TryGetProperty("line", out var lineElement) && lineElement.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                lineName = lineElement.GetString();
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // handled below: no readable line is a Validation failure
+        }
+
+        var line = AgentPlatform.AgentContracts.RouterContract.Parse(node.Properties).Find(lineName);
+        var edge = line is null ? null : run.Graph.GetOutgoingEdges(node.NodeId).FirstOrDefault(e => string.Equals(e.EdgeId, line.EdgeId, StringComparison.Ordinal));
+        if (edge is null)
+        {
+            return new NodeStepResult(NodeResult.Failed(node.NodeId, NodeErrorCategory.Validation, $"Router '{node.NodeId}' recorded a line that is not drawn on it, so no route was taken."));
+        }
+
+        return new NodeStepResult(result, GraphWalkStep.ForNode(run.Graph.GetNode(edge.ToNodeId)));
     }
 
     // ------------------------------------------------------------------ plain nodes (+ retry/timeout)

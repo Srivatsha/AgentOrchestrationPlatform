@@ -1560,6 +1560,157 @@
     "acceptsArtifactRef": false
   },
   {
+    "key": "agent.router",
+    "displayName": "Router",
+    "category": "decision",
+    "group": "Logic",
+    "description": "An agent picks exactly one of the lines you draw out of this step, and says why. You name each line and describe what belongs on it; the agent can only answer with one of those names, so it can never invent a route. You must also choose a fallback line: it is taken, with the reason 'fallback' and a plain cause, when the agent cannot decide (the model fails or times out, the answer is still not one of the lines after one repair, or the budget is used up). Use an agent made for classifying, such as one from the Classifier / Router template. The decision is made once and recorded, so a replayed or resumed run takes the same line without asking the model again.",
+    "executionModel": "Activity",
+    "properties": [
+      {
+        "name": "AgentId",
+        "type": "string",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "The agent that decides (a GUID). Pinned configuration, never bindable.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "AgentVersionId",
+        "type": "string",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "The exact Published agent version that decides (a GUID). Its contract must fit the Classifier / Router shape: an input with item and categories, an output with category and reason, and no tools. Pinned configuration, never bindable.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "TaskInput",
+        "type": "string",
+        "required": false,
+        "bindable": true,
+        "role": "input",
+        "description": "The item the agent classifies: text or a JSON value. When empty, the previous node's output is used. May contain bindings.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "Lines",
+        "type": "string",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "The lines drawn out of this step, a JSON list of { edgeId, name, description }: edgeId is the outgoing connection the line is drawn on, name is 1 to 64 letters, digits, dots, dashes or underscores (unique), description is 1 to 1,000 characters written for the agent. At least 2 and at most 50 lines. Every outgoing connection of the step must be one of the lines, except an OnFailure connection.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "FallbackLine",
+        "type": "string",
+        "required": true,
+        "bindable": false,
+        "role": "config",
+        "description": "The name of the line taken when the agent cannot decide. Required, and it must be one of the lines.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "TimeoutSeconds",
+        "type": "number",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Optional: the most seconds to wait for the agent (0 to 86,400, 0 means no limit from this step). When it runs out the fallback line is taken with the cause 'the model timed out'. Unlike other steps a Router has no retries: the fallback takes their place.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "line",
+        "type": "string",
+        "description": "The name of the line taken."
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "description": "Why the agent chose that line, in its own words, cleaned and cut at 1,000 characters. Treat it as untrusted text. It is the word fallback when the fallback was taken."
+      },
+      {
+        "name": "fallback",
+        "type": "boolean",
+        "description": "True when the fallback line was taken because the agent could not decide."
+      },
+      {
+        "name": "cause",
+        "type": "string",
+        "description": "When fallback is true, the plain cause (for example the model timed out); otherwise empty."
+      },
+      {
+        "name": "fallbackLine",
+        "type": "string",
+        "description": "The name of the fallback line."
+      },
+      {
+        "name": "status",
+        "type": "string",
+        "description": "succeeded, needs_review (the agent chose a line but said a person should look) or fallback."
+      },
+      {
+        "name": "lines",
+        "type": "array",
+        "description": "Every drawn line: name, description and taken (true for the line taken)."
+      }
+    ],
+    "behaviour": {
+      "retrySupported": false,
+      "retry": "Not retried and takes no retry or timeout policy: when the agent cannot decide the step takes its fallback line instead. Use TimeoutSeconds to bound the wait.",
+      "failure": "A model failure, a timeout, an answer that is still invalid after one repair, a failed result or an exhausted token budget or step allowance is NOT a failure: the fallback line is taken and the step succeeds with fallback set. A step that cannot be run at all fails with Validation: a missing, unpublished or archived pin, an agent that does not fit the Classifier / Router shape, or lines that are not valid. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+    },
+    "limits": [
+      {
+        "name": "Lines",
+        "value": "2 to 50",
+        "description": "At least two lines, one of them the fallback, and at most 50."
+      },
+      {
+        "name": "Reason",
+        "value": "1,000 characters",
+        "description": "The recorded reason is cleaned and cut."
+      },
+      {
+        "name": "Answer repair",
+        "value": "One attempt",
+        "description": "An answer that is not one of the lines is sent back to the model once with the problem; the next failure takes the fallback."
+      },
+      {
+        "name": "Budget",
+        "value": "The run's token budget and the agent version's own limits",
+        "description": "The existing per-node and per-run caps apply; using them up takes the fallback line."
+      }
+    ],
+    "example": {
+      "title": "Route an email by what it is about",
+      "properties": {
+        "AgentId": "00000000-0000-0000-0000-000000000000",
+        "AgentVersionId": "00000000-0000-0000-0000-000000000000",
+        "TaskInput": "{{input.message}}",
+        "Lines": "[{\"edgeId\":\"e1\",\"name\":\"invoice\",\"description\":\"The email sends or asks about an invoice.\"},{\"edgeId\":\"e2\",\"name\":\"complaint\",\"description\":\"The sender is unhappy and wants a person to answer.\"},{\"edgeId\":\"e3\",\"name\":\"other\",\"description\":\"Anything else.\"}]",
+        "FallbackLine": "other"
+      }
+    },
+    "acceptsArtifactRef": false
+  },
+  {
     "key": "approval.human",
     "displayName": "Human Approval",
     "category": "human",

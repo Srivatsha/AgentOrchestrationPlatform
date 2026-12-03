@@ -127,6 +127,22 @@ public sealed record RunStepAgent(
     int RefusedToolCalls,
     IReadOnlyList<RunStepToolCall> ToolCalls);
 
+/// <summary>One drawn line of a Router step.</summary>
+/// <param name="Name">The line name, cleaned.</param>
+/// <param name="Description">What belongs on the line, cleaned and cut at 1,000 characters.</param>
+/// <param name="Taken">True for the line the run took.</param>
+public sealed record RunStepRouterLine(string Name, string? Description, bool Taken);
+
+/// <summary>The decision of a Router step (build-router-step, 17.1a): the line taken and why. Every text is cleaned and cut.</summary>
+/// <param name="Line">The line taken.</param>
+/// <param name="Reason">Why, in the agent's words (untrusted text, cut at 1,000 characters); the word fallback when the fallback was taken.</param>
+/// <param name="FallbackUsed">True when the fallback line was taken because the agent could not decide.</param>
+/// <param name="Cause">When the fallback was used, the plain cause (for example the model timed out); otherwise null.</param>
+/// <param name="FallbackLine">The name of the fallback line.</param>
+/// <param name="Status">succeeded, needs_review or fallback.</param>
+/// <param name="Lines">Every drawn line with a taken flag; the lines not taken are the "other lines".</param>
+public sealed record RunStepRouter(string Line, string? Reason, bool FallbackUsed, string? Cause, string? FallbackLine, string? Status, IReadOnlyList<RunStepRouterLine> Lines);
+
 /// <summary>One step visit on the Steps tab.</summary>
 /// <param name="NodeId">The graph node id.</param>
 /// <param name="Visit">Which visit.</param>
@@ -153,6 +169,7 @@ public sealed record RunStepAgent(
 /// <param name="OutputWithheld">True when cleaning failed.</param>
 /// <param name="WithheldProperties">Input properties that are wholly a secret value.</param>
 /// <param name="Agent">Agent details for an agent step that recorded them; otherwise null.</param>
+/// <param name="Router">The decision of a Router step (agent.router) that recorded one; otherwise null.</param>
 public sealed record RunStepItem(
     string NodeId,
     int Visit,
@@ -178,7 +195,8 @@ public sealed record RunStepItem(
     bool OutputTruncated,
     bool OutputWithheld,
     IReadOnlyList<string> WithheldProperties,
-    RunStepAgent? Agent);
+    RunStepAgent? Agent,
+    RunStepRouter? Router = null);
 
 /// <summary>One page of the Steps tab.</summary>
 /// <param name="IsTerminal">True once the run can no longer change (stop polling).</param>

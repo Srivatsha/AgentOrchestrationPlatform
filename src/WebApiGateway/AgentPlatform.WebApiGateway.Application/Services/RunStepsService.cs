@@ -325,7 +325,29 @@ public sealed class RunStepsService : IRunStepsService
             outputTruncated,
             outputWithheld,
             masker.FindWithheldProperties(f.InputJson),
-            f.Agent is null ? null : ToAgent(f.Agent, clean));
+            f.Agent is null ? null : ToAgent(f.Agent, clean),
+            f.Router is null ? null : ToRouter(f.Router, clean));
+    }
+
+    /// <summary>Builds the Router part: the line taken and why, cleaned and cut.</summary>
+    /// <param name="r">The recorded decision.</param>
+    /// <param name="clean">The cleaning chain; a text it withholds is shown as null.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Clean the line, reason, cause, fallback line and each line's name and description through the same chain every step text uses (secret masking and redaction).
+    /// 2. Cut the reason and descriptions at 1,000 characters, the cause at 300: the reason is model output and is treated as untrusted text.
+    /// </remarks>
+    private static RunStepRouter ToRouter(RawRouterOutput r, Func<string?, string?> clean)
+    {
+        static string? Cut(string? text, int max) => text is { Length: > 0 } && text.Length > max ? text[..max] : text;
+        return new RunStepRouter(
+            Cut(clean(r.Line), 64) ?? string.Empty,
+            Cut(clean(r.Reason), 1000),
+            r.Fallback,
+            Cut(clean(r.Cause), 300),
+            Cut(clean(r.FallbackLine), 64),
+            Cut(clean(r.Status), 32),
+            r.Lines.Select(l => new RunStepRouterLine(Cut(clean(l.Name), 64) ?? string.Empty, Cut(clean(l.Description), 1000), l.Taken)).ToList());
     }
 
     /// <summary>Builds the agent part: identity, counts and the tool calls newest first.</summary>

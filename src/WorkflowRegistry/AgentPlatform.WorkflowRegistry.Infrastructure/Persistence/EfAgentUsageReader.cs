@@ -32,6 +32,9 @@ public sealed class EfAgentUsageReader : IAgentUsageReader
     /// <summary>The node type whose AgentVersionId property is a pin (compared ordinally, as the registry and Runner do).</summary>
     private const string AgentInvokeNodeType = "agent.invoke";
 
+    /// <summary>build-router-step (17.1a): a Router pins an agent version too, so it counts as a use of that version (archive and usage views).</summary>
+    private const string RouterNodeType = "agent.router";
+
     /// <summary>The node property holding the pin (compared ordinally, as the registry's property dictionary does).</summary>
     private const string AgentVersionIdProperty = "AgentVersionId";
 
@@ -141,7 +144,7 @@ public sealed class EfAgentUsageReader : IAgentUsageReader
             foreach (var node in nodes.EnumerateArray())
             {
                 if (TryGetIgnoreCase(node, "nodeType", out var type) && type.ValueKind == JsonValueKind.String
-                    && string.Equals(type.GetString(), AgentInvokeNodeType, StringComparison.Ordinal)
+                    && (string.Equals(type.GetString(), AgentInvokeNodeType, StringComparison.Ordinal) || string.Equals(type.GetString(), RouterNodeType, StringComparison.Ordinal))
                     && TryGetIgnoreCase(node, "properties", out var props) && props.ValueKind == JsonValueKind.Object
                     && props.TryGetProperty(AgentVersionIdProperty, out var pinned) && pinned.ValueKind == JsonValueKind.String
                     && Guid.TryParse(pinned.GetString(), out var id) && id == agentVersionId)

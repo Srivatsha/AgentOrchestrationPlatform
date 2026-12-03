@@ -30,6 +30,15 @@ internal sealed record RawToolCall(int Index, int Iteration, string ToolName, st
 internal sealed record RawAgentOutput(
     string? AgentId, string? AgentVersionId, string? AgentName, int? VersionNumber, int IterationsUsed, int ToolCallCount, int RefusedToolCalls, string? TurnText, IReadOnlyList<RawToolCall> Calls);
 
+/// <summary>One drawn line of a Router step, as recorded in the step's output.</summary>
+/// <param name="Name">The line name.</param>
+/// <param name="Description">What belongs on the line.</param>
+/// <param name="Taken">True for the line the run took.</param>
+internal sealed record RawRouterLine(string Name, string? Description, bool Taken);
+
+/// <summary>A Router step's recorded decision, before cleaning (build-router-step, 17.1a).</summary>
+internal sealed record RawRouterOutput(string? Line, string? Reason, bool Fallback, string? Cause, string? FallbackLine, string? Status, IReadOnlyList<RawRouterLine> Lines);
+
 /// <summary>Everything the service knows about one step visit before cleaning.</summary>
 internal sealed class RunStepFacts
 {
@@ -77,6 +86,9 @@ internal sealed class RunStepFacts
 
     /// <summary>The agent's recorded output, for an agent step that has one.</summary>
     public RawAgentOutput? Agent { get; init; }
+
+    /// <summary>The recorded decision of a Router step (agent.router), or null for every other step.</summary>
+    public RawRouterOutput? Router { get; init; }
 
     /// <summary>True when the output reports the artifact store is not configured.</summary>
     public bool ArtifactMissing { get; init; }
@@ -127,7 +139,8 @@ internal static class RunStepsAnalysis
     /// Approval (approval.human), End (terminal, start, end; only terminal exists today), Rule (a type key containing "rule"; no such node type exists today), otherwise Other.</returns>
     public static string KindOf(string nodeType) => nodeType switch
     {
-        "agent.invoke" or "harness.turn" => "Agent",
+        // build-router-step (17.1a): a Router is an agent step that chooses a line; it counts as an agent step (it uses the model) and carries the same agent details.
+        "agent.invoke" or "harness.turn" or "agent.router" => "Agent",
         "toolkit.http" or "tool.run" or "notify.webhook" => "Tool",
         "decision" => "Decision",
         "data.transform" or "transform.set" or "transform.calculate" => "Transform",
@@ -178,6 +191,7 @@ internal static class RunStepsAnalysis
                 InputJson = v.History.InputJson,
                 OutputJson = v.History.OutputJson,
                 Agent = agent,
+                Router = v.History.NodeType == "agent.router" ? ReadRouterOutput(v.History.OutputJson) : null,
                 ArtifactMissing = artifact,
                 HasProblems = last.State == RunNodeState.Failed || badCalls || artifact,
             });
@@ -295,6 +309,58 @@ internal static class RunStepsAnalysis
                 Int(root, "refusedToolCalls") ?? calls.Count(c => c.Outcome == "refused"),
                 Text(root, "turnText"),
                 calls);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Reads a Router step's recorded decision from its output JSON.</summary>
+    /// <param name="outputJson">The step's raw output.</param>
+    /// <returns>The decision, or null when the output is missing, is not an object or has no line (a Router that failed before deciding).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse the output; a parse failure or a non-object is null.
+    /// 2. Take line, reason, fallback, cause, fallbackLine and status as the Runner recorded them, and each drawn line's name, description and taken flag (at most 50, the Router's own limit).
+    /// 3. Nothing is cleaned here: the service cleans every text through the redaction chain before it reaches a response.
+    /// </remarks>
+    public static RawRouterOutput? ReadRouterOutput(string? outputJson)
+    {
+        if (string.IsNullOrWhiteSpace(outputJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(outputJson);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || Text(root, "line") is not { } line)
+            {
+                return null;
+            }
+
+            var lines = new List<RawRouterLine>();
+            if (root.TryGetProperty("lines", out var linesElement) && linesElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var l in linesElement.EnumerateArray().Take(50))
+                {
+                    if (l.ValueKind == JsonValueKind.Object && Text(l, "name") is { } name)
+                    {
+                        lines.Add(new RawRouterLine(name, Text(l, "description"), l.TryGetProperty("taken", out var taken) && taken.ValueKind == JsonValueKind.True));
+                    }
+                }
+            }
+
+            return new RawRouterOutput(
+                line,
+                Text(root, "reason"),
+                root.TryGetProperty("fallback", out var fallback) && fallback.ValueKind == JsonValueKind.True,
+                Text(root, "cause"),
+                Text(root, "fallbackLine"),
+                Text(root, "status"),
+                lines);
         }
         catch (JsonException)
         {

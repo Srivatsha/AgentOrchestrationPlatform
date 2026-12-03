@@ -59,7 +59,12 @@ internal static class RunReadabilityMapper
             ? null
             : new RunStepAgentHttpResponse(
                 i.Agent.AgentId, i.Agent.AgentVersionId, i.Agent.AgentName, i.Agent.VersionNumber, i.Agent.IterationsUsed,
-                i.Agent.ToolCallCount, i.Agent.RefusedToolCalls, i.Agent.ToolCalls.Select(ToHttp).ToList()));
+                i.Agent.ToolCallCount, i.Agent.RefusedToolCalls, i.Agent.ToolCalls.Select(ToHttp).ToList()),
+        i.Router is null
+            ? null
+            : new RunStepRouterHttpResponse(
+                i.Router.Line, i.Router.Reason, i.Router.FallbackUsed, i.Router.Cause, i.Router.FallbackLine, i.Router.Status,
+                i.Router.Lines.Select(l => new RunStepRouterLineHttpResponse(l.Name, l.Description, l.Taken)).ToList()));
 
     /// <summary>Maps one tool call and its nested calls.</summary>
     /// <param name="c">The call.</param>

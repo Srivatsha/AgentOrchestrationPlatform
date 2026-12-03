@@ -9,6 +9,14 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-12-02: Router step, back end (branch feat/router-step; chunk build-router-step, queue step 17.1a; NOT YET MERGED; no migration)
+- New workflow step `agent.router` ("Router", palette group Logic): a pinned Classifier / Router agent picks exactly one of the lines the author drew and records a reason; the model can only answer with a drawn line name (the output schema's enum is built from the version's lines), with the one repair attempt of ADR 0002.
+- A fallback line is required (validate and publish refuse a Router without one, ROUTER_FALLBACK_MISSING; the same rule is the shared `RouterContract` Studio must mirror). It is taken, with reason `fallback` and a plain cause, when the model fails or times out, the answer is still invalid after the repair, or the budget is used up.
+- The decision is made in an activity and recorded; the orchestrator follows the recorded line and never calls the model on replay. No orchestration version change: graphs without a Router replay exactly as before.
+- Run steps read model gains `router` (line taken, reason, fallback used and cause, other lines); token and cost totals come with the existing `model` field.
+- `nodeTypes.server.json` regenerated (21 node types). The Console half (palette, panel, canvas labels, run page box, help) is a separate slice; until it lands the Studio parity test fails.
+- Follow-ups: `PromotionServiceIntegrationTests` (3 tests that read the Dev tenant's approval setting) fail on the shared test database for a reason outside this chunk.
+
 ## 2026-12-02: Access page (branch feat/access-page; chunk build-access-page; MERGED 2026-12-02)
 - Console only. Configure > Users and Configure > Personas merged into one nav item, **Access** (`/access`), with tabs People, Roles and permissions, Approval rule (`?tab=people|roles|approvals`).
 - People tab is the user by role grid; email and a Status column show only with `personas.manage`. `UsersPage` removed; nothing it did is lost (assign and revoke are the grid cells; status is a column for Admins).

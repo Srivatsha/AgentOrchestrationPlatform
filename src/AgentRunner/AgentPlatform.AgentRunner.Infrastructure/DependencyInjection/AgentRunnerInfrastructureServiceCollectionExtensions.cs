@@ -342,6 +342,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.TryAddSingleton<AgentPlatform.Expressions.Application.IExpressionCalculator, AgentPlatform.Expressions.Application.ExpressionCalculator>();
         services.AddSingleton<INodeExecutor, CalculateNodeExecutor>();
         services.AddSingleton<INodeExecutor, AgentInvokeNodeExecutor>();
+        // build-router-step (17.1a): agent.router, a pinned agent picks one drawn line; the choice is recorded by this activity, so the orchestrator never calls the model on replay.
+        services.AddSingleton<INodeExecutor, AgentRouterNodeExecutor>();
         // tool.run: a pinned, Published tool run directly. It reuses PinnedToolBinding and DefinitionToolRuntime (the agent tool-call path); only
         // the loader is new (one tool version, with the project scope rule).
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.PinnedToolLoader>();
