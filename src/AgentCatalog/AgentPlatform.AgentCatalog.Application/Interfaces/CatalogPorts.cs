@@ -62,6 +62,13 @@ public interface IAgentCatalogStore
     /// <paramref name="description"/> keeps the stored value; an empty description clears it. Nothing is written when nothing differs.
     /// Throws not-found (missing or another tenant's) or conflict (archived). The id, project, owner and versions never change.</summary>
     Task UpdateAgentAsync(Guid tenantId, Guid agentId, string? name, string? description, CancellationToken cancellationToken);
+
+    /// <summary>Pins a delegate version to a DRAFT version under the agent lock (build-agents-as-tools). Idempotent; sets AuthoredBy to the caller and touches the row so its row version changes.
+    /// Throws not-found (missing or other tenant's version), conflict (archived agent, or the version is not a Draft) or validation (SQL refused the pin).</summary>
+    Task AddDelegateAsync(Guid tenantId, Guid agentVersionId, Guid delegateVersionId, Guid authorUserId, CancellationToken cancellationToken);
+
+    /// <summary>Removes a delegate pin from a DRAFT version under the agent lock. Idempotent; sets AuthoredBy and touches the row. Same exceptions as <see cref="AddDelegateAsync"/>.</summary>
+    Task RemoveDelegateAsync(Guid tenantId, Guid agentVersionId, Guid delegateVersionId, Guid authorUserId, CancellationToken cancellationToken);
 }
 
 /// <summary>Persistence for tools and their versions.</summary>
@@ -114,6 +121,10 @@ public interface ITenantAgentSettingsStore
 
     /// <summary>Inserts or replaces the tenant's row, recording who changed it.</summary>
     Task UpsertAsync(Guid tenantId, AgentToolCallLimits limits, Guid actorUserId, CancellationToken cancellationToken, int? toolResultWindow = null);
+
+    /// <summary>Sets only the tenant's delegation depth limit (build-agents-as-tools). Updates the row when there is one (leaving the tool-call maximums alone); otherwise inserts a row holding
+    /// <paramref name="defaultsForNewRow"/> for the maximums and the given depth.</summary>
+    Task UpsertDelegationDepthAsync(Guid tenantId, int maxDelegationDepth, AgentToolCallLimits defaultsForNewRow, Guid actorUserId, CancellationToken cancellationToken);
 }
 
 /// <summary>Who is calling. Populated once per request by the host, after authentication.</summary>

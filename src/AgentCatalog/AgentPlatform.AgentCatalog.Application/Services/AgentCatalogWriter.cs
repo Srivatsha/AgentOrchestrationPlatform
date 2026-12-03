@@ -5,7 +5,9 @@
 // persistence to the store. Publish is the security-sensitive path: it runs its validation inside the
 // store's transaction on the locked draft (so the validated content is the published content), refuses
 // a self-publish when any pinned tool writes or needs a credential scope (unless the tenant turned "Require a second person" off, build-simple-approvals), and logs the outcome.
+// build-agents-as-tools: a draft also carries a Kind (validated against ref.AgentKinds) and delegate pins (judged by IDelegationValidator on save and again at publish).
 
+using AgentPlatform.AgentCatalog.Application.Delegation;
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Enums;
@@ -27,6 +29,8 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     private readonly ILogger<AgentCatalogWriter> _logger;
     private readonly ICapabilityDeclarationService? _capabilities;
     private readonly IApprovalPolicy? _approvals;
+    private readonly IDelegationValidator? _delegation;
+    private readonly IAgentKindReader? _kinds;
 
     /// <summary>Creates the writer.</summary>
     /// <param name="store">The persistence port.</param>
@@ -38,6 +42,8 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     /// <param name="logger">Records publishes and refusals.</param>
     /// <param name="capabilities">Judges capability declarations (build-capabilities-17a). Optional so older hand-built writers keep compiling; a writer without it REFUSES any declaration (fails closed) and saves agents with none.</param>
     /// <param name="approvals">The one approval policy (build-simple-approvals); null keeps the strict rule: a second person is required.</param>
+    /// <param name="delegation">Judges delegate pins (build-agents-as-tools). Optional so older hand-built writers keep compiling; a writer without it REFUSES any delegate pin (fails closed).</param>
+    /// <param name="kinds">Reads ref.AgentKinds (build-agents-as-tools). Optional; a writer without it accepts only the default kind (Reasoning) and refuses any other.</param>
     public AgentCatalogWriter(
         IAgentCatalogStore store,
         IProjectValidator projects,
@@ -47,8 +53,12 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         ITenantAgentSettingsService settings,
         ILogger<AgentCatalogWriter> logger,
         ICapabilityDeclarationService? capabilities = null,
-        IApprovalPolicy? approvals = null)
+        IApprovalPolicy? approvals = null,
+        IDelegationValidator? delegation = null,
+        IAgentKindReader? kinds = null)
     {
+        _delegation = delegation;
+        _kinds = kinds;
         _approvals = approvals;
         _capabilities = capabilities;
         _store = store;
@@ -90,6 +100,8 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     ///    no secret-like content, object-typed input root) and normalize the alias spelling.
     /// 2b. When capabilities are declared (build-capabilities-17a): the agent must exist in the tenant (foreign = not found), then each declaration is judged (known capability, one connection each,
     ///    connection in the tenant, Active and of the right engine, operations Available, secure text asset resolves); the declarations replace the draft's.
+    /// 2c. When a Kind is given (build-agents-as-tools) it must be an available kind with a runtime (ref.AgentKinds). When delegate pins are given, each is judged and the pin graph is checked for
+    ///    cycles and the tenant's depth limit (DelegationValidator); null pins keep the draft's, a list replaces them.
     /// 3. The store, in one transaction under a per-agent lock, finds the agent in the tenant, refuses an
     ///    archived one, checks every tool version belongs to the tenant (and the agent's project scope) and is neither
     ///    a Draft nor archived, then updates the existing draft or inserts the next version number, and sets AuthoredBy to the caller.
@@ -118,10 +130,30 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
 
         // Capability declarations (build-capabilities-17a): shape and facts are judged before the store opens its transaction; the SQL trigger repeats the tenant, presence and engine rules.
         var declarations = (normalized.Capabilities ?? Array.Empty<CapabilityDeclaration>()).ToArray();
-        if (declarations.Length > 0)
+        var delegatePins = (normalized.DelegateVersionIds ?? Array.Empty<Guid>()).Distinct().ToArray();
+        if (normalized.Kind is { } requestedKind)
+        {
+            await RequireKindAsync(requestedKind, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (declarations.Length > 0 || delegatePins.Length > 0)
         {
             var agent = await _store.FindAgentAsync(tenantId, agentId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
-            await RequireCapabilitiesAsync(tenantId, agent.Agent.ProjectId, declarations, cancellationToken).ConfigureAwait(false);
+            if (declarations.Length > 0)
+            {
+                await RequireCapabilitiesAsync(tenantId, agent.Agent.ProjectId, declarations, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (delegatePins.Length > 0)
+            {
+                // Delegate pins (build-agents-as-tools): every pin is judged (published callee, same tenant, reach, schemas, self-pin, read-only over its whole graph), then cycle and depth.
+                await RequireDelegatesAsync(tenantId, agentId, agent.Agent.ProjectId, delegatePins, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        if (normalized.DelegateVersionIds is not null)
+        {
+            normalized = normalized with { DelegateVersionIds = delegatePins };
         }
 
         normalized = normalized with { Capabilities = declarations };
@@ -142,6 +174,8 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     ///    pinned tool version Published, not archived and with a provider-safe name, and, when any tool writes or needs a credential scope,
     ///    judge the publisher with the one approval rule (refused only when they authored THIS version and the tenant requires a second person; a self-approval when it does not is marked for the audit record).
     /// 3b. Declared capabilities are judged again before the transaction, and a declared write operation (per ref.CapabilityOperations) or secure text joins the maker-checker rule (the author cannot publish).
+    /// 3c. Delegate pins (build-agents-as-tools) are judged again before the transaction: each callee still Published, not archived, reachable, schema-complete and read-only over its whole graph, then no
+    ///    cycle (DELEGATION_CYCLE) and not deeper than the tenant's limit (DELEGATION_DEPTH). A SQL trigger repeats "every delegate is Published".
     /// 4. The store sets Published, PublishedBy and PublishedAt; a SQL trigger repeats these rules.
     /// 5. When the version pins a definition-backed tool AND any Write tool, add the non-blocking warning READ_AND_WRITE_TOOLS_COMBINED, log it, and return it (S4 / C45).
     /// </remarks>
@@ -167,6 +201,13 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         {
             await RequireCapabilitiesAsync(tenantId, versionForIntent.ProjectId, versionForIntent.Capabilities!, cancellationToken).ConfigureAwait(false);
             capabilitiesNeedChecker = await _capabilities!.RequiresCheckerAsync(versionForIntent.Capabilities, cancellationToken).ConfigureAwait(false);
+        }
+
+        // Delegate pins (build-agents-as-tools) are judged again now: the callee agent may have been archived, its own graph may have grown, and the tenant's depth limit may have been lowered.
+        // The draft's row version is compared under the lock by the store, so the pins judged here are the ones published.
+        if (versionForIntent is { DelegateVersionIds.Count: > 0 })
+        {
+            await RequireDelegatesForPublishAsync(tenantId, versionForIntent, cancellationToken).ConfigureAwait(false);
         }
 
         try
@@ -284,6 +325,56 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         _capabilities is null
             ? throw new AgentCatalogValidationException("CAPABILITIES_UNAVAILABLE", "Capabilities cannot be checked on this host, so they cannot be saved.")
             : _capabilities.ValidateAsync(tenantId, projectId, declarations, cancellationToken);
+
+    /// <summary>Requires a kind to be an available one with a runtime.</summary>
+    /// <param name="kind">The requested kind.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="AgentCatalogValidationException">AGENT_KIND_UNKNOWN or AGENT_KIND_NOT_AVAILABLE.</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. With no kind reader wired, only the default kind (Reasoning) is accepted (fail closed).
+    /// 2. Otherwise read ref.AgentKinds and apply AgentKinds.RefusalFor (the list is data; code only knows which kinds have a runtime).
+    /// </remarks>
+    private async Task RequireKindAsync(string kind, CancellationToken cancellationToken)
+    {
+        string? refusal;
+        if (_kinds is null)
+        {
+            refusal = string.Equals(kind, AgentKinds.Reasoning, StringComparison.Ordinal) ? null : AgentKinds.NotAvailableCode;
+        }
+        else
+        {
+            refusal = AgentKinds.RefusalFor(await _kinds.ListAsync(cancellationToken).ConfigureAwait(false), kind);
+        }
+
+        if (refusal is not null)
+        {
+            throw new AgentCatalogValidationException(
+                refusal, refusal == AgentKinds.UnknownCode ? "This agent kind is not known." : "This agent kind is not available yet. Choose a kind that is available.");
+        }
+    }
+
+    /// <summary>Judges the delegate pins of a draft being saved; a writer built without the validator refuses any pin (fail closed).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="agentId">The agent.</param>
+    /// <param name="projectId">The agent's project, or null.</param>
+    /// <param name="pins">The pins (distinct, at least one).</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <returns>A task that completes when every pin is acceptable.</returns>
+    private Task RequireDelegatesAsync(Guid tenantId, Guid agentId, Guid? projectId, IReadOnlyList<Guid> pins, CancellationToken cancellationToken) =>
+        _delegation is null
+            ? throw new AgentCatalogValidationException("DELEGATION_UNAVAILABLE", "Called agents cannot be checked on this host, so they cannot be saved.")
+            : _delegation.ValidatePinsAsync(tenantId, agentId, projectId, pins, cancellationToken);
+
+    /// <summary>Judges a draft's delegate pins again at publish; a writer built without the validator refuses (fail closed).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="version">The draft.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <returns>A task that completes when the pins are still acceptable.</returns>
+    private Task RequireDelegatesForPublishAsync(Guid tenantId, AgentVersionDefinition version, CancellationToken cancellationToken) =>
+        _delegation is null
+            ? throw new AgentCatalogValidationException("DELEGATION_UNAVAILABLE", "Called agents cannot be checked on this host, so this version cannot be published.")
+            : _delegation.ValidateForPublishAsync(tenantId, version, cancellationToken);
 
     /// <summary>Refuses a publish that would leave out tools a template use intended for the agent.</summary>
     /// <param name="intended">The agent's intended tools (empty when it was not made from a template).</param>

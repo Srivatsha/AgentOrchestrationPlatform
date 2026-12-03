@@ -33,6 +33,8 @@ public sealed record CreateAgentRequest(Guid? ProjectId, string Name, string? De
 /// <param name="OutputSchemaJson">Optional JSON Schema (as opaque JSON text) of the output envelope's result member; null means { text } (ADR 0002).</param>
 /// <param name="ToolResultWindow">How many of the newest tool results a run of this version keeps in full (0 to 50; 0 keeps all); null means the tenant default, then the platform default of 3 (build-agent-execution-performance).</param>
 /// <param name="Capabilities">The capabilities this draft declares (build-capabilities-17a; replaces the draft's declarations on save); null means none.</param>
+/// <param name="Kind">The kind of the version (ref.AgentKinds; only an available one with a runtime may be saved). Null keeps the draft's kind (a new draft starts as Reasoning). Build-agents-as-tools.</param>
+/// <param name="DelegateVersionIds">The published agent versions this draft may call (build-agents-as-tools). Null KEEPS the draft's current pins (so a client that does not know about delegates never wipes them); a list, even an empty one, replaces them.</param>
 public sealed record AgentDraft(
     string SystemInstructions,
     string? ModelAlias,
@@ -44,7 +46,9 @@ public sealed record AgentDraft(
     string? InputSchemaJson = null,
     string? OutputSchemaJson = null,
     int? ToolResultWindow = null,
-    IReadOnlyList<CapabilityDeclaration>? Capabilities = null);
+    IReadOnlyList<CapabilityDeclaration>? Capabilities = null,
+    string? Kind = null,
+    IReadOnlyList<Guid>? DelegateVersionIds = null);
 
 /// <summary>One agent in a list.</summary>
 public sealed record AgentSummary(
@@ -75,7 +79,8 @@ public sealed record AgentSummary(
 /// null for a schema-less agent; on a Published version they are frozen by a SQL trigger. ToolResultWindow (build-agent-execution-performance) is the optional
 /// per-version count of newest tool results kept in full (null = tenant default); frozen on a Published version like the caps.
 /// Capabilities (build-capabilities-17a) are the declared "may use Browser on this connection" rows; the store always fills the list (empty when none), a null only comes from code that builds the record by hand.
-/// Rows are frozen by a SQL trigger once the version is Published.</remarks>
+/// Rows are frozen by a SQL trigger once the version is Published. Kind (build-agents-as-tools, migration 0086) is the version's kind from ref.AgentKinds, frozen once Published; DelegateVersionIds are the
+/// published agent versions this version may call (agents.AgentVersionDelegates), frozen with the version like tool pins; the store always fills the list (empty when none).</remarks>
 public sealed record AgentVersionDefinition(
     Guid AgentVersionId,
     Guid AgentId,
@@ -99,7 +104,9 @@ public sealed record AgentVersionDefinition(
     string? InputSchemaJson = null,
     string? OutputSchemaJson = null,
     int? ToolResultWindow = null,
-    IReadOnlyList<CapabilityDeclaration>? Capabilities = null);
+    IReadOnlyList<CapabilityDeclaration>? Capabilities = null,
+    string Kind = Delegation.AgentKinds.Reasoning,
+    IReadOnlyList<Guid>? DelegateVersionIds = null);
 
 /// <summary>Tool-call caps: how many calls one model response may make, and how many one agent.invoke node may make in total.</summary>
 /// <param name="MaxToolCallsPerResponse">Per model response, 1 to 64.</param>
@@ -141,6 +148,7 @@ public sealed record AgentToolCallLimits(int MaxToolCallsPerResponse, int MaxToo
 /// <param name="UpdatedAt">When the tenant last changed it (UTC), or null when never.</param>
 /// <param name="UpdatedByUserId">Who last changed it, or null.</param>
 /// <param name="ToolResultWindow">The tenant default tool-result window (0 to 50), or null for the platform default of 3.</param>
+/// <param name="MaxDelegationDepth">How many levels of called agents a run may go below the workflow step's agent (1 to the hard maximum 3; 3 when the tenant never set it). Build-agents-as-tools.</param>
 public sealed record AgentToolCallSettings(
     int MaxToolCallsPerResponse,
     int MaxToolCallsPerNode,
@@ -149,7 +157,8 @@ public sealed record AgentToolCallSettings(
     int PlatformDefaultMaxToolCallsPerNode,
     DateTime? UpdatedAt,
     Guid? UpdatedByUserId,
-    int? ToolResultWindow = null)
+    int? ToolResultWindow = null,
+    int MaxDelegationDepth = AgentPlatform.AgentCatalog.Domain.Rules.DelegationLimits.DefaultMaxDepth)
 {
     /// <summary>The two maximums as a caps pair.</summary>
     /// <returns>The tenant maximum.</returns>
@@ -161,7 +170,10 @@ public sealed record AgentToolCallSettings(
 /// <param name="UpdatedAt">When it was last changed (UTC).</param>
 /// <param name="UpdatedByUserId">Who changed it, or null.</param>
 /// <param name="ToolResultWindow">The tenant default tool-result window, or null for the platform default.</param>
-public sealed record TenantAgentSettingsRow(AgentToolCallLimits Limits, DateTime UpdatedAt, Guid? UpdatedByUserId, int? ToolResultWindow = null);
+/// <param name="MaxDelegationDepth">The stored delegation depth limit (1 to 3; the column default is 3).</param>
+public sealed record TenantAgentSettingsRow(
+    AgentToolCallLimits Limits, DateTime UpdatedAt, Guid? UpdatedByUserId, int? ToolResultWindow = null,
+    int MaxDelegationDepth = AgentPlatform.AgentCatalog.Domain.Rules.DelegationLimits.DefaultMaxDepth);
 
 /// <summary>One agent with every version. An addition beyond section 21.</summary>
 /// <param name="Agent">The agent summary.</param>

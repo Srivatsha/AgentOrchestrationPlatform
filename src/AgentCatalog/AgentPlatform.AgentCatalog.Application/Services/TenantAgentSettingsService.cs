@@ -4,16 +4,19 @@
 // the acting user are passed in by the host from the validated token, and the controller applies the same
 // tenant-administrator rule as the LLM settings before calling it. Values are validated here against the same
 // ranges the database CHECK constraints enforce, so a refusal is a clear 400 rather than a SQL error.
+// build-agents-as-tools: the same row also holds the delegation depth limit (MaxDelegationDepth, 1 to the hard maximum 3, default 3 when no row); read with the other settings, set through
+// ITenantDelegationSettingsService, which only ever updates that column.
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using AgentPlatform.AgentCatalog.Domain.Rules;
 using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.AgentCatalog.Application.Services;
 
 /// <summary>Reads and writes the tenant's tool-call maximum.</summary>
-public sealed class TenantAgentSettingsService : ITenantAgentSettingsService
+public sealed class TenantAgentSettingsService : ITenantAgentSettingsService, ITenantDelegationSettingsService
 {
     private readonly ITenantAgentSettingsStore _store;
     private readonly AgentCatalogLimits _limits;
@@ -43,10 +46,40 @@ public sealed class TenantAgentSettingsService : ITenantAgentSettingsService
         return row is null
             ? new AgentToolCallSettings(
                 defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, true,
-                defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, null, null, null)
+                defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, null, null, null, DelegationLimits.DefaultMaxDepth)
             : new AgentToolCallSettings(
                 row.Limits.MaxToolCallsPerResponse, row.Limits.MaxToolCallsPerNode, false,
-                defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, row.UpdatedAt, row.UpdatedByUserId, row.ToolResultWindow);
+                defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, row.UpdatedAt, row.UpdatedByUserId, row.ToolResultWindow, row.MaxDelegationDepth);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Refuse a depth outside 1 to the hard maximum 3 with code DELEGATION_DEPTH_SETTING_INVALID.
+    /// </remarks>
+    public void ValidateDepth(int maxDelegationDepth)
+    {
+        if (!DelegationLimits.IsValidSetting(maxDelegationDepth))
+        {
+            throw new AgentCatalogValidationException(
+                DelegationCodes.DepthSettingInvalid, $"The delegation depth must be between 1 and {DelegationLimits.HardMaxDepth}; a tenant may lower the limit but never raise it above {DelegationLimits.HardMaxDepth}.");
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Validate the depth (1 to 3).
+    /// 2. Upsert only the depth column; the tool-call maximums are untouched (a new row takes the platform defaults).
+    /// 3. Log tenant, value and actor; no existing version is edited.
+    /// 4. Return the stored settings.
+    /// </remarks>
+    public async Task<AgentToolCallSettings> SetMaxDelegationDepthAsync(Guid tenantId, int maxDelegationDepth, Guid actorUserId, CancellationToken cancellationToken)
+    {
+        ValidateDepth(maxDelegationDepth);
+        await _store.UpsertDelegationDepthAsync(tenantId, maxDelegationDepth, _limits.PlatformDefaults(), actorUserId, cancellationToken).ConfigureAwait(false);
+        _logger.LogInformation("Agent catalog: tenant {TenantId} delegation depth limit set to {Depth} by {UserId}.", tenantId, maxDelegationDepth, actorUserId);
+        return await GetAsync(tenantId, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
