@@ -4,7 +4,8 @@
 //
 // THE GATES, in this order, each BEFORE the callee runs (a refusal is recorded directly as a refused row, audited as agent.delegated Denied, shown in the step's tree summary, and comes back to the caller as a
 // structured tool error with the code in the JSON body and nothing else of the model's input):
-//   1. DELEGATION_DEPTH     the callee would be deeper than min(tenant setting, hard maximum 3) levels below the step's own agent.
+//   1. DELEGATION_DEPTH     the callee would be deeper than min(tenant setting, hard maximum 3) levels below the step's own agent. (A call refused for going past the hard maximum itself would be at depth 4, which the
+//                           RunAgentCalls table cannot hold (CHECK 0 to 3): it is audited and listed in the tree summary but has no row.)
 //   2. DELEGATION_CYCLE     the callee's (agent, version) is already in the chain from the step's top agent down to the caller. A repeat of a SIBLING call (A calls B twice, one after the other) is not a cycle: only the chain counts.
 //   3. AGENT_KIND_NOT_AVAILABLE   no transport adapter exists for the callee's Kind.
 //   4. BUDGET_EXHAUSTED     the step's ONE shared allowance has no model turn or no tool call left for the callee.
@@ -95,7 +96,16 @@ public static class DelegatedCallRunner
         {
             activity?.SetTag(TelemetryAttributeNames.PlatformOutcome, "refused");
             logger.LogWarning("Node {NodeId}: a call to agent version {CalleeVersionId} at depth {Depth} was refused with {Code}; the callee did not run.", scope.NodeId, card.AgentVersionId, depth, refusal);
-            await scope.Recorder.RecordRefusedAsync(start, refusal, cancellationToken).ConfigureAwait(false);
+            if (depth <= DelegationLimits.HardMaxDepth)
+            {
+                await scope.Recorder.RecordRefusedAsync(start, refusal, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                // The table holds depths 0 to 3 only (migration 0086 CHECK), so a call refused for going past the hard maximum has no row; it is still audited and shown in the step's tree summary.
+                logger.LogInformation("Node {NodeId}: the refused call at depth {Depth} is past the hard maximum and is not stored as a row (audited and in the tree summary).", scope.NodeId, depth);
+            }
+
             await scope.Audit.RecordAsync(AuditRecord(context, card, depth, refusal), cancellationToken).ConfigureAwait(false);
             scope.Tree.Add(callId, caller.CallId, card.Name, card.Version, card.Kind, depth, AgentCallStates.Refused, refusal, 0, 0, 0m, 0);
             return Refused(request, refusal, detail ?? MessageFor(refusal, scope.MaxDepth));
