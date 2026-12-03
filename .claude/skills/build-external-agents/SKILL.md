@@ -37,7 +37,7 @@ description: Queue step 17.2 (ADR 0007 section 4 and amendment A2, owner 2026-11
    - **A2A (preferred).** A2A v1.0: Agent Card, `message/send` and `tasks/get` over JSON-RPC 2.0 on HTTPS. Task states map to the Swyft contract states. Result artifacts and parts map to the contract's data and text parts.
    - **Plain JSON (minimum).** `POST {endpoint}/invoke` with `{ idempotencyKey, input, runContext }`; the answer is the ADR 0002 envelope. Long work returns `202` with a status URL that Swyft polls.
    - Both are adapters behind the same gate. Studio, orchestration and audit see only the contract and the envelope.
-5. **Only Tenant Admins and Project Owners register External agents** (owner 2026-11-28).
+5. **Only Tenant Admins and Operators register External agents** (owner 2026-12-03, replacing "Project Owners" from 2026-11-28). "Register" covers both the `ExternalAgent` connection and the External agent; approval and publish still need a second person.
 6. **No callbacks in version one** (queue note, 2026-11-28). An External agent gets nothing from Swyft but its input: no model access, no Swyft tools, no tokens. `needsCallbacks` exists as a column, is always false, and is refused if set.
 7. **Starter templates** in Python and C#: a thin HTTP server (a few hundred lines, no heavy framework) that validates input, calls the team's code, returns the envelope or A2A answers, and serves a minimal Agent Card. Both protocols.
 8. **A sample finance contract agent for the AP demo:** a coded matcher hosted as the demo lab's second service, made from the C# template.
@@ -131,11 +131,12 @@ description: Queue step 17.2 (ADR 0007 section 4 and amendment A2, owner 2026-11
 - LangGraph and Semantic Kernel adapters (examples only, later).
 - Streaming (`message/stream`) and push notifications. Polling only.
 
-## Decisions for the owner (asked in the pre-start summary)
-1. **Does an External agent count as "can write" under the read-only delegation rule?** Recommended: **no** from Swyft's side. Swyft gives it no Swyft tools, credentials or callbacks beyond its own approved connection, so it cannot write through Swyft, and it may be pinned as a delegate. Its own side effects are the hosting team's responsibility, and this is stated on the connection and in the help. The alternative is to treat every External agent as writing, which means it can only be a workflow step and never a delegate until 17.3.
-2. **The two-part split** (back end, then Console, templates and demo agent), each tested before the next.
-3. **The Agent Card signature check:** optional now (verify and show when present), required later per tenant setting.
-4. **Who registers:** Tenant Admins and Project Owners (ADR answer). Confirm that "register" covers creating the `ExternalAgent` connection and the External agent itself, while approval still needs a second person.
+## Owner answers (2026-12-03)
+1. **An External agent is not "can write" from Swyft's side.** Nothing is shared with it except the connection used to call it (no Swyft tools, credentials, tokens or callbacks), so it may be pinned as a delegate. Its own side effects are the hosting team's responsibility, stated on the connection and in the help.
+2. **Two parts, to finish sooner:** 17.2a back end, then 17.2b Console, templates and demo agent, each tested before the next.
+3. **Agent Card signature:** optional now (verify and show when present); a required-signature tenant setting comes later.
+4. **Who registers:** **Tenant Admins and Operators** (the seeded `Operator` persona, migration 0080). Registering covers the `ExternalAgent` connection and the External agent; approval and publish still need a second person. Check via persona permissions, not role names in code.
+5. **Mockups for all UI** before any screen is built (owner). Mockup for owner approval: https://claude.ai/artifact/RVQHxu75LdYVkysud32VYV (screens 7-12: connection type, test with Agent Card and signature, External agent editor, test and publish review, run-page line and failure chips, help page with templates).
 
 ## Rules
 - Follow CLAUDE.md:
