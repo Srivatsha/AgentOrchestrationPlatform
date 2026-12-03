@@ -3635,6 +3635,32 @@
       "presence": "Offline",
       "status": "Completed",
       "completedAt": "2026-12-03T23:00:00.000Z"
+    },
+    {
+      "name": "Frontend Architect (agents as tools screens)",
+      "type": "architect",
+      "chunk": "build-agents-as-tools",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-12-03T23:00:00.000Z",
+      "completedAt": "2026-12-04T00:30:00.000Z"
+    },
+    {
+      "name": "UI Dev (agents as tools screens)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-agents-as-tools",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-12-03T23:10:00.000Z",
+      "completedAt": "2026-12-04T00:30:00.000Z"
+    },
+    {
+      "name": "QA Engineer (agents as tools screens)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-agents-as-tools",
+      "presence": "Working",
+      "status": "In progress",
+      "startedAt": "2026-12-04T00:35:00.000Z"
     }
   ]
 }
