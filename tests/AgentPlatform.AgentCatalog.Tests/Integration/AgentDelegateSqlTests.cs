@@ -114,6 +114,19 @@ public sealed class AgentDelegateSqlTests : SettingsTenantTests
         }
     }
 
+    /// <summary>The kinds reader returns the short label of migration 0087 for each kind, in display order (the chip labels the Console shows).</summary>
+    [Fact]
+    public async Task KindsReader_ReturnsTheShortLabels_InDisplayOrder()
+    {
+        var kinds = await new SqlAgentKindReader(ConnectionString).ListAsync(default);
+
+        Assert.Equal("AI", kinds.Single(k => k.KindCode == AgentKinds.Reasoning).ShortLabel);
+        Assert.Equal("Deterministic", kinds.Single(k => k.KindCode == "Deterministic").ShortLabel);
+        Assert.Equal("External", kinds.Single(k => k.KindCode == "External").ShortLabel);
+        Assert.All(kinds, k => Assert.False(string.IsNullOrWhiteSpace(k.ShortLabel)));
+        Assert.Equal(kinds.OrderBy(k => k.SortOrder).ThenBy(k => k.KindCode, StringComparer.Ordinal).Select(k => k.KindCode), kinds.Select(k => k.KindCode));
+    }
+
     // ------------------------------------------------------------------ pins
 
     /// <summary>Add and remove pins on a draft: the pin shows in the version view and the delegates view with the callee's contract, adding twice keeps one pin, removing a missing pin is fine, and each change moves the row version.</summary>

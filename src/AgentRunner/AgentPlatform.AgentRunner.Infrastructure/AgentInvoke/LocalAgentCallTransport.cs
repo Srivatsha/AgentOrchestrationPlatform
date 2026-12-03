@@ -54,7 +54,7 @@ public sealed class LocalAgentCallTransport : IAgentCallTransport
     /// <remarks>
     /// Steps:
     /// 1. Load the callee's exact pinned version once per step (cached in the step's scope); a version that cannot run fails the call (AGENT_UNAVAILABLE).
-    /// 1b. Defence in depth, fail closed: refuse with DELEGATE_NOT_READ_ONLY (state refused, the callee never runs) when a pinned tool writes, when a planned capability action writes, or when its declared capabilities cannot be planned (so cannot be shown read-only).
+    /// 1b. Defence in depth, fail closed: refuse with DELEGATE_NOT_READ_ONLY (state refused, the callee never runs) when a pinned tool writes, when a planned capability action writes, or, with the distinct code DELEGATE_UNVERIFIED, when its declared capabilities cannot be planned (so it cannot be shown read-only).
     /// 2. Give the callee at most what is left of the shared allowance, lowered to its own caps; build its request (own pins, capabilities and delegates, one level below the caller) with the callee's usage tally.
     /// 3. Run it under its own time limit linked to the step's token. Its own limit running out is TIMED_OUT; the step's token being cancelled propagates.
     /// 4. Map the outcome: a valid submission is a completed result (data and summary); a status failed, an invalid result, an exhausted allowance, its own caps or a model failure are failed results with a stable code.
@@ -108,9 +108,9 @@ public sealed class LocalAgentCallTransport : IAgentCallTransport
         {
             if (agent.Version.Capabilities is { Count: > 0 })
             {
-                // A callee that declares capabilities and could not be planned cannot be shown to be read-only: fail closed with the read-only code.
-                _logger.LogWarning("Node {NodeId}: the called agent version {CalleeVersionId} declares capabilities that could not be planned, so it cannot be shown to be read-only; the call was refused.", scope.NodeId, card.AgentVersionId);
-                return AgentCallResult.Refused(DelegationCodes.NotReadOnly);
+                // A callee that declares capabilities and could not be planned cannot be shown to be read-only: fail closed with the distinct "unverified" code (it is not known to write).
+                _logger.LogWarning("Node {NodeId}: the called agent version {CalleeVersionId} declares capabilities that could not be planned, so it cannot be shown to be read-only; the call was refused (unverified).", scope.NodeId, card.AgentVersionId);
+                return AgentCallResult.Refused(DelegationCodes.Unverified);
             }
 
             _logger.LogWarning("Node {NodeId}: the called agent version {CalleeVersionId} could not be built: {Reason}", scope.NodeId, card.AgentVersionId, built.FailureMessage);

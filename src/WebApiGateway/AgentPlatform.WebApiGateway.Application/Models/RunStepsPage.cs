@@ -117,6 +117,7 @@ public sealed record RunStepToolCall(
 /// <param name="ToolCallCount">Tool calls the agent made.</param>
 /// <param name="RefusedToolCalls">How many were refused.</param>
 /// <param name="ToolCalls">The recorded calls, newest first (at most 50 are recorded).</param>
+/// <param name="AgentTree">The step's delegated calls (build-agents-as-tools), read whole from the recorded output so the output text's display cut cannot drop it; null when the agent has no delegates.</param>
 public sealed record RunStepAgent(
     string? AgentId,
     string? AgentVersionId,
@@ -125,7 +126,29 @@ public sealed record RunStepAgent(
     int IterationsUsed,
     int ToolCallCount,
     int RefusedToolCalls,
-    IReadOnlyList<RunStepToolCall> ToolCalls);
+    IReadOnlyList<RunStepToolCall> ToolCalls,
+    RunStepAgentTree? AgentTree = null);
+
+/// <summary>One delegated call of an agent step, cleaned.</summary>
+/// <param name="CallId">The call.</param>
+/// <param name="ParentCallId">The calling call (the step's root call for a first-level delegate).</param>
+/// <param name="AgentName">The callee's name, cleaned.</param>
+/// <param name="VersionNumber">The callee's version number.</param>
+/// <param name="Kind">The callee's kind code (match it to GET /api/v1/agents/kinds).</param>
+/// <param name="Depth">Levels below the step's agent (1 to 3).</param>
+/// <param name="State">completed, failed or refused.</param>
+/// <param name="RefusalCode">The refusal or failure code; null when none.</param>
+/// <param name="InputTokens">The callee's own prompt tokens.</param>
+/// <param name="OutputTokens">The callee's own completion tokens.</param>
+/// <param name="CostUsd">The callee's own cost.</param>
+/// <param name="DurationMs">How long the call took.</param>
+public sealed record RunStepTreeCall(
+    Guid CallId, Guid? ParentCallId, string? AgentName, int VersionNumber, string Kind, int Depth, string State, string? RefusalCode, long InputTokens, long OutputTokens, decimal CostUsd, long DurationMs);
+
+/// <summary>The delegated calls of an agent step (at most 50).</summary>
+/// <param name="Calls">The calls in the order they finished.</param>
+/// <param name="Truncated">True when the Runner dropped calls past its cap.</param>
+public sealed record RunStepAgentTree(IReadOnlyList<RunStepTreeCall> Calls, bool Truncated);
 
 /// <summary>One drawn line of a Router step.</summary>
 /// <param name="Name">The line name, cleaned.</param>

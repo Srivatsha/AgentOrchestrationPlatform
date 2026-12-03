@@ -484,6 +484,24 @@ public sealed class AgentCallUnitTests
         Assert.Equal(new string?[] { null, "DELEGATE_NOT_READ_ONLY" }, rig.Audit.Records.Select(r => r.RefusalCode).ToArray());
     }
 
+    /// <summary>An adapter that cannot verify the callee (DELEGATE_UNVERIFIED): the row is finished refused with that code, the audit reason (Denied, after Granted) is the same code, the tree node carries it, and the caller gets a Refused tool error.</summary>
+    [Fact]
+    public async Task AnUnverifiedRefusal_IsRecordedAuditedAndTreedWithTheSameCode()
+    {
+        var callee = Card("Unknown");
+        var rig = await BuildAsync(new[] { callee });
+        rig.Transport.Answer = _ => AgentCallResult.Refused("DELEGATE_UNVERIFIED");
+
+        var result = await CallAsync(rig, Rig.NameOf(callee), "{\"q\":\"x\"}");
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(AgentPlatform.AgentHarness.Application.Models.ToolInvocationErrorKind.Refused, result.ErrorKind);
+        Assert.Equal("DELEGATE_UNVERIFIED", ErrorOf(result));
+        Assert.Equal(("refused", "DELEGATE_UNVERIFIED"), (Assert.Single(rig.Recorder.Finished).State, rig.Recorder.Finished[0].RefusalCode));
+        Assert.Equal(new string?[] { null, "DELEGATE_UNVERIFIED" }, rig.Audit.Records.Select(r => r.RefusalCode).ToArray());
+        Assert.Contains("could not be checked", DelegatedCallRunner.MessageFor("DELEGATE_UNVERIFIED", 3), StringComparison.Ordinal);
+    }
+
     /// <summary>A host with the fail-closed default audit cannot delegate: the grant throws before any row is stored and before the callee is reached.</summary>
     [Fact]
     public async Task WithNoPlatformAudit_ACallStopsBeforeAnyRowOrCalleeRun()

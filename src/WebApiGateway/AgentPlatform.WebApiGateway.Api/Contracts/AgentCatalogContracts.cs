@@ -69,6 +69,19 @@ public sealed record AgentSettingsHttpBody(int MaxToolCallsPerResponse, int MaxT
 /// <param name="MaxDelegationDepth">How many levels of called agents may sit below the workflow step's agent: 1 to 3. 0 and 4 or more are refused with code DELEGATION_DEPTH_SETTING_INVALID.</param>
 public sealed record AgentDelegationSettingsHttpBody(int MaxDelegationDepth);
 
+/// <summary>One agent kind (a row of ref.AgentKinds) in GET /api/v1/agents/kinds.</summary>
+/// <param name="Code">The stable kind code (Reasoning, Deterministic, External); matches the "kind" field of versions, delegates and the callable list.</param>
+/// <param name="ShortLabel">The chip label (AI, Deterministic, External).</param>
+/// <param name="Label">The full name shown to people.</param>
+/// <param name="Description">What the kind is.</param>
+/// <param name="IsAvailable">True when agents of this kind may be built now.</param>
+/// <param name="SortOrder">Display order.</param>
+public sealed record AgentKindHttpItem(string Code, string ShortLabel, string Label, string Description, bool IsAvailable, int SortOrder);
+
+/// <summary>Response of GET /api/v1/agents/kinds: the kinds in display order (reference data, no tenant data).</summary>
+/// <param name="Kinds">The kinds.</param>
+public sealed record AgentKindsHttpResponse(IReadOnlyList<AgentKindHttpItem> Kinds);
+
 /// <summary>Response of GET /api/v1/agents/versions/{id}/delegates and the delegate pin routes (build-agents-as-tools): the pinned callees with their contract fields.</summary>
 /// <param name="AgentVersionId">The caller's version.</param>
 /// <param name="Delegates">One entry per pin: name, version, kind, description, input and output schemas, callable flag and the refusal when not callable.</param>

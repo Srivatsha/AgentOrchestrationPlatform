@@ -11,7 +11,8 @@ namespace AgentPlatform.AgentCatalog.Application.Delegation;
 /// <param name="Description">What the kind is.</param>
 /// <param name="IsAvailable">True when agents of this kind may be built now.</param>
 /// <param name="SortOrder">Display order.</param>
-public sealed record AgentKindInfo(string KindCode, string Label, string Description, bool IsAvailable, int SortOrder);
+/// <param name="ShortLabel">The chip label used in lists, filters and the run page (ref.AgentKinds.ShortLabel, migration 0087); empty only for a row from before 0087.</param>
+public sealed record AgentKindInfo(string KindCode, string Label, string Description, bool IsAvailable, int SortOrder, string ShortLabel = "");
 
 /// <summary>Reads the agent kinds from ref.AgentKinds.</summary>
 public interface IAgentKindReader

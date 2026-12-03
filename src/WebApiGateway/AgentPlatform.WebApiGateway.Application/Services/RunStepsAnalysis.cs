@@ -28,7 +28,14 @@ internal sealed record RawToolCall(int Index, int Iteration, string ToolName, st
 
 /// <summary>An agent step's recorded output, before cleaning.</summary>
 internal sealed record RawAgentOutput(
-    string? AgentId, string? AgentVersionId, string? AgentName, int? VersionNumber, int IterationsUsed, int ToolCallCount, int RefusedToolCalls, string? TurnText, IReadOnlyList<RawToolCall> Calls);
+    string? AgentId, string? AgentVersionId, string? AgentName, int? VersionNumber, int IterationsUsed, int ToolCallCount, int RefusedToolCalls, string? TurnText, IReadOnlyList<RawToolCall> Calls, RawAgentTree? Tree = null);
+
+/// <summary>One delegated call of an agent step's recorded tree, before cleaning (build-agents-as-tools).</summary>
+internal sealed record RawTreeCall(
+    Guid CallId, Guid? ParentCallId, string? AgentName, int VersionNumber, string Kind, int Depth, string State, string? RefusalCode, long InputTokens, long OutputTokens, decimal CostUsd, long DurationMs);
+
+/// <summary>An agent step's recorded delegation tree, before cleaning.</summary>
+internal sealed record RawAgentTree(IReadOnlyList<RawTreeCall> Calls, bool Truncated);
 
 /// <summary>One drawn line of a Router step, as recorded in the step's output.</summary>
 /// <param name="Name">The line name.</param>
@@ -308,7 +315,8 @@ internal static class RunStepsAnalysis
                 Int(root, "toolCallCount") ?? calls.Count,
                 Int(root, "refusedToolCalls") ?? calls.Count(c => c.Outcome == "refused"),
                 Text(root, "turnText"),
-                calls);
+                calls,
+                ReadTree(root));
         }
         catch (JsonException)
         {
@@ -616,4 +624,53 @@ internal static class RunStepsAnalysis
     /// <summary>Reads an integer member.</summary>
     private static int? Int(JsonElement e, string name) =>
         e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var i) ? i : null;
+
+    private static long? Long(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt64(out var l) ? l : null;
+
+    private static decimal? Dec(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetDecimal(out var d) ? d : null;
+
+    /// <summary>The most delegated calls read from an agent step's recorded tree (the Runner records at most 50; this is the Gateway's own bound).</summary>
+    public const int MaxTreeCalls = 50;
+
+    /// <summary>Reads the step's recorded "agentTree" (build-agents-as-tools): the capped summary of the delegated calls.</summary>
+    /// <param name="root">The step output's root object.</param>
+    /// <returns>The raw tree; null when the output has no agentTree object (an agent step without delegates).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Only an object with a calls array counts; anything else is null (no tree).
+    /// 2. Read at most MaxTreeCalls entries by their recorded names; an entry that is not an object or has no valid call id is skipped.
+    /// 3. Nothing is cleaned here; the service cleans every text it returns.
+    /// </remarks>
+    private static RawAgentTree? ReadTree(JsonElement root)
+    {
+        if (!root.TryGetProperty("agentTree", out var tree) || tree.ValueKind != JsonValueKind.Object
+            || !tree.TryGetProperty("calls", out var calls) || calls.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var items = new List<RawTreeCall>();
+        foreach (var c in calls.EnumerateArray())
+        {
+            if (items.Count >= MaxTreeCalls)
+            {
+                break;
+            }
+
+            if (c.ValueKind != JsonValueKind.Object || !Guid.TryParse(Text(c, "callId"), out var callId))
+            {
+                continue;
+            }
+
+            Guid? parent = Guid.TryParse(Text(c, "parentCallId"), out var p) ? p : null;
+            items.Add(new RawTreeCall(
+                callId, parent, Text(c, "agentName"), Int(c, "versionNumber") ?? 0, Text(c, "kind") ?? string.Empty, Int(c, "depth") ?? 0,
+                Text(c, "state") ?? string.Empty, Text(c, "refusalCode"), Long(c, "inputTokens") ?? 0, Long(c, "outputTokens") ?? 0, Dec(c, "costUsd") ?? 0m, Long(c, "durationMs") ?? 0));
+        }
+
+        var truncated = tree.TryGetProperty("truncated", out var t) && t.ValueKind == JsonValueKind.True;
+        return new RawAgentTree(items, truncated);
+    }
 }

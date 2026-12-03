@@ -446,6 +446,35 @@ public sealed class RunStepsServiceTests
         Assert.Equal("I looked it up", item.ResultLine);
     }
 
+    /// <summary>build-agents-as-tools 17.1b-2: the agentTree the Runner records reaches the typed agent part whole (50 calls, every field) even when the output text is cut at 16,000 characters; a step without delegates has none.</summary>
+    [Fact]
+    public async Task AgentTree_ReachesTheAgentPart_EvenWhenTheOutputTextIsCut()
+    {
+        var root = Guid.NewGuid();
+        var calls = Enumerable.Range(0, 50).Select(i => new
+        {
+            callId = Guid.NewGuid(), parentCallId = root, agentName = "Helper " + i, versionNumber = 2, kind = "Reasoning", depth = 1,
+            state = i == 3 ? "refused" : "completed", refusalCode = i == 3 ? "DELEGATE_UNVERIFIED" : null, inputTokens = 100 + i, outputTokens = 20, costUsd = 0.0012m, durationMs = 350,
+        }).ToArray();
+        var node = System.Text.Json.Nodes.JsonNode.Parse(AgentOutput("done", ("search", "succeeded", "{}", new string('x', 1900))))!.AsObject();
+        node["pad"] = new string('p', 20_000);
+        node["agentTree"] = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(new { calls, truncated = true }));
+        var (service, _, _) = Build(History(Scheduled("agent1", 1, Base + "00Z", nodeType: "agent.invoke"), Done(1, Base + "09Z", 0, output: node.ToJsonString())));
+
+        var item = (await Page(service, Q())).Items.Single();
+
+        Assert.True(item.OutputTruncated);
+        var tree = item.Agent!.AgentTree!;
+        Assert.Equal(50, tree.Calls.Count);
+        Assert.True(tree.Truncated);
+        Assert.Equal(("Helper 3", "refused", "DELEGATE_UNVERIFIED", "Reasoning", 1, root), (tree.Calls[3].AgentName, tree.Calls[3].State, tree.Calls[3].RefusalCode, tree.Calls[3].Kind, tree.Calls[3].Depth, tree.Calls[3].ParentCallId));
+        Assert.Equal((103L, 20L, 0.0012m, 350L), (tree.Calls[3].InputTokens, tree.Calls[3].OutputTokens, tree.Calls[3].CostUsd, tree.Calls[3].DurationMs));
+        Assert.Equal(calls.Select(c => c.callId), tree.Calls.Select(c => c.CallId));
+
+        var (plain, _, _) = Build(History(Scheduled("agent1", 1, Base + "00Z", nodeType: "agent.invoke"), Done(1, Base + "09Z", 0, output: AgentOutput("x"))));
+        Assert.Null((await Page(plain, Q())).Items.Single().Agent!.AgentTree);
+    }
+
     /// <summary>The tool call payload route returns a call's full text by recorded index and returns null for an unknown index, part or step.</summary>
     [Fact]
     public async Task ToolCallPayload_ByIndex_AndUnknownCasesAreNull()

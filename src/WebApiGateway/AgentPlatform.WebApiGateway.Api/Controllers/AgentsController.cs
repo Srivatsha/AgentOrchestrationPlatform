@@ -23,6 +23,7 @@
 // build-agents-as-tools (17.1b-1): the draft body carries "kind" and "delegateVersionIds" (null keeps the draft's pins); GET versions/{id}/delegates, GET callable?forAgentId= (the picker),
 // PUT/DELETE versions/{id}/delegates/{delegateVersionId} (agents.manage, audited catalog.agent.delegate-added/removed) and PUT settings/delegation (tenant administrator) are thin calls to the
 // delegate catalog, writer and settings service; every route that names a version or agent needs the caller to reach its project (otherwise the same 404). Refusal codes are in the problem "code".
+// 17.1b-2: GET kinds (agents.view, reference data only) returns ref.AgentKinds { code, shortLabel, label, description, isAvailable, sortOrder } so the Console can draw a kind chip per agent and per delegate.
 // The tenant, owner and author are never request fields. A missing record and another tenant's record
 // return the identical 404. Running an agent is build-agent-invoke, not here.
 
@@ -64,6 +65,7 @@ public sealed class AgentsController : CatalogControllerBase
     private readonly IAgentDelegateCatalog _delegateCatalog;
     private readonly IAgentDelegateWriter _delegateWriter;
     private readonly ITenantDelegationSettingsService _delegationSettings;
+    private readonly IAgentKindReader _kinds;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="reader">Catalog reads.</param>
@@ -79,6 +81,7 @@ public sealed class AgentsController : CatalogControllerBase
     /// <param name="delegateCatalog">Lists callable agents and shows a version's pinned delegates (build-agents-as-tools).</param>
     /// <param name="delegateWriter">Adds and removes a delegate pin on a draft (build-agents-as-tools).</param>
     /// <param name="delegationSettings">Sets the tenant's delegation depth limit (build-agents-as-tools).</param>
+    /// <param name="kinds">Reads the agent kinds reference data (build-agents-as-tools 17.1b-2).</param>
     public AgentsController(
         IAgentCatalogReader reader,
         IAgentCatalogWriter writer,
@@ -92,8 +95,10 @@ public sealed class AgentsController : CatalogControllerBase
         AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader projectReader,
         IAgentDelegateCatalog delegateCatalog,
         IAgentDelegateWriter delegateWriter,
-        ITenantDelegationSettingsService delegationSettings)
+        ITenantDelegationSettingsService delegationSettings,
+        IAgentKindReader kinds)
     {
+        _kinds = kinds;
         _delegateCatalog = delegateCatalog;
         _delegateWriter = delegateWriter;
         _delegationSettings = delegationSettings;
@@ -296,6 +301,23 @@ public sealed class AgentsController : CatalogControllerBase
                 declarations, request.Kind, request.DelegateVersionIds),
             cancellationToken).ConfigureAwait(false);
         return Ok(new { agentVersionId });
+    });
+
+    /// <summary>Lists the agent kinds (ref.AgentKinds): reference data for the kind chip on each agent row and each pinned delegate, and for the kind picker.</summary>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 <see cref="AgentKindsHttpResponse"/> in display order; reference data only, no tenant data.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Policy agents.view; user principals only (the class-level caller rule).
+    /// 2. Read every row of ref.AgentKinds (a failed read is a 500, never a partial list).
+    /// 3. Map each row to code, short label, label, description, availability and sort order.
+    /// </remarks>
+    [HttpGet("kinds")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewAgent)]
+    public Task<IActionResult> ListKinds(CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        var rows = await _kinds.ListAsync(cancellationToken).ConfigureAwait(false);
+        return Ok(new AgentKindsHttpResponse(rows.Select(k => new AgentKindHttpItem(k.KindCode, k.ShortLabel, k.Label, k.Description, k.IsAvailable, k.SortOrder)).ToList()));
     });
 
     /// <summary>Lists the agents an agent may call ("agents this agent may call" picker): published, schema-complete versions, each flagged callable or refused with the reason.</summary>

@@ -105,6 +105,27 @@ public sealed class DelegateReadOnlyRunTimeTests
         Assert.Equal(0, harness.Calls);
     }
 
+    /// <summary>A callee that declares capabilities which cannot be planned (here the runner has no capability planner) cannot be shown read-only: it is refused with the distinct DELEGATE_UNVERIFIED (not the not-read-only code) and the Harness is never reached (fail closed).</summary>
+    [Fact]
+    public async Task ACalleeWhoseCapabilitiesCannotBePlanned_IsRefusedUnverified_AndTheHarnessIsNeverReached()
+    {
+        var harness = new UnreachableHarness();
+        var builder = new AgentRunBuilder(new RecordingConnectorRegistry(), new RecordingSessionProvider(), NullLogger.Instance);
+        var services = new ServiceCollection().AddSingleton(builder).BuildServiceProvider();
+        var transport = new LocalAgentCallTransport(services, new PinnedAgentLoader(services.GetRequiredService<IServiceScopeFactory>()), harness, Options.Create(new AgentDelegationOptions()), NullLogger<LocalAgentCallTransport>.Instance);
+        var card = AgentCard.Create(Guid.NewGuid(), Guid.NewGuid(), "Browser", 1, AgentKinds.Reasoning, "Browses.", QuerySchema, "{\"type\":\"object\"}");
+        var scope = new DelegationStepScope(Guid.NewGuid(), null, Guid.NewGuid(), "agent1", 3, new StepAllowance(20, 50), new NoRecorder(), new UnavailableAgentDelegationAudit());
+        var version = Callee(card.AgentId, card.AgentVersionId).Version with { Capabilities = new[] { new CapabilityDeclaration("browser", Guid.NewGuid(), new[] { "get_text" }) } };
+        scope.LoadedAgents[card.AgentVersionId] = new PinnedAgent(version, Array.Empty<PinnedTool>(), new AgentToolCallLimits(8, 32));
+        var caller = new DelegationPosition(new[] { new DelegationLink(Guid.NewGuid(), Guid.NewGuid()) }, 0, Guid.NewGuid(), "lead", 1);
+
+        var result = await transport.CallAsync(new AgentCallRequest(scope, caller, Guid.NewGuid(), "tc1", card, "{\"q\":\"x\"}", new HarnessUsageTally()), default);
+
+        Assert.Equal((AgentCallStates.Refused, DelegationCodes.Unverified), (result.State, result.RefusalCode));
+        Assert.Equal("DELEGATE_UNVERIFIED", DelegationCodes.Unverified);
+        Assert.Equal(0, harness.Calls);
+    }
+
     /// <summary>The default audit of a host with no platform audit fails closed: a grant throws (so nothing is called unaudited); a refusal is dropped.</summary>
     [Fact]
     public async Task TheDefaultAudit_FailsClosedOnAGrant_AndDropsARefusal()

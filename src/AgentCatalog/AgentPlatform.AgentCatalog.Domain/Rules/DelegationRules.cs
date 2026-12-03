@@ -30,6 +30,9 @@ public static class DelegationCodes
     /// <summary>The callee, or an agent it can reach through its delegates, writes or can ask a person.</summary>
     public const string NotReadOnly = "DELEGATE_NOT_READ_ONLY";
 
+    /// <summary>Run time only: the callee could not be checked for read-only (its declared capabilities could not be planned), so the call is refused (fail closed) without saying it writes.</summary>
+    public const string Unverified = "DELEGATE_UNVERIFIED";
+
     /// <summary>The pin graph holds a cycle (publish only).</summary>
     public const string Cycle = "DELEGATION_CYCLE";
 

@@ -201,6 +201,7 @@ public static class DelegatedCallRunner
         KindNotAvailableCode => "The call was refused: this kind of agent cannot be called yet.",
         TimedOutCode => "The called agent ran out of time and gave no answer.",
         DelegationCodes.NotReadOnly => "The call was refused: the called agent may only read and decide, and it is not read-only now.",
+        DelegationCodes.Unverified => "The call was refused: the called agent could not be checked to be read-only, so it was not run.",
         _ => "The called agent did not return a valid answer."
     };
 
