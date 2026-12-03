@@ -85,7 +85,7 @@ description: Queue step 17.1b (ADR 0007 section 5, owner answers 2026-11-28; moc
 - **Reviews:** Security (allow-list, cycles, depth, credentials stay the run project's, no secrets in records) and QA (replay, shared allowance, refusals). At most 2 revision cycles.
 
 ## Part 2 - 17.1b-2 screens (owner 2026-12-03: start now on the same branch; the owner tests Parts 1 and 2 together before one merge)
-- **Same branch** `feat/agents-as-tools`, worktree `C:\wtgtools` (Part 1 is unmerged; fixes go on the pending branch). Ports 75xx; Console dev server, if needed, on 7573 (never 5173-5180).
+- **Same branch** `feat/agents-as-tools`, worktree `C:/wt/agtools` (Part 1 is unmerged; fixes go on the pending branch). Ports 75xx; Console dev server, if needed, on 7573 (never 5173-5180).
 - **Kind labels from data:** migration 0087 (on the branch, applied to OwnerTest) added `ref.AgentKinds.ShortLabel`. Extend the kind reader and expose kinds (code, shortLabel, label, isAvailable) on a read route; screens show the chip `shortLabel` and the full `label`, list only available kinds in choices, and never print a kind code or the word "Reasoning".
 - **Follow-up N1 from the Part 1 security review:** a callee that cannot be verified at run time gets its own refusal code (for example `DELEGATE_UNVERIFIED`) instead of `DELEGATE_NOT_READ_ONLY`; still fails closed; audit reason matches; test it.
 - **Studio agent step (mockup screen 4):** a read-only "Can call" list from the pinned version's delegates. The unlinked-connection warning in the mockup belongs to External agents (17.2); do not build it now.
@@ -128,7 +128,7 @@ The screen never shows the word "Reasoning". `ref.AgentKinds` carries both label
   - no hand-written DML or DDL outside migrations.
 - If a tool call is refused, stop and report it.
 - **Isolation:**
-  - worktree `C:\wt\agtools`, branch `feat/agents-as-tools` (Part 2: `feat/agents-as-tools-ui`) from master;
+  - worktree `C:\wt\agtools`, branch `feat/agents-as-tools` from master (Part 2 continues on the same branch, owner 2026-12-03);
   - ports 75xx; test Console 5196;
   - never 5000, 5173-5180, 5190-5195, 8443, 8800, 8844 or 66xx; 8843 only for the full AgentRunner suite, one run at a time.
 - **Memory is tight (16 GB):** one heavy build or test at a time; `MSBUILDDISABLENODEREUSE=1`, `-nodeReuse:false`, and `dotnet build-server shutdown` after each.
