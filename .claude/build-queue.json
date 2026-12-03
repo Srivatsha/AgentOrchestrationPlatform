@@ -211,7 +211,7 @@
         "(new) build-router-and-agent-tools"
       ],
       "note": "ADR 0007 Guarded agentic orchestration (branch docs/adr-0007, owner answers 2026-11-28; mockups https://claude.ai/artifact/4xLeKSw36snPjRmyPBrAcy). agent.router picks one drawn branch and records why; lead agents call published agents through the tool path; Kind column (Reasoning); delegation depth 3 hard maximum, budget inherited, cycles refused. ADR accepted 2026-11-28; walk this chunk through with the owner (design review) before it starts.",
-      "status": "IN BUILD 17.1a build-router-step (owner go-ahead 2026-12-02, branch feat/router-step); 17.1b agents as tools plus run-page sub-steps for every agent step (RunAgentCalls moved forward from 17.3) waits for owner testing; mockup https://claude.ai/artifact/GRp3edKid9LxUSW9LmMZUK"
+      "status": "17.1a build-router-step MERGED 2026-12-03 (owner testing); 17.1b agents as tools plus run-page sub-steps for every agent step (RunAgentCalls moved forward from 17.3) waits for owner testing; mockup https://claude.ai/artifact/GRp3edKid9LxUSW9LmMZUK"
     },
     {
       "step": 17.2,
@@ -263,6 +263,15 @@
       "note": "Owner 2026-11-28, ADR 0007 section 13: Swyft Process Blueprint format, deterministic compiler to graph, tenant guidelines as data (unparks platform rules as data), sources: blueprint file, process documents via the assistant, BPMN later; Studio diff review; promotion unchanged. Two or three chunks. ADR accepted 2026-11-28; walk this chunk through with the owner (design review) before it starts."
     },
     {
+      "step": 18.6,
+      "label": "SMTP port and security as configured values",
+      "chunks": [
+        "(new) build-smtp-port-config"
+      ],
+      "note": "Owner 2026-12-03 (\"it should always be configured not hardcoded from fixed list\"): the mailbox connection's send settings offer a fixed list (587 STARTTLS, 465 TLS, 25 no security) in MailboxSendBlock SMTP_CHOICES, and SmtpDetailsRules allows no security only on port 25. Make the port a typed value and security a separate choice, with any allowed port and security rules held as data or tenant settings, not code lists; no security stays Development only. Found when the Swyft Demo Reporter could not reach a test mail server (smtp4dev 6625, GreenMail 6825). Interim: the demo lab mail server is also published on 127.0.0.1:25 (docker-compose.demo-lab.yml). Needs a pre-start summary.",
+      "status": "QUEUED after the AP demo (owner 2026-12-03: move SMTP out after demo); brief ready: .claude/skills/build-smtp-port-config/SKILL.md"
+    },
+    {
       "step": 19,
       "label": "Capability catalog assistant (after the milestone)",
       "chunks": [
@@ -279,7 +288,7 @@
         "build-console-sign-in",
         "build-deployment-target"
       ],
-      "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it. Multi-Runner follow-ups (owner 2026-11-26): (a) machine configuration, which decides where runs execute and is designed together with this; (b) keep a run's browser steps on the Runner that opened the browser (today a browser lives in one Runner process; one agent step keeps one browser); (c) a test with two or more Runner instances sharing one queue (no double processing, parallel throughput, crash of one Runner); (d) parallel browser work is about Runners x MaxSessionsPerRunner (4), so queue trigger concurrency should match."
+      "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it. Multi-Runner follow-ups (owner 2026-11-26): (a) machine configuration, which decides where runs execute and is designed together with this; (b) keep a run's browser steps on the Runner that opened the browser (today a browser lives in one Runner process; one agent step keeps one browser); (c) a test with two or more Runner instances sharing one queue (no double processing, parallel throughput, crash of one Runner); (d) parallel browser work is about Runners x MaxSessionsPerRunner (4), so queue trigger concurrency should match. Users and groups (owner 2026-12-03, goal: users imported from Entra ID by AD group): (1) a user record is created at first sign-in for anyone in an allowed group (name, email, provider object id; never a password); (2) group-to-role mapping as tenant data, tenant-wide or per project, on a new Access tab; (3) at each sign-in the mapping is applied to database personas and audited; the token group list never grants access by itself; mapped roles are marked from group and hand-assigned roles are kept apart; group ids are provider-neutral (Keycloak group path or Entra object id); Entra group overage (about 200 groups) is read through Microsoft Graph behind the same seam. Follow-up after step 20: SCIM provisioning so removals take effect at once. No Add user form before this. Testing without Entra (owner asked 2026-12-03): a local Keycloak realm with groups and users for tests and demo, optionally a local LDAP (AD-style) directory federated into Keycloak; a free Entra test tenant for final validation before a customer."
     },
     {
       "step": 20.1,
@@ -303,7 +312,7 @@
       "chunks": [
         "(new) build-swyft-desktop: WebView2 shell (system-browser sign-in, token handling per ADR 0008 2.2), Console desktop view, Start on this machine (server checks the attended machine assignment), run ownership, Runner session helper for desktop engine and Windows sign-in, tray notifications, installer"
       ],
-      "note": "Owner 2026-12-02: after sign-in (step 20) and machines (20.1). ADR 0008 reviewed 2026-12-02: session helper instead of running the Runner in the user's session; personal logins moved to 20.6."
+      "note": "Owner 2026-12-02: after sign-in (step 20) and machines (20.1). ADR 0008 reviewed 2026-12-02: session helper instead of running the Runner in the user's session; personal logins moved to 20.6. Amendment A1 proposed 2026-12-02 (awaiting owner): one installer; on a personal machine the Runner runs as the user with a delegated run token and no machine key, no session helper; shared logins blocked on personal machines unless a project admin allows them; Can run derived at publish; personal logins (20.6) must land before this step."
     },
     {
       "step": 20.6,
