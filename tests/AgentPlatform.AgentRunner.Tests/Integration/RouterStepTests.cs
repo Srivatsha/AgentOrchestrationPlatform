@@ -218,6 +218,25 @@ public sealed class RouterStepTests
         Assert.False(string.IsNullOrWhiteSpace(output.GetProperty("cause").GetString()));
     }
 
+    /// <summary>With the real Harness and a tiny token allowance the step cannot finish a call, so it takes the fallback with a plain cause (budget or limit), never failing the run.</summary>
+    [Fact]
+    public async Task TinyTokenAllowance_RealHarness_TakesTheFallback()
+    {
+        await using var rig = await BuildAsync(new ScriptedContractProvider(Submit(Choice("invoice"))));
+        var (input, output) = TemplateSchemas();
+        var (agentId, versionId) = await CreateAgentAsync(rig.World, Instructions, null, 3, 2, Array.Empty<Guid>(), inputSchemaJson: input, outputSchemaJson: output);
+        var runId = await SeedRunAsync(rig.World.TenantId);
+
+        var result = await rig.Executor.ExecuteAsync(Node(runId, rig.World.TenantId, agentId, versionId), default);
+
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        var decision = OutputOf(result);
+        Assert.True(decision.GetProperty("fallback").GetBoolean());
+        Assert.Equal("other", decision.GetProperty("line").GetString());
+        var cause = decision.GetProperty("cause").GetString() ?? string.Empty;
+        Assert.True(cause.Contains("budget", StringComparison.Ordinal) || cause.Contains("limit", StringComparison.Ordinal), "cause: " + cause);
+    }
+
     /// <summary>An agent that does not fit the Classifier / Router shape (no schemas) fails Validation before any model call, never falling back.</summary>
     [Fact]
     public async Task AgentWithoutSchemas_FailsValidation_WithNoModelCall()
@@ -320,7 +339,7 @@ public sealed class RouterStepTests
     [Fact]
     public async Task HarnessException_TakesTheFallback()
     {
-        var harness = new StubHarness((_, _) => throw new InvalidOperationException("boom"));
+        var harness = new StubHarness((_, _) => throw new InvalidOperationException("secret prompt text boom"));
         await using var rig = await BuildAsync(new ScriptedContractProvider(Say("unused")), harness);
         var (agentId, versionId) = await CreateRouterAgentAsync(rig.World);
         var runId = await SeedRunAsync(rig.World.TenantId);
@@ -329,6 +348,9 @@ public sealed class RouterStepTests
 
         Assert.True(OutputOf(result).GetProperty("fallback").GetBoolean());
         Assert.Contains("unexpectedly", OutputOf(result).GetProperty("cause").GetString());
+        // Only the exception type is logged; its message (which could carry prompt or model text) never reaches a log.
+        Assert.Contains(rig.Logs.Lines, l => l.Contains("InvalidOperationException", StringComparison.Ordinal));
+        Assert.DoesNotContain(rig.Logs.Lines, l => l.Contains("secret prompt text", StringComparison.Ordinal));
     }
 
     /// <summary>A model that does not answer within TimeoutSeconds takes the fallback with the cause "the model timed out".</summary>

@@ -9,6 +9,11 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-12-03: Router review fixes, cycle 1 (branch feat/router-step; chunk build-router-step; NOT YET MERGED)
+- Line names with a trailing newline are refused on the server (the .NET pattern now ends with an end-of-text anchor; the published pattern string is unchanged). The reason is also cleaned of bidi, zero-width, BOM and line or paragraph separator characters, is not cut inside a surrogate pair, and is bounded again after redaction. The Router logs only the exception type, never the exception.
+- A wait-limit timeout is now recorded as "the model timed out" (the Harness reports it as a failed call). New real-engine tests: replay of a completed Router run's stored history makes no model call and schedules nothing; timeout and model error each take the fallback line. Demo script refuses a non-loopback base address without -AllowRemote. Help: fallback should be the safest line, a prompt-injected item can still pick any drawn line, needs_review does not pause the run.
+- Follow-ups: AgentInvokeNodeExecutor still logs the exception object (same issue); the Router's own cycle is bounded by the run's node limit, not MaxGraphIterations.
+
 ## 2026-12-03: Router demo script (branch feat/router-step; chunk build-router-step; NOT YET MERGED)
 - `scripts/demo/swyft-invoice-router.ps1` builds the "4. Invoice Router" demo workflow (Router with three named lines, one the fallback) in a given project as drafts, idempotently, through the platform's routes only; prints reused items, created items, the server's promotion check and the manual steps. Publishing stays with a second person. Run twice on OwnerTest (Test Main, `tst-` project): second run created nothing. Follow-up: line names cannot contain spaces (dash form used); allowing spaces is an owner decision.
 

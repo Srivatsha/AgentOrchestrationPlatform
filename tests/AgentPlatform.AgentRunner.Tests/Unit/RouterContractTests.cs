@@ -141,4 +141,31 @@ public sealed class RouterContractTests
         Assert.Equal(string.Empty, RouterContract.Sanitize(null));
         Assert.Equal(RouterContract.MaxReasonLength, RouterContract.Sanitize(new string('x', 5000)).Length);
     }
+
+    /// <summary>A line name with a trailing newline is refused (.NET "$" would accept it; the published pattern is anchored with end-of-text), as Studio refuses it.</summary>
+    [Theory]
+    [InlineData("a\n")]
+    [InlineData("invoice\n")]
+    [InlineData("\na")]
+    public void Parse_RefusesANameWithANewline(string name)
+    {
+        var set = RouterContract.Parse(Props(LinesJson(("e1", name, "A."), ("e2", "b", "B.")), "b"));
+
+        Assert.Contains(set.Problems, p => p.Code == "ROUTER_LINE_NAME_INVALID");
+        Assert.Equal("^[A-Za-z0-9_.-]{1,64}$", RouterContract.NamePattern);
+    }
+
+    /// <summary>Bidi overrides, zero-width characters, the BOM and line or paragraph separators become spaces; the cut never splits a surrogate pair.</summary>
+    [Fact]
+    public void Sanitize_StripsFormatCharacters_AndDoesNotSplitASurrogatePair()
+    {
+        Assert.Equal("pay a b c d e", RouterContract.Sanitize("pay\u202Ea\u200Bb\u2066c\uFEFFd\u2028e"));
+        Assert.DoesNotContain(RouterContract.Sanitize("x\u202Ey\u200Bz"), c => c is '\u202E' or '\u200B');
+
+        var atTheCut = new string('x', RouterContract.MaxReasonLength - 1) + "\U0001F600tail";
+        var cut = RouterContract.Sanitize(atTheCut);
+        Assert.Equal(RouterContract.MaxReasonLength - 1, cut.Length);
+        Assert.DoesNotContain(cut, char.IsSurrogate);
+        Assert.True(RouterContract.Cut(new string('y', 5000)).Length <= RouterContract.MaxReasonLength);
+    }
 }

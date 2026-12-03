@@ -53,6 +53,10 @@ describe('Router node type', () => {
     expect(codes(router({ Lines: noDescription, FallbackLine: 'c' }))).toContain('ROUTER_LINE_DESCRIPTION_MISSING');
   });
 
+  it('refuses a line name with a trailing newline, as the server does', () => {
+    expect(codes(router({ Lines: lines('a\n', 'b', 'c'), FallbackLine: 'c' }))).toContain('ROUTER_LINE_NAME_INVALID');
+  });
+
   it('refuses lines that are not valid JSON, with the server code', () => {
     expect(codes(router({ Lines: 'not json' }))).toContain('ROUTER_LINES_INVALID');
     expect(codes(router({ Lines: '' }))).toContain('ROUTER_LINES_INVALID');

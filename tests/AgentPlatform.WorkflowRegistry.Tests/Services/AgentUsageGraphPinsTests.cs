@@ -79,4 +79,13 @@ public sealed class AgentUsageGraphPinsTests
         var ex = Record.Exception(() => EfAgentUsageReader.GraphPins(badEscapeInName, Pin));
         Assert.Null(ex);
     }
+
+    /// <summary>A Router (agent.router) pins an agent version too, so it counts as a use; its type is compared ordinally like agent.invoke.</summary>
+    [Fact]
+    public void ARouterPin_CountsAsAUse()
+    {
+        Assert.True(EfAgentUsageReader.GraphPins(Graph("agent.router", $"{{\"AgentVersionId\":\"{Pin}\"}}"), Pin));
+        Assert.False(EfAgentUsageReader.GraphPins(Graph("Agent.Router", $"{{\"AgentVersionId\":\"{Pin}\"}}"), Pin));
+        Assert.False(EfAgentUsageReader.GraphPins(Graph("agent.router", $"{{\"AgentVersionId\":\"{Guid.NewGuid()}\"}}"), Pin));
+    }
 }

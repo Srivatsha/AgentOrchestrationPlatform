@@ -132,12 +132,17 @@ public sealed class RouterReplayTests
             var delivered = new HistoryEvent[] { new OrchestratorStartedEvent(-1), new TaskCompletedEvent(-1, routerId, Converter.Serialize(result)) };
             var episode3 = Execute(history, delivered);
             Record(history, episode3, delivered);
+            RouterEpisode = episode3;
             after.AddRange(Scheduled(episode3));
             commands.AddRange(after);
         }
 
         return (history, commands, after, routerId);
     }
+
+    /// <summary>The orchestration's answer to the episode that delivered the router's recorded result (set by Drive; one thread per test).</summary>
+    [ThreadStatic]
+    private static OrchestratorExecutionResult? RouterEpisode;
 
     private static string Decision(string line) => "{\"line\":\"" + line + "\",\"reason\":\"why\",\"fallback\":false,\"cause\":\"\"}";
 
@@ -182,16 +187,35 @@ public sealed class RouterReplayTests
         Assert.Equal(first.Where(c => c.Name == NodeActivity).Select(NodeIdOf), second.Where(c => c.Name == NodeActivity).Select(NodeIdOf));
     }
 
-    /// <summary>A recorded line that is not drawn on the node fails the step: no route is guessed and no later node is scheduled.</summary>
+    /// <summary>A recorded line that is not drawn on the node fails the step with a Validation message: no route is guessed and no later node is scheduled; the run ends Failed.</summary>
     [Fact]
     public void RecordedLineNotDrawn_FailsTheStep_AndSchedulesNothingMore()
     {
-        var (_, _, after, _) = Drive(RouterGraph(Guid.NewGuid(), Guid.NewGuid()), Decision("zzz"));
+        var (history, _, after, _) = Drive(RouterGraph(Guid.NewGuid(), Guid.NewGuid()), Decision("zzz"));
 
         Assert.DoesNotContain(after, c => c.Name == NodeActivity);
+        Assert.Single(history.OfType<TaskScheduledEvent>(), e => e.Name == NodeActivity);
+        // The failure is recorded as the run's outcome (a RecordRunEnd activity carrying the Validation message) or as a Failed completion, never as a further node.
+        var text = string.Join(' ', RouterEpisode!.Actions.OfType<ScheduleTaskOrchestratorAction>().Select(a => a.Input)
+            .Concat(RouterEpisode.Actions.OfType<OrchestrationCompleteOrchestratorAction>().Select(a => a.Result + a.Details)));
+        Assert.Contains("not drawn on it", text, StringComparison.Ordinal);
     }
 
-    /// <summary>A graph with no Router issues the same commands it always did: load the graph, run its one node (the versioning guarantee for existing workflows).</summary>
+    /// <summary>A drawn recorded line, once its target step finishes, ends the run without a failure and without the not-drawn message (the Completed end state is proven in RouterDtfTests on the real engine).</summary>
+    [Fact]
+    public void RecordedLineDrawn_DoesNotFail_AfterTheTargetStepIsDelivered()
+    {
+        var (history, _, after, _) = Drive(RouterGraph(Guid.NewGuid(), Guid.NewGuid()), Decision("a"));
+        var next = Assert.Single(after.Where(c => c.Name == NodeActivity));
+        var delivered = new HistoryEvent[] { new OrchestratorStartedEvent(-1), new TaskCompletedEvent(-1, next.Id, Converter.Serialize(NodeResult.Succeeded("a", "{}", "done"))) };
+        var finish = Execute(history, delivered);
+
+        Assert.DoesNotContain(finish.Actions, a => a is OrchestrationCompleteOrchestratorAction { OrchestrationStatus: OrchestrationStatus.Failed });
+        var text = string.Join(' ', finish.Actions.OfType<ScheduleTaskOrchestratorAction>().Select(a => a.Input));
+        Assert.DoesNotContain("not drawn on it", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>A graph with no Router issues the same commands it always did: load the graph, run its one node. This test only shows the plain shape; the versioning guarantee for existing workflows rests on PreChangeHistoryReplayTests, which replays the pre-change golden histories.</summary>
     [Fact]
     public void AGraphWithoutARouter_IsUnchanged()
     {

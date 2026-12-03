@@ -61,6 +61,11 @@ public sealed class RouterHostFixture : IAsyncLifetime
     private static Reply Decide(AgentPlatform.LlmGateway.Application.Dtos.LlmRequest request, int _)
     {
         var item = JsonDocument.Parse(request.Messages.Single(m => m.Role == "user").Content).RootElement.GetProperty("item").GetString() ?? string.Empty;
+        if (item.Contains("boom", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("the scripted model failed");
+        }
+
         return item.Contains("garbage", StringComparison.Ordinal) ? Submit(Choice("refund-line"))
             : item.Contains("invoice", StringComparison.Ordinal) ? Submit(Choice("invoice", "It is about an invoice."))
             : item.Contains("angry", StringComparison.Ordinal) ? Submit(Choice("complaint", "The sender is angry."))
@@ -72,7 +77,18 @@ public sealed class RouterHostFixture : IAsyncLifetime
     {
         _world = await CreateWorldAsync();
         Agent = await CreateRouterAgentAsync(_world);
-        Model = new ScriptedContractProvider(Decide);
+        Model = new ScriptedContractProvider(Decide)
+        {
+            // An item that says "slow" keeps the model busy far longer than any test timeout; only cancellation ends the call.
+            BeforeReply = async (request, _, ct) =>
+            {
+                var item = JsonDocument.Parse(request.Messages.Single(m => m.Role == "user").Content).RootElement.GetProperty("item").GetString() ?? string.Empty;
+                if (item.Contains("slow", StringComparison.Ordinal))
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(60), ct);
+                }
+            },
+        };
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.AddDebug());
         services.AddTestHostEnvironment("Development");
@@ -132,7 +148,7 @@ public sealed class RouterDtfTests : IClassFixture<RouterHostFixture>
     private static string EdgeIdOf(string line) => $"route->hit-{line}:Always";
 
     /// <summary>Seeds the Router workflow: route, then one echo step per line. <paramref name="fallback"/> null leaves the fallback out.</summary>
-    private async Task<(Guid RunId, Guid VersionId)> SeedAsync(string? fallback = "other")
+    private async Task<(Guid RunId, Guid VersionId)> SeedAsync(string? fallback = "other", int timeoutSeconds = 0)
     {
         var routeProperties = new List<(string, string)>
         {
@@ -144,6 +160,11 @@ public sealed class RouterDtfTests : IClassFixture<RouterHostFixture>
         if (fallback is not null)
         {
             routeProperties.Add(("FallbackLine", fallback));
+        }
+
+        if (timeoutSeconds > 0)
+        {
+            routeProperties.Add(("TimeoutSeconds", timeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         }
 
         var nodes = new List<SqlTestSupport.GraphNodeSeed> { N("route", "agent.router", routeProperties.ToArray()) };
@@ -233,5 +254,92 @@ public sealed class RouterDtfTests : IClassFixture<RouterHostFixture>
         Assert.Equal("route", outcome.Output.FailedNodeId);
         Assert.All(LineNodes, id => Assert.False(Ran(runId, id)));
         Assert.Equal(before, _fx.Model.CallCount);
+    }
+
+    /// <summary>A model that is too slow for the Router's TimeoutSeconds (1) takes the fallback line: the run succeeds, the fallback step runs, the recorded decision says fallback with the timeout cause.</summary>
+    [Fact]
+    public async Task ModelTimeout_RunsTheFallbackLine_WithTheCauseRecorded()
+    {
+        var (runId, versionId) = await SeedAsync(timeoutSeconds: 1);
+
+        var outcome = await RunAsync(runId, versionId, "slow invoice please");
+
+        Assert.True(outcome.Output!.Succeeded, outcome.RawOutput);
+        Assert.True(Ran(runId, "hit-other"));
+        Assert.False(Ran(runId, "hit-invoice"));
+        Assert.False(Ran(runId, "hit-complaint"));
+        var history = await RecordedDecisionAsync(runId);
+        Assert.Contains("\"line\":\"other\"", history, StringComparison.Ordinal);
+        Assert.Contains("\"fallback\":true", history, StringComparison.Ordinal);
+        Assert.True(history.Contains("the model timed out", StringComparison.Ordinal), "recorded: " + CauseOf(history));
+    }
+
+    /// <summary>A model call that fails (the provider throws) takes the fallback line: the run succeeds and the decision records fallback and a plain cause, never the exception text.</summary>
+    [Fact]
+    public async Task ModelError_RunsTheFallbackLine_WithTheCauseRecorded()
+    {
+        var (runId, versionId) = await SeedAsync();
+
+        var outcome = await RunAsync(runId, versionId, "boom");
+
+        Assert.True(outcome.Output!.Succeeded, outcome.RawOutput);
+        Assert.True(Ran(runId, "hit-other"));
+        var history = await RecordedDecisionAsync(runId);
+        Assert.Contains("\"line\":\"other\"", history, StringComparison.Ordinal);
+        Assert.Contains("\"fallback\":true", history, StringComparison.Ordinal);
+        Assert.True(history.Contains("\"cause\":\"the model call failed", StringComparison.Ordinal), "recorded: " + CauseOf(history));
+        Assert.DoesNotContain("the scripted model failed", history, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Replaying the stored history of a completed Router run (a worker restart) re-runs the real orchestration over the recorded events only: no model call is made, no activity is scheduled again,
+    /// the run does not diverge, and the step that ran is the same hit-* step the first execution took.
+    /// </summary>
+    [Fact]
+    public async Task ReplayingTheStoredHistory_MakesNoModelCall_AndTheSameLineStepRan()
+    {
+        var (runId, versionId) = await SeedAsync();
+        var outcome = await RunAsync(runId, versionId, "Please find invoice 17 attached");
+        Assert.True(outcome.Output!.Succeeded, outcome.RawOutput);
+        var callsAfterRun = _fx.Model.CallCount;
+        var stored = DeserializeHistory(await _fx.Host.GetHistoryJsonAsync(runId));
+        var scheduledNodes = stored.OfType<DurableTask.Core.History.TaskScheduledEvent>().Select(e => e.Input ?? string.Empty).Where(i => i.Contains("\"NodeId\"", StringComparison.Ordinal)).ToList();
+        Assert.Single(scheduledNodes, i => i.Contains("\"NodeId\":\"hit-invoice\"", StringComparison.Ordinal));
+        Assert.Single(scheduledNodes, i => i.Contains("\"NodeId\":\"route\"", StringComparison.Ordinal));
+        Assert.DoesNotContain(scheduledNodes, i => i.Contains("\"NodeId\":\"hit-complaint\"", StringComparison.Ordinal) || i.Contains("\"NodeId\":\"hit-other\"", StringComparison.Ordinal));
+
+        var state = new DurableTask.Core.OrchestrationRuntimeState(stored);
+        var orchestration = new AgentPlatform.AgentRunner.Infrastructure.Orchestration.WorkflowOrchestration(
+            new AgentPlatform.AgentRunner.Application.Services.GraphInterpreterService(new AgentPlatform.AgentRunner.Application.Services.EdgeConditionEvaluatorService()),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentPlatform.AgentRunner.Infrastructure.Orchestration.WorkflowOrchestration>.Instance);
+        var replayed = new DurableTask.Core.TaskOrchestrationExecutor(state, orchestration, DurableTask.Core.BehaviorOnContinueAsNew.Carryover, null, DurableTask.Core.ErrorPropagationMode.SerializeExceptions).Execute();
+
+        Assert.Equal(callsAfterRun, _fx.Model.CallCount);
+        Assert.Empty(replayed.Actions.OfType<DurableTask.Core.Command.ScheduleTaskOrchestratorAction>());
+        Assert.DoesNotContain(replayed.Actions, a => a is DurableTask.Core.Command.OrchestrationCompleteOrchestratorAction { OrchestrationStatus: DurableTask.Core.OrchestrationStatus.Failed });
+        Assert.Equal(DurableTask.Core.OrchestrationStatus.Completed, state.OrchestrationStatus);
+        Assert.True(Ran(runId, "hit-invoice"));
+        Assert.False(Ran(runId, "hit-complaint"));
+        Assert.False(Ran(runId, "hit-other"));
+    }
+
+    /// <summary>The recorded cause member of the router decision, for a readable failure message.</summary>
+    private static string CauseOf(string history) =>
+        System.Text.RegularExpressions.Regex.Match(history, "\"cause\":\"[^\"]*\"").Value;
+
+    /// <summary>Reads the stored history JSON (as DTF writes it, with type names) back into events.</summary>
+    private static List<DurableTask.Core.History.HistoryEvent> DeserializeHistory(string json)
+    {
+        var settings = new Newtonsoft.Json.JsonSerializerSettings { ConstructorHandling = Newtonsoft.Json.ConstructorHandling.AllowNonPublicDefaultConstructor };
+        var events = new List<DurableTask.Core.History.HistoryEvent>();
+        foreach (var token in Newtonsoft.Json.Linq.JArray.Parse(json))
+        {
+            var kind = ((DurableTask.Core.History.EventType)token.Value<int>("EventType")).ToString();
+            var type = typeof(DurableTask.Core.History.HistoryEvent).Assembly.GetTypes()
+                .Single(t => !t.IsAbstract && typeof(DurableTask.Core.History.HistoryEvent).IsAssignableFrom(t) && (t.Name == kind + "Event" || t.Name == kind));
+            events.Add((DurableTask.Core.History.HistoryEvent)token.ToObject(type, Newtonsoft.Json.JsonSerializer.Create(settings))!);
+        }
+
+        return events;
     }
 }

@@ -78,7 +78,8 @@ public static class RouterContract
     /// <summary>The line-name pattern, identical to the Classifier / Router category id pattern.</summary>
     public const string NamePattern = "^[A-Za-z0-9_.-]{1,64}$";
 
-    private static readonly Regex NameRegex = new(NamePattern, RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
+    /// <summary>The .NET form of <see cref="NamePattern"/>: the same pattern with an end-of-text anchor, because .NET "$" also matches before a trailing newline, so "invoice" followed by a newline would pass.</summary>
+    private static readonly Regex NameRegex = new(NamePattern.Replace("$", "\\z",StringComparison.Ordinal), RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
 
     /// <summary>Reads and validates the Router-owned properties of a node.</summary>
     /// <param name="properties">The node's Properties bag.</param>
@@ -285,7 +286,7 @@ public static class RouterContract
 
     /// <summary>Cleans a model-written reason so it is safe to store and show.</summary>
     /// <param name="reason">The raw reason (untrusted model output), or null.</param>
-    /// <returns>The reason with control characters replaced by spaces, whitespace collapsed, trimmed and cut at <see cref="MaxReasonLength"/> characters; empty when there was none.</returns>
+    /// <returns>The reason with control, format (bidi, zero-width), line and paragraph separator characters replaced by spaces, whitespace collapsed, trimmed and cut at <see cref="MaxReasonLength"/> characters; empty when there was none.</returns>
     /// <remarks>Steps: replace every control character with a space, collapse runs of whitespace, trim, then cut.</remarks>
     public static string Sanitize(string? reason)
     {
@@ -294,10 +295,29 @@ public static class RouterContract
             return string.Empty;
         }
 
-        var chars = reason.Select(c => char.IsControl(c) ? ' ' : c).ToArray();
+        var chars = reason.Select(c => IsUnsafe(c) ? ' ' : c).ToArray();
         var collapsed = string.Join(' ', new string(chars).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        return collapsed.Length > MaxReasonLength ? collapsed[..MaxReasonLength] : collapsed;
+        return Cut(collapsed);
     }
+
+    /// <summary>Cuts text to <see cref="MaxReasonLength"/> characters without splitting a surrogate pair.</summary>
+    /// <param name="text">The text.</param>
+    /// <returns>The text, at most <see cref="MaxReasonLength"/> characters.</returns>
+    public static string Cut(string text)
+    {
+        if (text.Length <= MaxReasonLength)
+        {
+            return text;
+        }
+
+        var end = char.IsHighSurrogate(text[MaxReasonLength - 1]) ? MaxReasonLength - 1 : MaxReasonLength;
+        return text[..end];
+    }
+
+    /// <summary>True for a character that must not reach storage or the screen: control, Unicode Format (bidi overrides and isolates, zero-width, BOM), line and paragraph separators.</summary>
+    private static bool IsUnsafe(char c) =>
+        char.IsControl(c) || char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Format
+            or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator;
 
     /// <summary>Checks one agent schema: an object that declares the wanted properties and requires only the allowed ones.</summary>
     private static string? CheckSchema(string schemaJson, string[] mustDeclare, string[] mayRequire, string which)

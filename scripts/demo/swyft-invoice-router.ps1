@@ -38,6 +38,8 @@
     Text printed as the suggested second person. Default: "Test Main Admin Approver (44444444-4444-4444-4444-000000000008)".
 .PARAMETER QueueName
     Name of the project queue to reuse or, when the project has no queue at all, create. Default: ready-to-pay-<first 8 characters of the project id> (queue names are unique across the tenant).
+.PARAMETER AllowRemote
+    Required to use a -BaseUrl that is not this machine (localhost, 127.0.0.1 or ::1). Without it the script refuses, so a dev token is never sent to a remote host by mistake.
 .PARAMETER NotifyEmail
     The address the "Missing-PO" email goes to. Default: ap-team@demo.local.
 .EXAMPLE
@@ -52,11 +54,19 @@ param(
     [Guid]$UserId = [Guid]'44444444-4444-4444-4444-000000000001',
     [string]$PublisherHint = 'Test Main Admin Approver (44444444-4444-4444-4444-000000000008)',
     [string]$QueueName = '',
-    [string]$NotifyEmail = 'ap-team@demo.local'
+    [string]$NotifyEmail = 'ap-team@demo.local',
+    [switch]$AllowRemote
 )
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+
+# Refuse a non-loopback base address unless -AllowRemote was passed (the script sends a dev token and writes drafts).
+$baseUri = $null
+if (-not [Uri]::TryCreate($BaseUrl, [UriKind]::Absolute, [ref]$baseUri)) { throw "BaseUrl '$BaseUrl' is not an absolute address." }
+if (-not $AllowRemote -and @('localhost', '127.0.0.1', '[::1]', '::1') -notcontains $baseUri.Host) {
+    throw "BaseUrl host '$($baseUri.Host)' is not this machine. Pass -AllowRemote only if you really mean to build the demo on another host."
+}
 
 if (-not $QueueName) { $QueueName = 'ready-to-pay-' + "$ProjectId".Substring(0, 8) }
 $WorkflowName = '4. Invoice Router'

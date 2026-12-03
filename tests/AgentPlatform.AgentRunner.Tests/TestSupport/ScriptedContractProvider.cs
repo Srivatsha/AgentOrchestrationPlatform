@@ -60,6 +60,9 @@ public sealed class ScriptedContractProvider : ILlmProviderClient
     /// <inheritdoc/>
     public bool RequiresApiKey => false;
 
+    /// <summary>Optional async hook awaited before every reply (request, call index, the call's cancellation token); a test uses it to make the model slow.</summary>
+    public Func<LlmRequest, int, CancellationToken, Task>? BeforeReply { get; set; }
+
     /// <summary>Every request received, in order.</summary>
     public IReadOnlyList<LlmRequest> Received => _received.ToArray();
 
@@ -67,16 +70,21 @@ public sealed class ScriptedContractProvider : ILlmProviderClient
     public int CallCount => _calls;
 
     /// <inheritdoc/>
-    public Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken ct)
+    public async Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken ct)
     {
         _received.Enqueue(request);
         var index = Interlocked.Increment(ref _calls) - 1;
+        if (BeforeReply is not null)
+        {
+            await BeforeReply(request, index, ct).ConfigureAwait(false);
+        }
+
         var reply = _script(request, index);
         var toolCalls = reply.ToolName is null
             ? null
             : JsonSerializer.Serialize(new[] { new { id = $"scripted-{index + 1}", name = reply.ToolName, argumentsJson = reply.ArgumentsJson ?? "{}" } });
-        return Task.FromResult(new LlmResponse(
-            ProviderId, "scripted-v1", reply.ToolName is null ? reply.Text : string.Empty, 20, 10, TimeSpan.FromMilliseconds(5), 0.0001m, BudgetStatus.Ok, ToolCallsJson: toolCalls));
+        return new LlmResponse(
+            ProviderId, "scripted-v1", reply.ToolName is null ? reply.Text : string.Empty, 20, 10, TimeSpan.FromMilliseconds(5), 0.0001m, BudgetStatus.Ok, ToolCallsJson: toolCalls);
     }
 
     /// <summary>Slots this provider into a composition in place of the stock fake provider.</summary>

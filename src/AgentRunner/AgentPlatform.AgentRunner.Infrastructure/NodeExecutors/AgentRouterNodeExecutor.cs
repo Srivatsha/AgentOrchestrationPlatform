@@ -183,8 +183,15 @@ public sealed class AgentRouterNodeExecutor : INodeExecutor
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Router {NodeId}: the agent run raised an unhandled exception; taking the fallback.", context.NodeId);
+            // Only the exception type is logged: provider and parse exceptions can embed prompt or model text.
+            _logger.LogWarning("Router {NodeId}: agent {AgentName} v{VersionNumber} raised {ExceptionType}; taking the fallback.", context.NodeId, version.AgentName, version.VersionNumber, ex.GetType().Name);
             failureCause = "the model call failed unexpectedly";
+        }
+
+        if (failureCause is null && result is { Outcome: HarnessOutcome.LlmCallFailed } && timeout is { IsCancellationRequested: true })
+        {
+            // The Harness reports a cancelled model call as a failed call; the wait limit is what cancelled it, so say so.
+            failureCause = "the model timed out";
         }
 
         if (failureCause is null && result is not null)
@@ -200,7 +207,7 @@ public sealed class AgentRouterNodeExecutor : INodeExecutor
                 }
                 else
                 {
-                    var reason = _redaction.Redact(RouterContract.Sanitize(ReadReason(envelope!)));
+                    var reason = RouterContract.Cut(_redaction.Redact(RouterContract.Sanitize(ReadReason(envelope!))));
                     var status = envelope!.Status == AgentResultEnvelope.Statuses.NeedsReview ? AgentResultEnvelope.Statuses.NeedsReview : AgentResultEnvelope.Statuses.Succeeded;
                     _logger.LogInformation("Router {NodeId}: agent {AgentName} v{VersionNumber} chose a line in {Iterations} iteration(s).", context.NodeId, version.AgentName, version.VersionNumber, result.IterationsUsed);
                     return NodeResult.Succeeded(context.NodeId, BuildOutput(agentId, agentVersionId, version.AgentName, version.VersionNumber, result.IterationsUsed, parsed, chosen, reason, false, string.Empty, status),
@@ -265,6 +272,7 @@ public sealed class AgentRouterNodeExecutor : INodeExecutor
         switch (result.Outcome)
         {
             case HarnessOutcome.ResultSubmitted when result.SubmittedResultJson is not null:
+                // Safe to parse: the Harness only reports ResultSubmitted after the submission validator vetted this JSON against the built schema.
                 envelope = AgentResultEnvelope.Parse(result.SubmittedResultJson);
                 if (envelope.Status == AgentResultEnvelope.Statuses.Failed)
                 {
