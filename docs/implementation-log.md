@@ -19,6 +19,7 @@ A running record of what landed on `master`, newest first. It covers what was ac
 - Console: Agent Hub agents list (Kind and Calls columns, kind filter, kind choice on New agent), the agent editor's "Agents this agent may call" section on the Tools tab, the Studio "Can call" list, the run page's "Called agents" tree inside an agent step, and a tenant-admin Settings tab with the delegation depth. Help pages for Agent Hub and Runs.
 - Back end (small): `AgentSummary` gains `kind` and `delegateCount` of the latest version; the count is 0 for a project the caller cannot reach.
 - Not shown on purpose: a called agent's Input, Result and model turns (not stored). Tests: Console suite 329 files, 4,154 tests; AgentDelegateSqlTests 15 on OwnerTest.
+- Revision 1 (QA/Security): a new draft made from a published-only agent now copies the latest version's pins and kind when the save omits them; the Steps tree reports `truncated` when its own 50-call clamp drops calls; tree call `state` is an allow-list (completed, failed, refused, else "unknown", shown as "Unknown"); "More not shown." also shows with no drawn call; the delegation-setting 403 has its own title; new tests for each plus the delegate-count mask over HTTP. Console 329 files, 4,156 tests; AgentDelegateSqlTests 16; Gateway targeted 157.
 - Follow-ups: the run drawer on the graph page does not show the tree; a controller-level test for the delegate-count mask.
 
 

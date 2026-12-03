@@ -129,6 +129,18 @@ describe('AgentCallTree', () => {
     expect(screen.queryByTestId('agent-call-tree-truncated')).not.toBeInTheDocument();
   });
 
+  it('says "More not shown." even when no call is drawn', () => {
+    render(<Harness calls={[call('root', { depth: 0 })]} truncated />);
+    expect(screen.getByTestId('agent-call-tree-truncated')).toHaveTextContent('More not shown.');
+    expect(screen.queryByTestId('agent-call')).not.toBeInTheDocument();
+  });
+
+  it('shows the generic "Unknown" for a state it does not know, never the server word', () => {
+    render(<Harness calls={[call('b', { state: 'unknown' }), call('c', { agentName: 'Odd', state: 'weirdstate' })]} />);
+    for (const line of screen.getAllByTestId('agent-call')) expect(within(line).getByTestId('agent-call-status')).toHaveTextContent('Unknown');
+    expect(screen.getByTestId('agent-call-tree').textContent).not.toMatch(/weirdstate|Weirdstate/);
+  });
+
   it('draws a name as plain text, never as markup', () => {
     render(<Harness calls={[call('b', { agentName: '<img src=x onerror=alert(1)><b>bold</b>' })]} />);
     const tree = screen.getByTestId('agent-call-tree');

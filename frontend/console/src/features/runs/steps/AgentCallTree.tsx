@@ -61,8 +61,8 @@ function statusOf(call: RunStepTreeCallDto): { label: string; tone: ChipTone; ti
   if (call.state === 'completed') return { label: 'Done', tone: 'success', tick: true };
   if (call.state === 'refused') return { label: callWord(call.refusalCode, 'refused').word, tone: 'warning', tick: false };
   if (call.state === 'failed') return { label: callWord(call.refusalCode, 'failed').word, tone: 'danger', tick: false };
-  // Any other state from the server (for example a call still working) is shown in its own word, capitalised.
-  return { label: call.state ? call.state.charAt(0).toUpperCase() + call.state.slice(1) : 'Unknown', tone: 'info', tick: false };
+  // Any other state (including the server's "unknown") shows the generic word; the server's own word is never drawn.
+  return { label: 'Unknown', tone: 'info', tick: false };
 }
 
 /** Props of {@link AgentCallTree}. */
@@ -91,14 +91,16 @@ export interface AgentCallTreeProps {
  */
 export function AgentCallTree({ calls, truncated, stepKey, expanded, onToggle }: AgentCallTreeProps) {
   const roots = buildCallTree(calls);
-  if (roots.length === 0) return null;
+  if (roots.length === 0 && !truncated) return null;
   return (
     <div className="flex flex-col gap-1 border-t border-border p-3" role="group" aria-label="Called agents" data-testid="agent-call-tree">
-      <ul className="m-0 flex list-none flex-col gap-1 p-0">
-        {roots.map((n) => (
-          <CallLine key={n.call.callId} node={n} stepKey={stepKey} expanded={expanded} onToggle={onToggle} />
-        ))}
-      </ul>
+      {roots.length > 0 && (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0">
+          {roots.map((n) => (
+            <CallLine key={n.call.callId} node={n} stepKey={stepKey} expanded={expanded} onToggle={onToggle} />
+          ))}
+        </ul>
+      )}
       {truncated && (
         <p className="m-0 text-xs text-ink-muted" data-testid="agent-call-tree-truncated">
           More not shown.

@@ -176,6 +176,29 @@ public sealed class AgentDelegateSqlTests : SettingsTenantTests
         Assert.Empty((await w.Author.AgentReader.GetVersionAsync(w.TenantId, draft, default))!.DelegateVersionIds!);
     }
 
+    /// <summary>A save with no pin list and no kind, on an agent whose only version is published, starts the new draft from the latest version: its pins and kind are kept, not dropped or reset.</summary>
+    /// <remarks>Steps: 1. Publish a lead that pins a published callee. 2. Save a new draft with null pins and null kind (a client that does not know about delegates). 3. The new draft is version 2, with the same pin and kind. 4. A list given in the request still replaces the copied pins.</remarks>
+    [Fact]
+    public async Task Pins_NewDraftFromPublishedOnlyAgent_CopiesPinsAndKind_WhenOmitted()
+    {
+        var w = await WorldAsync();
+        var (_, callee) = await PublishedAgentAsync(w);
+        var (leadId, published) = await PublishedAgentAsync(w, delegates: new[] { callee });
+
+        var next = await w.Author.Agents.SaveDraftVersionAsync(leadId, AgentDraft() with { Kind = null, DelegateVersionIds = null }, default);
+
+        Assert.NotEqual(published, next);
+        var view = (await w.Author.AgentReader.GetVersionAsync(w.TenantId, next, default))!;
+        Assert.Equal(DefinitionStatus.Draft, view.Status);
+        Assert.Equal(new[] { callee }, view.DelegateVersionIds);
+        Assert.Equal("Reasoning", view.Kind);
+        Assert.Equal(new[] { callee }, (await w.Author.AgentReader.GetVersionAsync(w.TenantId, published, default))!.DelegateVersionIds);
+        Assert.Equal(1, (await w.Author.AgentReader.GetAgentAsync(w.TenantId, leadId, default))!.Agent.DelegateCount);
+
+        await w.Author.Agents.SaveDraftVersionAsync(leadId, AgentDraft() with { DelegateVersionIds = Array.Empty<Guid>() }, default);
+        Assert.Empty((await w.Author.AgentReader.GetVersionAsync(w.TenantId, next, default))!.DelegateVersionIds!);
+    }
+
     /// <summary>The agent summary (list row) carries the kind and the delegate count of the agent's LATEST version: 0 without pins, 1 after a pin, and the newer draft's count once a version 2 exists.</summary>
     /// <remarks>Steps: 1. A published callee and a lead draft with one pin; read the lead's summary. 2. Publish the lead (second person); a new draft has no pins (a save without a list keeps none); the summary follows the newer version. 3. An agent with no pins shows 0.</remarks>
     [Fact]

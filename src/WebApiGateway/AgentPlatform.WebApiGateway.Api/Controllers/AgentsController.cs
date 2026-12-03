@@ -476,7 +476,8 @@ public sealed class AgentsController : CatalogControllerBase
     [HttpPut("settings/delegation")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
     public Task<IActionResult> PutDelegationSettings([FromBody] AgentDelegationSettingsHttpBody request, CancellationToken cancellationToken) => AdminOnlyAsync(async () =>
-        Ok(await _delegationSettings.SetMaxDelegationDepthAsync(_tenant.Current.Value, request.MaxDelegationDepth, CallerUserId(), cancellationToken).ConfigureAwait(false)));
+        Ok(await _delegationSettings.SetMaxDelegationDepthAsync(_tenant.Current.Value, request.MaxDelegationDepth, CallerUserId(), cancellationToken).ConfigureAwait(false)),
+        "Only a tenant administrator can change this setting.");
 
     /// <summary>Archives an agent (idempotent). Its published versions stay readable by id.</summary>
     /// <param name="agentId">The agent id.</param>
@@ -522,11 +523,11 @@ public sealed class AgentsController : CatalogControllerBase
     /// <summary>Runs an action only for a tenant administrator and maps the catalog's exceptions.</summary>
     /// <param name="action">The action body.</param>
     /// <returns>403 for a non-administrator; otherwise the action's result.</returns>
-    private async Task<IActionResult> AdminOnlyAsync(Func<Task<IActionResult>> action)
+    private async Task<IActionResult> AdminOnlyAsync(Func<Task<IActionResult>> action, string deniedTitle = "The tool-call maximum is a tenant-wide setting and needs a tenant administrator.")
     {
         if (!await _access.IsTenantAdministratorAsync(_tenant.Current.Value, CallerUserId(), HttpContext.RequestAborted).ConfigureAwait(false))
         {
-            return Problem(statusCode: StatusCodes.Status403Forbidden, title: "The tool-call maximum is a tenant-wide setting and needs a tenant administrator.");
+            return Problem(statusCode: StatusCodes.Status403Forbidden, title: deniedTitle);
         }
 
         return await RunAsync(action).ConfigureAwait(false);

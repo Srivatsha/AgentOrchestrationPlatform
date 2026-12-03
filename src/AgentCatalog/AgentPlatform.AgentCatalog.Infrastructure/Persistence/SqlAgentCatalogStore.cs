@@ -301,12 +301,28 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                     @"INSERT INTO agents.AgentVersions
                         (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, ModelAlias, MaxIterations, MaxContextTokens, AuthoredBy,
                          MaxToolCallsPerResponse, MaxToolCallsPerNode, InputSchemaJson, OutputSchemaJson, ToolResultWindow, Kind)
-                      SELECT @V, @A, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @I, @M, @MI, @MC, @U, @TR, @TN, @IS, @OS, @TW, @K
+                      SELECT @V, @A, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @I, @M, @MI, @MC, @U, @TR, @TN, @IS, @OS, @TW,
+                             ISNULL(@K, ISNULL((SELECT TOP (1) Kind FROM agents.AgentVersions WHERE AgentId = @A ORDER BY VersionNumber DESC), @DefaultK))
                       FROM agents.AgentVersions WHERE AgentId = @A;",
                     ("@V", versionId), ("@A", agentId), ("@I", draft.SystemInstructions), ("@M", draft.ModelAlias),
                     ("@MI", draft.MaxIterations), ("@MC", draft.MaxContextTokens), ("@U", authorUserId), ("@TR", perResponse), ("@TN", perNode),
-                    ("@IS", draft.InputSchemaJson), ("@OS", draft.OutputSchemaJson), ("@TW", draft.ToolResultWindow), ("@K", draft.Kind ?? AgentPlatform.AgentCatalog.Application.Delegation.AgentKinds.Reasoning));
+                    ("@IS", draft.InputSchemaJson), ("@OS", draft.OutputSchemaJson), ("@TW", draft.ToolResultWindow), ("@K", draft.Kind), ("@DefaultK", AgentPlatform.AgentCatalog.Application.Delegation.AgentKinds.Reasoning));
                 await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+                // A new draft made from a published-only agent starts from the latest version: when the request leaves the pins unspecified (null) copy that version's
+                // pins, as an in-place draft update would keep them. The copy is not a new decision: the pins were validated when added and the SQL triggers repeat the
+                // tenant and published rules on this insert; a list in the request replaces them below through the writer's normal validation.
+                if (draft.DelegateVersionIds is null)
+                {
+                    await using var copyPins = SqlCatalogSupport.Command(
+                        connection, transaction,
+                        @"INSERT INTO agents.AgentVersionDelegates (AgentVersionId, DelegateAgentVersionId)
+                          SELECT @V, d.DelegateAgentVersionId
+                          FROM agents.AgentVersionDelegates d
+                          WHERE d.AgentVersionId = (SELECT TOP (1) AgentVersionId FROM agents.AgentVersions WHERE AgentId = @A AND AgentVersionId <> @V ORDER BY VersionNumber DESC);",
+                        ("@V", versionId), ("@A", agentId));
+                    await copyPins.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
             }
 
             foreach (var toolVersionId in draft.ToolVersionIds)

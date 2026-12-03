@@ -475,6 +475,27 @@ public sealed class RunStepsServiceTests
         Assert.Null((await Page(plain, Q())).Items.Single().Agent!.AgentTree);
     }
 
+    /// <summary>A recorded tree of 51 calls (the Runner's own flag false) is cut to 50 and reported as truncated; a state outside the allow-list becomes "unknown".</summary>
+    [Fact]
+    public async Task AgentTree_MoreThanFiftyCalls_IsClampedAndTruncated_AndAnUnknownStateIsUnknown()
+    {
+        var calls = Enumerable.Range(0, 51).Select(i => new
+        {
+            callId = Guid.NewGuid(), parentCallId = (Guid?)null, agentName = "Helper " + i, versionNumber = 1, kind = "Reasoning", depth = 1,
+            state = i == 0 ? "weird state" : "completed", refusalCode = (string?)null, inputTokens = 1, outputTokens = 1, costUsd = 0m, durationMs = 1,
+        }).ToArray();
+        var node = System.Text.Json.Nodes.JsonNode.Parse(AgentOutput("done"))!.AsObject();
+        node["agentTree"] = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(new { calls, truncated = false }));
+        var (service, _, _) = Build(History(Scheduled("agent1", 1, Base + "00Z", nodeType: "agent.invoke"), Done(1, Base + "09Z", 0, output: node.ToJsonString())));
+
+        var tree = (await Page(service, Q())).Items.Single().Agent!.AgentTree!;
+
+        Assert.Equal(50, tree.Calls.Count);
+        Assert.True(tree.Truncated);
+        Assert.Equal("unknown", tree.Calls[0].State);
+        Assert.Equal("completed", tree.Calls[1].State);
+    }
+
     /// <summary>The tool call payload route returns a call's full text by recorded index and returns null for an unknown index, part or step.</summary>
     [Fact]
     public async Task ToolCallPayload_ByIndex_AndUnknownCasesAreNull()

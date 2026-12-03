@@ -400,8 +400,9 @@ public sealed class RunStepsService : IRunStepsService
     /// <remarks>
     /// Steps:
     /// 1. No recorded tree is no tree (a step without delegates carries none).
-    /// 2. The callee name goes through the cleaning chain (null when withheld). Kind, state and code are fixed vocabulary: each is kept only if the chain leaves it unchanged, otherwise dropped (fail closed).
-    /// 3. Numbers and ids are copied as typed values.
+    /// 2. The callee name goes through the cleaning chain (null when withheld). Kind and refusal code are NOT checked against a vocabulary: each is kept only if the chain leaves it unchanged (so no secret or redacted text passes), otherwise dropped (fail closed).
+    /// 3. State IS checked against an allow-list (completed, failed, refused); anything else, or null, becomes "unknown".
+    /// 4. Numbers and ids are copied as typed values.
     /// </remarks>
     private static RunStepAgentTree? ToTree(RawAgentTree? tree, Func<string?, string?> clean)
     {
@@ -413,9 +414,17 @@ public sealed class RunStepsService : IRunStepsService
         string? Safe(string? value) => value is not null && clean(value) == value ? value : null;
         return new RunStepAgentTree(
             tree.Calls.Select(t => new RunStepTreeCall(
-                t.CallId, t.ParentCallId, clean(t.AgentName), t.VersionNumber, Safe(t.Kind) ?? string.Empty, t.Depth, Safe(t.State) ?? string.Empty, Safe(t.RefusalCode), t.InputTokens, t.OutputTokens, t.CostUsd, t.DurationMs)).ToList(),
+                t.CallId, t.ParentCallId, clean(t.AgentName), t.VersionNumber, Safe(t.Kind) ?? string.Empty, t.Depth, StateOf(t.State), Safe(t.RefusalCode), t.InputTokens, t.OutputTokens, t.CostUsd, t.DurationMs)).ToList(),
             tree.Truncated);
     }
+
+    /// <summary>The states a recorded tree call may show.</summary>
+    private static readonly HashSet<string> TreeStates = new(StringComparer.Ordinal) { "completed", "failed", "refused" };
+
+    /// <summary>Allow-list check of a recorded tree call state.</summary>
+    /// <param name="state">The recorded state, or null.</param>
+    /// <returns>The state when it is one of completed, failed, refused; otherwise "unknown".</returns>
+    private static string StateOf(string? state) => state is not null && TreeStates.Contains(state) ? state : "unknown";
 
     /// <summary>Reads a code from a result and drops it if the cleaning chain would change it.</summary>
     private static string? ReadCode(string? result, Func<string?, string?> clean)

@@ -642,6 +642,7 @@ internal static class RunStepsAnalysis
     /// 1. Only an object with a calls array counts; anything else is null (no tree).
     /// 2. Read at most MaxTreeCalls entries by their recorded names; an entry that is not an object or has no valid call id is skipped.
     /// 3. Nothing is cleaned here; the service cleans every text it returns.
+    /// 4. Truncated is true when the recorded flag says so OR this clamp dropped entries.
     /// </remarks>
     private static RawAgentTree? ReadTree(JsonElement root)
     {
@@ -652,10 +653,12 @@ internal static class RunStepsAnalysis
         }
 
         var items = new List<RawTreeCall>();
+        var clamped = false;
         foreach (var c in calls.EnumerateArray())
         {
             if (items.Count >= MaxTreeCalls)
             {
+                clamped = true;
                 break;
             }
 
@@ -671,6 +674,6 @@ internal static class RunStepsAnalysis
         }
 
         var truncated = tree.TryGetProperty("truncated", out var t) && t.ValueKind == JsonValueKind.True;
-        return new RawAgentTree(items, truncated);
+        return new RawAgentTree(items, truncated || clamped);
     }
 }
