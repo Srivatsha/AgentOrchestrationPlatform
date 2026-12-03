@@ -290,7 +290,13 @@ public static class AgentInvokeTestSupport
             new AgentCatalogWriter(agentStore, new AnyProject(), guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance,
                 new CapabilityDeclarationService(
                     new SqlCapabilityCatalogReader(SqlTestSupport.ConnectionString), new SqlCapabilityConnectionReader(SqlTestSupport.ConnectionString),
-                    new SqlConnectorAvailabilityReader(SqlTestSupport.ConnectionString), new SqlSecureTextAssetCheck(SqlTestSupport.ConnectionString))),
+                    new SqlConnectorAvailabilityReader(SqlTestSupport.ConnectionString), new SqlSecureTextAssetCheck(SqlTestSupport.ConnectionString)),
+                // build-agents-as-tools (17.1b-1): the writer judges delegate pins and kinds with the real services, so a test agent can pin another published agent version.
+                approvals: null,
+                delegation: new AgentPlatform.AgentCatalog.Application.Services.DelegationValidator(
+                    new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlDelegationGraphReader(SqlTestSupport.ConnectionString), new SqlCapabilityCatalogReader(SqlTestSupport.ConnectionString),
+                    SettingsService(limits), NullLogger<AgentPlatform.AgentCatalog.Application.Services.DelegationValidator>.Instance),
+                kinds: new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlAgentKindReader(SqlTestSupport.ConnectionString)),
             new ToolCatalogWriter(toolStore, new AnyProject(), guard, validation, NullLogger<ToolCatalogWriter>.Instance),
             new AgentCatalogReader(agentStore),
             new ToolCatalogReader(toolStore));
