@@ -43,12 +43,15 @@ function disagreements(descriptor: NodeTypeDescriptor, definition: INodeTypeDefi
 
   const schema = definition.getPropertySchema();
   const editable = descriptor.properties.filter((p) => p.editableInStudio);
-  const studioKeys = Object.keys(schema).filter((k) => !RETRY_KEYS.includes(k));
+  // A retry key the descriptor lists itself as a property (the Router lists TimeoutSeconds) is compared like any property; the others follow `retrySupported`.
+  const listed = RETRY_KEYS.filter((k) => editable.some((p) => p.name === k));
+  const studioKeys = Object.keys(schema).filter((k) => !RETRY_KEYS.includes(k) || listed.includes(k));
   for (const name of editable.map((p) => p.name)) if (!studioKeys.includes(name)) out.push(`${key}.${name}: descriptor says editable in Studio, Studio has no such property`);
   for (const name of studioKeys) if (!editable.some((p) => p.name === name)) out.push(`${key}.${name}: Studio offers a property the descriptor does not list as editable`);
 
-  const studioHasRetry = RETRY_KEYS.every((k) => k in schema);
-  const studioHasSomeRetry = RETRY_KEYS.some((k) => k in schema);
+  const retryChecked = RETRY_KEYS.filter((k) => !listed.includes(k));
+  const studioHasRetry = retryChecked.every((k) => k in schema);
+  const studioHasSomeRetry = retryChecked.some((k) => k in schema);
   if (studioHasSomeRetry !== descriptor.behaviour.retrySupported || (studioHasSomeRetry && !studioHasRetry)) {
     out.push(`${key} retry keys: Studio offers ${studioHasSomeRetry}, descriptor retrySupported ${descriptor.behaviour.retrySupported}`);
   }

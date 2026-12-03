@@ -85,6 +85,28 @@ export interface RunStepAgentDto {
   toolCalls: RunToolCallDto[];
 }
 
+/** One drawn line of a Router step. */
+export interface RunStepRouterLineDto {
+  name: string;
+  description: string | null;
+  /** True for the line the run took. */
+  taken: boolean;
+}
+
+/**
+ * The decision of a Router step (nodeType agent.router; null for every other step). `reason` is the agent's own words (untrusted text: show it as plain text only) and
+ * is the word fallback when the fallback was taken; `cause` is plain text and set only then.
+ */
+export interface RunStepRouterDto {
+  line: string;
+  reason: string | null;
+  fallbackUsed: boolean;
+  cause: string | null;
+  fallbackLine: string | null;
+  status: 'succeeded' | 'needs_review' | 'fallback' | string | null;
+  lines: RunStepRouterLineDto[];
+}
+
 /** One step visit. */
 export interface RunStepItemDto {
   nodeId: string;
@@ -112,6 +134,8 @@ export interface RunStepItemDto {
   outputWithheld: boolean;
   withheldProperties: string[];
   agent: RunStepAgentDto | null;
+  /** The Router decision of an agent.router step; null or absent for other steps (and from an older server). */
+  router?: RunStepRouterDto | null;
   /** Reserved for nested steps; always empty today. */
   children?: RunStepItemDto[];
 }

@@ -7,6 +7,7 @@
 // Updated 2026-11-15 (build-connector-operations-catalog): a definition with `connector` / `connectorOperation` picker
 // properties (toolkit.http) gets the connector -> operation -> fields section above its other fields, and a property the
 // definition says does not apply to the node as configured (isPropertyApplicable) is hidden, never cleared.
+// Updated 2026-12-02 (build-router-step): the `routerLines` and `routerFallback` picker hints render the Router's lines editor and fallback chooser (RouterLinesEditor).
 // Updated 2026-11-18 (build-run-tool-step): the `tool`, `toolVersion` and `toolArguments` picker hints render the tool.run
 // tool pin picker and its generated Arguments fields (ToolPinPicker, ToolArgumentsEditor) when a tool catalog is supplied.
 
@@ -36,6 +37,7 @@ import { DecisionCompareEditor } from './DecisionCompareEditor';
 import { EmailSendEditor } from './EmailSendEditor';
 import { FieldsMappingEditor } from './FieldsMappingEditor';
 import { ReadTableEditor } from './ReadTableEditor';
+import { RouterFallbackPicker, RouterLinesEditor } from './RouterLinesEditor';
 import { ReportingFieldsEditor } from './ReportingFieldsEditor';
 import { WorkQueuePicker } from './WorkQueuePicker';
 import type { IQueueClient } from '@/shared/api/IQueueClient';
@@ -147,6 +149,9 @@ function EditableField({
     return <DecisionCompareEditor node={node} onPropertyChange={onPropertyChange} graph={dataFlow.graph} registry={dataFlow.registry} assets={dataFlow.assets} contracts={dataFlow.agentContracts} />;
   }
   if (field.picker === 'compareWithOption') return null;
+  // The Router's lines (one row per outgoing connection) and its fallback line chooser (17.1a).
+  if (field.picker === 'routerLines') return <RouterLinesEditor node={node} graph={dataFlow.graph} onPropertyChange={onPropertyChange} />;
+  if (field.picker === 'routerFallback') return <RouterFallbackPicker node={node} onPropertyChange={onPropertyChange} />;
   if (field.picker === 'table') {
     return <ReadTableEditor node={node} onPropertyChange={onPropertyChange} previewClient={dataFlow.tablePreviewClient} projectId={dataFlow.projectId} canPreview={dataFlow.canPreviewTable} />;
   }

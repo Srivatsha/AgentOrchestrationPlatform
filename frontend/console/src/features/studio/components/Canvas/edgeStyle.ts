@@ -24,6 +24,9 @@
 // a pill centred on a straight run (nothing clips or strikes through it). The line into the body and the loop-back are frame gold; the exit line
 // keeps the normal edge colour so the two lines leaving the For Each never look alike.
 //
+// Router (17.1a, build-router-step): each line of a Router carries the name its author gave it, drawn like the other branch words on a pill-free label; the fallback
+// line reads "<name> (fallback)" and is dashed, so the line taken when the agent cannot decide is never mistaken for a choice (the words carry the meaning, not the dash alone).
+//
 // Run view keeps today's meaning: a taken edge is accent and thick, an untaken one muted, thin and dashed
 // (thickness and dash come from the package's run state, so the meaning never relies on colour alone).
 
@@ -89,6 +92,8 @@ export interface StudioEdgeFacts {
   readonly crossOffset?: number;
   /** For a decision's No line: whether the same decision's Yes target is in line (decides who takes the flow corner). */
   readonly yesInLine?: boolean;
+  /** Set when the edge is a line of a Router (derived from the Router's Lines property, never stored on the edge): its name and whether it is the fallback. */
+  readonly routerLine?: { readonly name: string; readonly fallback: boolean };
   /** Set when the edge is one of a For Each's three lines (derived from the graph, never stored). */
   readonly loopRole?: LoopRole;
   /** The words to use with `loopRole`. */
@@ -176,11 +181,15 @@ export function sourcePortFor(
  * 1. Words: `edgeWords` gives the plain label and its tone; a loop-closing edge reads "retry loop" (with the branch word in front when it has one).
  * 2. Colour: run view first (taken accent, untaken muted), then the selected edge in accent, then the loop colour, the tone colour, a cycle member's accent, else soft ink. All are design-token variables.
  * 3. Shape: "On error" is dashed; a decision's corner and a fork's corners come from `sourcePortFor`; an edge into a join, and a fork or for-each branch, ride a shared trunk (`fanOf`); an edge into a join enters its flow-side corner.
+ * 3b. A Router line's label is its own name ("<name> (fallback)" and dashed for the fallback line); an OnFailure edge of a Router stays "On error".
  * 4. Label sits near the source (the branch point), except on the loop line where it sits mid-line. Screen-reader name: the edge id, the same words, the condition, and "loop-back retry edge" on the loop line.
  */
 export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['runState']): FlowEdgeStyle {
   const { edge, isCycleMember, isLoopClose, isSelected, sourceTypeId, targetTypeId, direction = 'horizontal' } = facts;
-  const { label: word, tone } = edgeWords(edge.conditionType, sourceTypeId);
+  const { label: edgeWord, tone } = edgeWords(edge.conditionType, sourceTypeId);
+  // A Router line is named by its author; a fallback line also says so in words.
+  const routerWord = facts.routerLine && edge.conditionType !== 'OnFailure' ? (facts.routerLine.fallback ? `${facts.routerLine.name} (fallback)` : facts.routerLine.name) : undefined;
+  const word = routerWord ?? edgeWord;
   const toneColor = tone ? TONE_COLOR[tone] : undefined;
   const forEachWord = facts.loopRole && facts.loopWords ? (facts.loopRole === 'body-entry' ? facts.loopWords.each : facts.loopRole === 'loop-back' ? facts.loopWords.next : facts.loopWords.after) : undefined;
   const label = forEachWord ? (word && facts.loopRole === 'loop-back' ? `${word} · ${forEachWord}` : forEachWord) : isLoopClose ? (word ? `${word} · retry loop` : 'retry loop') : word;
@@ -216,7 +225,7 @@ export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['
     labelAuto: forEachWord ? undefined : true,
     // Several "On error" lines into one target share a lane and enter it once (bundles.ts).
     bundleKey: tone === 'error' && !isLoopClose && !facts.loopRole ? 'on-error' : undefined,
-    dashed: tone === 'error' || facts.loopRole === 'loop-back',
+    dashed: tone === 'error' || facts.loopRole === 'loop-back' || (routerWord !== undefined && facts.routerLine?.fallback === true),
     sourcePort: isLoopClose ? undefined : sourcePortFor(edge.conditionType, sourceTypeId, direction, facts.crossOffset, facts.yesInLine),
     targetPort: intoJoin ? (direction === 'horizontal' ? 'left' : 'top') : undefined,
     // Lines that share a target and a condition (two approvals into one end) merge into one trunk just above it, with one arrowhead (2026-11-29).

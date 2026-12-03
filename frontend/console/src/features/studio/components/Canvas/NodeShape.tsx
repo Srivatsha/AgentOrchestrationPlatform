@@ -52,7 +52,8 @@ import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection } from './layout';
 import type { Point } from '@flow-canvas';
 import { isTerminalDefinition } from '../../domain/nodeTypes/terminalNodeType';
 import { isParallelGateway, type JoinCaption } from './gatewayInfo';
-import { formatDecisionRule } from './ruleText';
+import { formatDecisionRule, formatRouterSummary } from './ruleText';
+import { ROUTER_TYPE_ID } from '../../domain/nodeTypes/routerRules';
 import { captionPlacement } from './loopFrameGeometry';
 import { cardTextLayout, decisionTextLayout, gatewayTextLayout, terminalCaptionLayout } from './nodeText';
 
@@ -155,7 +156,8 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
   const isHuman = category === 'human';
   const isTerminal = isTerminalDefinition(definition);
   const isTaskCard = !isDiamond && !isTerminal;
-  const rule = isDecision ? formatDecisionRule(node.properties) : undefined;
+  // A decision shows its rule; a Router (also a diamond) shows how many lines it has, or what is still missing.
+  const rule = isDecision ? (node.nodeType === ROUTER_TYPE_ID ? formatRouterSummary(node.properties) : formatDecisionRule(node.properties)) : undefined;
 
   const { fillClass, strokeClass } = pickNodeColors(category, isTerminal, node.properties, hasBlockingIssue);
   const strokeWidth = isTerminal ? 2 : 1;

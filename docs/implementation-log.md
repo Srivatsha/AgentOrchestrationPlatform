@@ -14,7 +14,8 @@ A running record of what landed on `master`, newest first. It covers what was ac
 - A fallback line is required (validate and publish refuse a Router without one, ROUTER_FALLBACK_MISSING; the same rule is the shared `RouterContract` Studio must mirror). It is taken, with reason `fallback` and a plain cause, when the model fails or times out, the answer is still invalid after the repair, or the budget is used up.
 - The decision is made in an activity and recorded; the orchestrator follows the recorded line and never calls the model on replay. No orchestration version change: graphs without a Router replay exactly as before.
 - Run steps read model gains `router` (line taken, reason, fallback used and cause, other lines); token and cost totals come with the existing `model` field.
-- `nodeTypes.server.json` regenerated (21 node types). The Console half (palette, panel, canvas labels, run page box, help) is a separate slice; until it lands the Studio parity test fails.
+- `nodeTypes.server.json` regenerated (21 node types).
+- Console half (same branch): "Router" palette item after Decision; panel with one row per outgoing connection (name, description), fallback chooser with a required message, wait limit; Studio validation mirrors the server rules and codes (`routerRules.ts`); canvas line labels with the fallback dashed and "(fallback)", diamond caption "N lines"; run page "Took: <line>" box with the reason as plain text, other lines, and the fallback wording with its cause; help pages for Workflow Studio and Runs. Studio parity test passes again (the test now compares TimeoutSeconds as a property when a descriptor lists it).
 - Follow-ups: `PromotionServiceIntegrationTests` (3 tests that read the Dev tenant's approval setting) fail on the shared test database for a reason outside this chunk.
 
 ## 2026-12-02: Access page (branch feat/access-page; chunk build-access-page; MERGED 2026-12-02)

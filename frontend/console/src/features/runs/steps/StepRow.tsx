@@ -16,6 +16,7 @@ import { IconChevronDown, IconChevronRight } from '@/shared/ui/icons';
 import { formatDuration } from '@/features/studio/domain/runs/runView';
 import type { RunIssueDto, RunStepItemDto, RunToolCallDto } from '@/shared/api/IRunStepsClient';
 import { PayloadView } from './PayloadView';
+import { RouterDecisionBox } from './RouterDecisionBox';
 import { StepChip } from './StepChip';
 import { formatStepTime, formatUsd, stepChips, stepKey, stepTitle, stepTypeText, type ChipTone, type StepNames } from './stepFormat';
 
@@ -169,7 +170,7 @@ export function StepRow({ item, issues, depth = 0, runId, expanded, onToggle, na
  * Steps:
  * 1. Facts: name, node id and type, start, end, duration, attempts.
  * 2. Error category and message, with a plain fix when an issue of this step supplies one.
- * 3. Agent block for an agent step; then the input and output viewers; then the masked property names.
+ * 3. For a Router step, the "Took: <line>" box (RouterDecisionBox); then the agent block for an agent step (a Router is one, so its tokens and cost show there); then the input and output viewers; then the masked property names.
  */
 function StepDetails({ item, issues, runId, expanded, onToggle, names }: StepRowProps) {
   const { runStepsClient } = useClients();
@@ -207,6 +208,8 @@ function StepDetails({ item, issues, runId, expanded, onToggle, names }: StepRow
           ))}
         </div>
       )}
+
+      {item.router && <RouterDecisionBox router={item.router} />}
 
       {item.agent && <AgentBlock item={item} runId={runId} expanded={expanded} onToggle={onToggle} issues={issues} names={names} />}
 
