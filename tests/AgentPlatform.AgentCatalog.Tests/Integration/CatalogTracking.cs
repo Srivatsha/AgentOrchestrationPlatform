@@ -83,6 +83,8 @@ internal sealed class CatalogRecorder
                 TryDelete(connection, @"
                     DELETE l FROM agents.AgentVersionTools l JOIN agents.AgentVersions v ON v.AgentVersionId = l.AgentVersionId WHERE v.AgentId = @Id;
                     DELETE c FROM agents.AgentVersionCapabilities c JOIN agents.AgentVersions v ON v.AgentVersionId = c.AgentVersionId WHERE v.AgentId = @Id;
+                    DELETE p FROM agents.AgentVersionDelegates p JOIN agents.AgentVersions v ON v.AgentVersionId IN (p.AgentVersionId, p.DelegateAgentVersionId) WHERE v.AgentId = @Id;
+                    DELETE c FROM execution.RunAgentCalls c JOIN agents.AgentVersions v ON v.AgentVersionId = c.AgentVersionId WHERE v.AgentId = @Id;
                     DELETE FROM agents.AgentVersions WHERE AgentId = @Id;
                     DELETE FROM agents.AgentTemplateTools WHERE AgentId = @Id;
                     DELETE FROM agents.Agents WHERE AgentId = @Id;", agentId);
