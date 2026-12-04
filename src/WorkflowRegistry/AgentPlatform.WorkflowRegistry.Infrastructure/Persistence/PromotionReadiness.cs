@@ -32,8 +32,8 @@ internal static class PromotionReadiness
     /// Steps:
     /// 0. Build the allowed credential scopes: the platform list (registry.AllowedCredentialScopes) plus the workflow's tenant's own registered scopes (security.TenantCredentialScopes).
     /// 1. Resolve the agent versions the graph pins (same tenant only), and the connector operation availability of each toolkit.http node.
-    /// 2. Validate the graph, including the pins and every derived credential scope against the allowed list.
     /// 1b. Follow the delegate pins of the pinned agent versions (published, same tenant, at most 3 levels) and read the Active credential pair of each capability connection of every version reached.
+    /// 2. Validate the graph, including the pins and every derived credential scope against the allowed list.
     /// 3. Derive the scopes with the same pins and pairs, so the panel and the declared scopes agree.
     /// </remarks>
     /// <param name="workflowId">The workflow being checked, so its project can decide which project tools a tool.run node may pin (null: treated as a workflow with no project).</param>

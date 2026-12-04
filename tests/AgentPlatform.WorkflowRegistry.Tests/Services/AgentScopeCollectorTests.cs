@@ -22,6 +22,38 @@ public sealed class AgentScopeCollectorTests
 
     private static IReadOnlyDictionary<Guid, ResolvedAgentPin> Pins(params ResolvedAgentPin[] pins) => pins.ToDictionary(p => p.AgentVersionId);
 
+    /// <summary>A pins dictionary that counts how often each version id is looked up, so a test can prove the collector's visited set stops repeats.</summary>
+    private sealed class CountingPins : IReadOnlyDictionary<Guid, ResolvedAgentPin>
+    {
+        private readonly IReadOnlyDictionary<Guid, ResolvedAgentPin> _inner;
+
+        /// <summary>Wraps a dictionary.</summary>
+        public CountingPins(IReadOnlyDictionary<Guid, ResolvedAgentPin> inner) => _inner = inner;
+
+        /// <summary>Lookups per version id.</summary>
+        public Dictionary<Guid, int> Lookups { get; } = new();
+
+        public ResolvedAgentPin this[Guid key] => _inner[key];
+
+        public IEnumerable<Guid> Keys => _inner.Keys;
+
+        public IEnumerable<ResolvedAgentPin> Values => _inner.Values;
+
+        public int Count => _inner.Count;
+
+        public bool ContainsKey(Guid key) => _inner.ContainsKey(key);
+
+        public bool TryGetValue(Guid key, out ResolvedAgentPin value)
+        {
+            Lookups[key] = Lookups.GetValueOrDefault(key) + 1;
+            return _inner.TryGetValue(key, out value!);
+        }
+
+        public IEnumerator<KeyValuePair<Guid, ResolvedAgentPin>> GetEnumerator() => _inner.GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     /// <summary>Builds a chain a0 -> a1 -> ... where only the last agent holds the SQL capability; returns the ids and the pins.</summary>
     private static (Guid[] Ids, IReadOnlyDictionary<Guid, ResolvedAgentPin> Pins, Guid Connection) Chain(int length)
     {
@@ -77,11 +109,13 @@ public sealed class AgentScopeCollectorTests
     {
         var (lead, a, b, shared) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var connection = Guid.NewGuid();
-        var pins = Pins(Pin(lead, delegates: new[] { a, b }), Pin(a, delegates: new[] { shared }), Pin(b, delegates: new[] { shared }), Pin(shared, connections: new[] { connection }));
+        var pins = new CountingPins(Pins(Pin(lead, delegates: new[] { a, b }), Pin(a, delegates: new[] { shared }), Pin(b, delegates: new[] { shared }), Pin(shared, connections: new[] { connection })));
 
         var scopes = AgentScopeCollector.Collect(lead, pins, new Dictionary<Guid, (string, string)> { [connection] = DbRead });
 
         Assert.Single(scopes);
+        Assert.Equal(1, pins.Lookups[shared]); // reached by two paths, resolved once: without the visited set it would be looked up twice
+        Assert.All(pins.Lookups.Values, n => Assert.Equal(1, n));
     }
 
     /// <summary>A callee with no tools and no capabilities adds nothing.</summary>
@@ -100,11 +134,13 @@ public sealed class AgentScopeCollectorTests
     {
         var (a, b) = (Guid.NewGuid(), Guid.NewGuid());
         var connection = Guid.NewGuid();
-        var pins = Pins(Pin(a, delegates: new[] { b }), Pin(b, delegates: new[] { a }, connections: new[] { connection }));
+        var pins = new CountingPins(Pins(Pin(a, delegates: new[] { b }), Pin(b, delegates: new[] { a }, connections: new[] { connection })));
 
         var scopes = AgentScopeCollector.Collect(a, pins, new Dictionary<Guid, (string, string)> { [connection] = DbRead });
 
         Assert.Equal(new[] { DbRead }, scopes);
+        Assert.Equal(1, pins.Lookups[a]); // the root is in the visited set from the start, so b's pin back to it is not followed
+        Assert.Equal(1, pins.Lookups[b]);
     }
 
     /// <summary>A callee that did not resolve (missing or another tenant's), or is not published, adds nothing and is not followed; so does a connection with no pair.</summary>

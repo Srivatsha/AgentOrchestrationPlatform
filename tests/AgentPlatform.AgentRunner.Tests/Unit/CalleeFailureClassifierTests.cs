@@ -51,6 +51,7 @@ public sealed class CalleeFailureClassifierTests
     [Theory]
     [InlineData("LOGIN_REFUSED")]
     [InlineData("LOGIN_NOT_IN_VAULT")]
+    [InlineData("LOGIN_NOT_CONFIGURED")]
     [InlineData("LOGIN_SOURCE_UNAVAILABLE")]
     [InlineData("LINK_LOGIN_INVALID")]
     [InlineData("credential_unavailable")]

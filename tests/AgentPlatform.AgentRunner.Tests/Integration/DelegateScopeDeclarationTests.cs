@@ -3,6 +3,7 @@
 // (delegate pins, up to 3 levels) and of every declared capability's connection (its Active revision pair). Promotion check (the panel), the declaration rows and the Broker's own authorization
 // check (EfCredentialScopeAuthorizationReader, the call PolicyEvaluatorService makes before it issues a lease) must agree: a callee's SQL capability on a connection with a login is ALLOWED for that
 // workflow version, and a scope outside the pinned graph, or a version that declared nothing, is still DENIED. Fixed Test Main tenant and fixed Maker/Checker; every name carries the tst- prefix.
+// The raw connectors.* rows these tests insert (definitions, connections, revisions) have no service to delete them; they rely on scripts/dev-cleanup-test-data.ps1 (tst- names, Test Main and Acme).
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -110,5 +111,38 @@ public sealed class DelegateScopeDeclarationTests
         var after = await registry.GetCheckAsync(workflowId, versionId);
 
         Assert.Empty(after.CredentialScopes);
+
+        await registry.PromoteAsync(versionId, world.Approver.UserId);
+        Assert.Empty(await registry.DeclaredScopesAsync(versionId));
+        Assert.False(await BrokerAuthorizesAsync(versionId, "Relational", "db-read"));
+    }
+
+    /// <summary>A capability naming Acme's connection can never reach a Test Main agent: the Catalog refuses it at save time, and the database trigger refuses a raw write of it (50346); so nothing from Acme is panel-listed, declared or authorized.</summary>
+    [Fact]
+    public async Task CapabilityOnAnotherTenantsConnection_IsRefusedAndAddsNothing()
+    {
+        var world = await CreateWorldAsync();
+        var foreign = await CreateForeignWorldAsync();
+        var foreignConnection = await AddSqlConnectionAsync(foreign);
+
+        await Assert.ThrowsAsync<AgentPlatform.AgentCatalog.Domain.Exceptions.AgentCatalogValidationException>(() => PublishAsync(world, foreignConnection));
+
+        var own = await AddSqlConnectionAsync(world);
+        var draftAgent = await world.Author.Agents.CreateAgentAsync(new CreateAgentRequest(null, FixedTestData.UniqueName("agent"), "Scope test agent."), default);
+        var draftVersion = await world.Author.Agents.SaveDraftVersionAsync(draftAgent, new AgentDraft(
+            "You are a scope test agent.", null, 3, 8000, Array.Empty<Guid>(), null, null, Schema, Schema,
+            Capabilities: new[] { new CapabilityDeclaration("sql", own, new[] { "read_table" }) }), default);
+        var refusal = await Assert.ThrowsAnyAsync<Microsoft.Data.SqlClient.SqlException>(() =>
+            ExecAsync("UPDATE agents.AgentVersionCapabilities SET ConnectionId = @C WHERE AgentVersionId = @V;", ("@C", foreignConnection), ("@V", draftVersion)));
+        Assert.Equal(50346, refusal.Number);
+
+        var agent = await PublishAsync(world, null);
+        await using var registry = new RegistryPromotionKit(world.TenantId, world.Held);
+        var (workflowId, versionId) = await registry.SaveAgentWorkflowAsync(world.Author.UserId, agent.AgentId, agent.VersionId, "task");
+        Assert.Empty((await registry.GetCheckAsync(workflowId, versionId)).CredentialScopes);
+
+        await registry.PromoteAsync(versionId, world.Approver.UserId);
+        Assert.Empty(await registry.DeclaredScopesAsync(versionId));
+        Assert.False(await BrokerAuthorizesAsync(versionId, "Relational", "db-read"));
     }
 }

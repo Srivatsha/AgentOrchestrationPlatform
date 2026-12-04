@@ -54,7 +54,7 @@ describe('callWord', () => {
     expect(callWord('DELEGATE_UNVERIFIED', 'refused').word).toBe('Not verified');
     expect(callWord('DELEGATION_CYCLE', 'refused').word).toBe('Loop blocked');
     expect(callWord('DELEGATION_DEPTH', 'refused').word).toBe('Too deep');
-    for (const code of ['BUDGET_EXHAUSTED', 'ITERATION_LIMIT', 'LLM_BUDGET_EXCEEDED', 'CONTEXT_LIMIT']) expect(callWord(code, 'refused').word).toBe('Limit reached');
+    for (const code of ['BUDGET_EXHAUSTED', 'ITERATION_LIMIT', 'CALLEE_ITERATION_LIMIT', 'LLM_BUDGET_EXCEEDED', 'CONTEXT_LIMIT']) expect(callWord(code, 'refused').word).toBe('Limit reached');
     expect(callWord('AGENT_INPUT_MISMATCH', 'refused').word).toBe('Bad input');
     expect(callWord('TIMED_OUT', 'failed').word).toBe('Timed out');
     expect(callWord('BRAND_NEW_CODE', 'refused').word).toBe('Blocked');

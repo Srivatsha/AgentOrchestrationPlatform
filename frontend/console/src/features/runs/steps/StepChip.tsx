@@ -21,7 +21,7 @@ const TONE: Readonly<Record<ChipTone, string>> = {
  */
 export function StepChip({ label, tone, title }: { label: string; tone: ChipTone; title?: string }) {
   return (
-    <span data-tone={tone} title={title}className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${TONE[tone]}`}>
+    <span data-tone={tone} title={title} className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${TONE[tone]}`}>
       {label}
     </span>
   );
