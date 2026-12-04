@@ -220,7 +220,7 @@
         "(new) build-run-readiness"
       ],
       "note": "Owner 2026-12-03: catch failures before any model call. One check service (checks as data in ref.ReadinessChecks: login present via Broker presence, input shape, connection reachable with cached test, model key, pins published, allowance fits) used at run start (in IWorkflowRunDispatcher, no orchestration change; blocked run = Failed 'Not started', 0 tokens), in the Promote panel and a Studio 'Check readiness' tab; plus no second try after a refusal a retry can't fix. Mockup https://claude.ai/artifact/5mUjiNky5fkpfWSE4Xju3t. Brief .claude/skills/build-run-readiness/SKILL.md; 3 owner decisions in the brief. Starts after 17.1b merges, before 17.2.",
-      "status": "Brief and mockup written 2026-12-03; awaiting owner go-ahead"
+      "status": "Brief and mockup written 2026-12-03; owner answered the 3 decisions 2026-12-03 (block on unreachable connection; cache only the connection check; new status Not Started); starts after 17.1b merges"
     },
     {
       "step": 17.2,

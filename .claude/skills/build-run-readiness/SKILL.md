@@ -73,7 +73,11 @@ The lead also called each specialist twice after a sign-in refusal that no retry
 - **Docs and help:** platform-status, the implementation log, help pages (Runs, Workflow Studio, Promote) and audit.md.
 - **Records:** no `Co-Authored-By` trailer and no AI mention in commits. Fixed test data only. OwnerTest only. Ports 77xx.
 
-## Owner decisions needed before start
-1. **Unreachable connection at run start:** block (recommended) or warn?
-2. **Cache time to live for the connection check:** 5 minutes as the default tenant setting?
-3. **A blocked run:** shown as Failed with reason "Not started" (recommended, keeps filters and alerts) or as a new status?
+## Owner decisions (2026-12-03)
+1. **Unreachable connection at run start:** it blocks the run.
+2. **Caching:** only the connection check is cached (5 minutes, tenant setting). Every other check runs fresh each time.
+3. **A blocked run has its own status, "Not Started".** It is a new row in `ref.RunStatusCodes` (`NotStarted`), not Failed with a reason.
+   - It is terminal.
+   - The runs list filter, the dashboard counts, failure alerts and queue item mapping must all handle it. A queue item for a Not Started run is re-queueable like a Failed one.
+   - Check every place that switches on run status: the Console, the Gateway, run-status sync and the reporting views.
+   - This supersedes the "Failed with reason NOT_STARTED" wording in section 2 and the mockup note.
