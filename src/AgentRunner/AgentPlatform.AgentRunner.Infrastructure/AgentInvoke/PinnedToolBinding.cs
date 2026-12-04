@@ -376,7 +376,7 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <param name="message">A model-safe explanation.</param>
     /// <returns>A failed, Refused result with a structured JSON body.</returns>
     private static ToolInvocationResult Refused(ToolInvocationRequest request, string code, string message) =>
-        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, message }), ToolInvocationErrorKind.Refused);
+        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, message }), ToolInvocationErrorKind.Refused, code);
 
     /// <summary>Builds the result of a project link refusal (PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED, LINK_LOGIN_INVALID): nothing was sent and no lease was requested.</summary>
     /// <param name="request">The call.</param>
@@ -384,7 +384,7 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <param name="message">The plain message shown as the step error.</param>
     /// <returns>A failed result of kind LinkRefused: the Harness records the call and stops the agent loop (the model never sees it), and the node fails Validation (never retried).</returns>
     private static ToolInvocationResult LinkRefused(ToolInvocationRequest request, string code, string message) =>
-        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category = "LinkRefused", message }), ToolInvocationErrorKind.LinkRefused);
+        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category = "LinkRefused", message }), ToolInvocationErrorKind.LinkRefused, code);
 
     /// <summary>Builds a failed (dispatched or attempted) result with a structured body.</summary>
     /// <param name="request">The call.</param>
@@ -394,7 +394,7 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <param name="kind">The Harness-side error kind.</param>
     /// <returns>A failed result.</returns>
     private static ToolInvocationResult Failed(ToolInvocationRequest request, string code, string category, string message, ToolInvocationErrorKind kind = ToolInvocationErrorKind.TargetRejected) =>
-        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category, message }), kind);
+        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category, message }), kind, code);
 
     /// <summary>Maps the Toolkit's error category onto the Harness's error kind.</summary>
     /// <param name="category">The Toolkit category.</param>

@@ -402,7 +402,7 @@ public sealed class AgentHarnessService : IAgentHarness
 
                 toolRecords?.Add(new HarnessToolCallRecord(
                     iterations, toolCall.ToolCallId, toolCall.ToolName, toolCall.ArgumentsJson,
-                    invocationResult.Succeeded, refused, invocationResult.ResultJson));
+                    invocationResult.Succeeded, refused, invocationResult.ResultJson, invocationResult.ErrorCode));
                 if (agent is not null && invocationResult.ErrorKind is ToolInvocationErrorKind.PlatformFault or ToolInvocationErrorKind.LinkRefused)
                 {
                     // A platform fault (no browser could be started): stop here. The model is not called again, the remaining calls of this response are not run, and the error is
