@@ -37,6 +37,10 @@
     <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj" />
     <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj" />
+    <!-- The real Credential Broker's scope-authorization reader, used only to prove that what promotion declares is what the Broker authorizes (DelegateScopeDeclarationTests). -->
+    <ProjectReference Include="..\..\src\CredentialBroker\AgentPlatform.CredentialBroker.Domain\AgentPlatform.CredentialBroker.Domain.csproj" />
+    <ProjectReference Include="..\..\src\CredentialBroker\AgentPlatform.CredentialBroker.Application\AgentPlatform.CredentialBroker.Application.csproj" />
+    <ProjectReference Include="..\..\src\CredentialBroker\AgentPlatform.CredentialBroker.Infrastructure\AgentPlatform.CredentialBroker.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\LlmGateway\AgentPlatform.LlmGateway.Domain\AgentPlatform.LlmGateway.Domain.csproj" />
     <ProjectReference Include="..\..\src\LlmGateway\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj" />
     <ProjectReference Include="..\..\src\LlmGateway\AgentPlatform.LlmGateway.Infrastructure\AgentPlatform.LlmGateway.Infrastructure.csproj" />
