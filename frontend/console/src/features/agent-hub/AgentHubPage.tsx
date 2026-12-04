@@ -1,5 +1,6 @@
 /**
  * File: AgentHubPage.tsx
+ * Updated 2026-12-03 (build-agents-as-tools 17.1b-2): a tenant administrator also sees a Settings tab (AgentSettingsTab: how deep agents may call each other); New agent can carry a kind (`?kind=`) to the editor.
  * Updated 2026-11-25 (build-setup-getting-started): Connections moved to Configure > Connections (`/connections`); the Connectors tab, the open-connection page and the Add connection button are gone from here, and old links redirect (see `AgentHubLegacyGate`). Four tabs remain: Agents, Templates, Tools, Node types.
  * Added 2026-11-13 (build-library-console). Build > Agent Hub: where agents, tools, connectors and node types
  * live. Four tabs held in the URL (`?tab=agents|tools|connectors|node-types`); opening an agent, a tool or a connector
@@ -27,6 +28,7 @@ import { Button, PageHeader, Tabs, type TabDef } from '@/shared/ui';
 import { IconPlus } from '@/shared/ui/icons';
 import { useAgentHubAccess } from './useAgentHubAccess';
 import { AgentEditor } from './AgentEditor';
+import { AgentSettingsTab } from './AgentSettingsTab';
 import { AgentsTab } from './AgentsTab';
 import { NodeTypesTab } from './NodeTypesTab';
 import { TemplatesTab } from './templates/TemplatesTab';
@@ -41,6 +43,9 @@ const TABS: TabDef[] = [
   { id: 'node-types', label: 'Node types' },
 ];
 
+/** The tenant administrator's extra tab (agent settings); the server re-checks every call it makes. */
+const SETTINGS_TAB: TabDef = { id: 'settings', label: 'Settings' };
+
 /**
  * The Agent Hub page.
  * @returns The header and the four tabs, or just the agent or tool editor page while one is open.
@@ -52,7 +57,8 @@ const TABS: TabDef[] = [
  */
 export function AgentHubPage() {
   const { projectId } = useProjectScope();
-  const { canCreateAgent, canCreateTool } = useAgentHubAccess();
+  const { canCreateAgent, canCreateTool, isTenantAdmin } = useAgentHubAccess();
+  const tabs = isTenantAdmin ? [...TABS, SETTINGS_TAB] : TABS;
   const [creating, setCreating] = useState<'agent' | 'tool' | null>(null);
   const [params, setParams] = useSearchParams();
 
@@ -63,6 +69,20 @@ export function AgentHubPage() {
         const next = new URLSearchParams(prev);
         if (value) next.set(name, value);
         else next.delete(name);
+        return next;
+      },
+      { replace: false },
+    );
+  }
+
+  /** Opens an agent in the editor; a brand-new agent also carries the kind chosen for it (`kind`), which the editor saves with the first draft. */
+  function openAgent(id: string, kind?: string) {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('agent', id);
+        if (kind) next.set('kind', kind);
+        else next.delete('kind');
         return next;
       },
       { replace: false },
@@ -81,7 +101,7 @@ export function AgentHubPage() {
   // An open tool is a page of its own too (same layout): the editor brings its breadcrumb and header.
   if (toolOpen && toolId) return <ToolEditor toolId={toolId} onBack={() => setParam('tool', null)} />;
 
-  const activeTab = TABS.some((t) => t.id === params.get('tab')) ? (params.get('tab') as string) : 'agents';
+  const activeTab = tabs.some((t) => t.id === params.get('tab')) ? (params.get('tab') as string) : 'agents';
 
   return (
     <div className="flex flex-col">
@@ -106,13 +126,14 @@ export function AgentHubPage() {
             )}
           </>
         }
-        tabs={<Tabs label="Agent Hub sections" tabs={TABS} urlParam="tab" />}
+        tabs={<Tabs label="Agent Hub sections" tabs={tabs} urlParam="tab" />}
       />
-      <div role="tabpanel" aria-label={TABS.find((t) => t.id === activeTab)?.label}>
-        {activeTab === 'agents' && <AgentsTab projectId={projectId} onOpen={(id) => setParam('agent', id)} creating={creating === 'agent'} onCreatingChange={(v) => setCreating(v ? 'agent' : null)} />}
+      <div role="tabpanel" aria-label={tabs.find((t) => t.id === activeTab)?.label}>
+        {activeTab === 'agents' && <AgentsTab projectId={projectId} onOpen={(id, kind) => openAgent(id, kind)} creating={creating === 'agent'} onCreatingChange={(v) => setCreating(v ? 'agent' : null)} />}
         {activeTab === 'templates' && <TemplatesTab />}
         {activeTab === 'tools' && <ToolsTab projectId={projectId} onOpen={(id) => setParam('tool', id)} creating={creating === 'tool'} onCreatingChange={(v) => setCreating(v ? 'tool' : null)} />}
         {activeTab === 'node-types' && <NodeTypesTab />}
+        {activeTab === 'settings' && <AgentSettingsTab />}
       </div>
     </div>
   );

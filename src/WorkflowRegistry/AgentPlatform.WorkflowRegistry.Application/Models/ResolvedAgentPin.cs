@@ -57,6 +57,8 @@ public sealed record ToolkitNodeAvailability(
 /// <param name="PinnedToolCount">How many tool versions the agent version pins in all, or null when unknown. When it exceeds <paramref name="Tools"/>'s count, a pinned tool version did not resolve (missing or another tenant's).</param>
 /// <param name="InputSchemaJson">The pinned version's input JSON Schema as opaque JSON text, or null for a schema-less agent (ADR 0002).</param>
 /// <param name="OutputSchemaJson">The pinned version's output JSON Schema (the envelope's result) as opaque JSON text, or null for a schema-less agent (ADR 0002).</param>
+/// <param name="DelegateVersionIds">The agent versions this version pins as delegates (agents as tools), or null when none or unknown. Used to follow the pinned graph for credential scopes.</param>
+/// <param name="CapabilityConnectionIds">The connection ids of this version's declared capabilities (a capability with no connection, such as calculate, adds none), or null when none. Their Active credential pairs are declared with the workflow version.</param>
 public sealed record ResolvedAgentPin(
     Guid AgentVersionId,
     Guid AgentId,
@@ -65,4 +67,6 @@ public sealed record ResolvedAgentPin(
     IReadOnlyList<ResolvedToolPin> Tools,
     int? PinnedToolCount = null,
     string? InputSchemaJson = null,
-    string? OutputSchemaJson = null);
+    string? OutputSchemaJson = null,
+    IReadOnlyList<Guid>? DelegateVersionIds = null,
+    IReadOnlyList<Guid>? CapabilityConnectionIds = null);

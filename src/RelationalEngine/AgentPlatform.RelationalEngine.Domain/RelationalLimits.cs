@@ -46,6 +46,9 @@ public static class RelationalLimits
     /// <summary>Most values of one read-table "in" filter (R9).</summary>
     public const int MaxInValues = 100;
 
+    /// <summary>Most declared column names a COLUMN_NOT_DECLARED refusal lists for the model (more are shown as "...").</summary>
+    public const int MaxColumnsInRefusal = 40;
+
     /// <summary>Largest read-table offset (R9).</summary>
     public const int MaxOffset = 100_000;
 

@@ -20,6 +20,9 @@
 // The reason is untrusted model output: it is cleaned and bounded (RouterContract.Sanitize) and passed through the redaction filter before it is recorded. It is
 // never written to a log or a span; logs carry only the node id and the agent version.
 //
+// build-agents-as-tools (17.1b-1): a Router's agent may NOT call other agents (the Router stays one quick decision and keeps only submit_result): a version that pins delegates is refused with
+// ROUTER_AGENT_HAS_DELEGATES (Validation, before any model call). The step still writes its root row of execution.RunAgentCalls (depth 0) like every agent step; it has no delegated calls and no tree summary.
+//
 // IDEMPOTENCY: not idempotent (a crash before DTF records the result runs the model again), the same as agent.invoke; the cost of that is one extra classification.
 namespace AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
 
@@ -30,6 +33,7 @@ using AgentPlatform.AgentHarness.Application.Dtos;
 using AgentPlatform.AgentHarness.Application.Interfaces;
 using AgentPlatform.AgentHarness.Domain.ValueObjects;
 using AgentPlatform.AgentRunner.Application.Interfaces;
+using AgentPlatform.AgentRunner.Infrastructure.AgentCalls;
 using AgentPlatform.AgentRunner.Application.Models;
 using AgentPlatform.AgentRunner.Domain.Enums;
 using AgentPlatform.AgentRunner.Infrastructure.AgentInvoke;
@@ -54,6 +58,11 @@ public sealed class AgentRouterNodeExecutor : INodeExecutor
     private readonly IRedactionFilter _redaction;
     private readonly ILogger<AgentRouterNodeExecutor> _logger;
     private readonly IJsonSchemaValidator _schemas;
+    private readonly AgentDelegationServices? _delegationServices;
+    private readonly IRunAttributionReader? _runAttribution;
+
+    /// <summary>The code of the Validation failure for a Router whose agent pins delegate agents.</summary>
+    public const string AgentHasDelegatesCode = "ROUTER_AGENT_HAS_DELEGATES";
 
     /// <summary>Creates the executor.</summary>
     /// <param name="loader">Loads the pinned agent version through the catalog read contracts.</param>
@@ -63,6 +72,8 @@ public sealed class AgentRouterNodeExecutor : INodeExecutor
     /// <param name="redaction">Redacts the recorded reason.</param>
     /// <param name="logger">Logger (NLog behind ILogger).</param>
     /// <param name="schemas">The JSON Schema validator (null: the shared BCL validator).</param>
+    /// <param name="delegationServices">build-agents-as-tools: the call-row writer (null: the step records no agent call row).</param>
+    /// <param name="runAttribution">The run's own project, for the call row (null: the row carries no project).</param>
     public AgentRouterNodeExecutor(
         PinnedAgentLoader loader,
         IAgentHarness harness,
@@ -70,8 +81,12 @@ public sealed class AgentRouterNodeExecutor : INodeExecutor
         ISessionProvider sessionProvider,
         IRedactionFilter redaction,
         ILogger<AgentRouterNodeExecutor> logger,
-        IJsonSchemaValidator? schemas = null)
+        IJsonSchemaValidator? schemas = null,
+        AgentDelegationServices? delegationServices = null,
+        IRunAttributionReader? runAttribution = null)
     {
+        _delegationServices = delegationServices;
+        _runAttribution = runAttribution;
         _loader = loader;
         _harness = harness;
         _connectorRegistry = connectorRegistry;
@@ -101,6 +116,35 @@ public sealed class AgentRouterNodeExecutor : INodeExecutor
     /// </remarks>
     public async Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken)
     {
+        // build-agents-as-tools: the root row of execution.RunAgentCalls is finished here, whichever way the step ends.
+        var calls = new StepAgentCallLog(_delegationServices, _runAttribution, _logger);
+        NodeResult result;
+        try
+        {
+            result = await ExecuteCoreAsync(context, calls, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            await calls.EndAsync(null, "CANCELLED").ConfigureAwait(false);
+            throw;
+        }
+        catch
+        {
+            await calls.EndAsync(null, "ERROR").ConfigureAwait(false);
+            throw;
+        }
+
+        await calls.EndAsync(result, null).ConfigureAwait(false);
+        return result;
+    }
+
+    /// <summary>The body of <see cref="ExecuteAsync"/>: everything the Router does, with the call log it writes the root row through.</summary>
+    /// <param name="context">The node's context.</param>
+    /// <param name="calls">The step's call log.</param>
+    /// <param name="cancellationToken">Cancellation from the host.</param>
+    /// <returns>The node result.</returns>
+    private async Task<NodeResult> ExecuteCoreAsync(NodeContext context, StepAgentCallLog calls, CancellationToken cancellationToken)
+    {
         var parsed = ParseOptions(context.Properties, out var agentId, out var agentVersionId, out var timeoutSeconds, out var optionFailure);
         if (optionFailure is not null)
         {
@@ -127,6 +171,14 @@ public sealed class AgentRouterNodeExecutor : INodeExecutor
             return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, "The agent's MaxContextTokens is too small to run.");
         }
 
+        if (version.DelegateVersionIds is { Count: > 0 })
+        {
+            // build-agents-as-tools: a Router decides and nothing else; its agent may not call other agents. Refused before any model call.
+            _logger.LogWarning("Router {NodeId}: agent version {AgentVersionId} pins delegate agents ({Code}); no model call was made.", context.NodeId, agentVersionId, AgentHasDelegatesCode);
+            return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation,
+                $"Router '{context.NodeId}': the agent can call other agents ({AgentHasDelegatesCode}); a Router's agent may only decide. Choose an agent that has no agents to call.");
+        }
+
         var item = context.Properties.TryGetValue("TaskInput", out var task) && !string.IsNullOrWhiteSpace(task) ? task : context.PreviousOutputPayloadJson ?? string.Empty;
         var input = RouterContract.BuildInput(item, parsed.Lines);
         var inputProblems = _schemas.Validate(agent.InputSchemaJson!, input);
@@ -150,6 +202,7 @@ public sealed class AgentRouterNodeExecutor : INodeExecutor
             ResultEnvelopeSchema.ToolName,
             (json, _) => Task.FromResult(ResultEnvelopeSchema.ToLines(ResultEnvelopeSchema.Validate(_schemas, outputSchema, json))));
 
+        await calls.BeginAsync(context, agent, cancellationToken).ConfigureAwait(false);
         var reserved = Math.Clamp(version.MaxContextTokens / 4, 1, 1000);
         var binding = new PinnedToolBinding(Array.Empty<PinnedTool>(), context.NodeId, _connectorRegistry, _sessionProvider, _logger);
         var request = new HarnessRequest(
@@ -163,7 +216,7 @@ public sealed class AgentRouterNodeExecutor : INodeExecutor
             Agent: new HarnessAgentOptions(
                 binding, version.ModelAlias, version.MaxIterations,
                 agent.EffectiveToolCallLimits.MaxToolCallsPerResponse, agent.EffectiveToolCallLimits.MaxToolCallsPerNode, submission,
-                agent.EffectiveToolResultWindow));
+                agent.EffectiveToolResultWindow, null, calls.RootUsage));
 
         HarnessResult? result = null;
         string? failureCause = null;

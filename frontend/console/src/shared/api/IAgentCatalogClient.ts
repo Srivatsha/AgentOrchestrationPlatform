@@ -54,6 +54,8 @@ export interface AgentToolCallSettings {
   platformDefaultMaxToolCallsPerNode: number;
   updatedAt: string | null;
   updatedByUserId: string | null;
+  /** How many levels of called agents a run may go below the step's agent (1 to 3). Absent on an older server: 3. */
+  maxDelegationDepth?: number;
 }
 
 /** One agent with all of its versions. */
@@ -75,6 +77,47 @@ export interface IAgentCatalogClient {
    * get a 403 (`forbidden`); callers must treat any rejection as "maximum not shown", never as a failure.
    */
   getToolCallSettings(): Promise<AgentToolCallSettings>;
+
+  /**
+   * Reads the agents a version pins as delegates ("can call"), with each callee's contract fields (`GET /api/v1/agents/versions/{id}/delegates`).
+   * A missing or unreachable version is a 404 `not-found`; callers show nothing then.
+   */
+  getVersionDelegates(agentVersionId: string): Promise<AgentDelegate[]>;
+}
+
+/** One agent kind from `GET /api/v1/agents/kinds` (reference data: the labels and availability come from the server, never from the Console). */
+export interface AgentKind {
+  code: string;
+  /** The chip word (for example "AI"). */
+  shortLabel: string;
+  /** The full name shown on a choice card. */
+  label: string;
+  description: string;
+  /** True when agents of this kind may be built now. */
+  isAvailable: boolean;
+  sortOrder: number;
+}
+
+/** One callee in a version's delegates view or in the picker (`AgentDelegateInfo` on the server). */
+export interface AgentDelegate {
+  agentVersionId: string;
+  agentId: string;
+  agentName: string;
+  versionNumber: number;
+  /** The callee's kind code (match it against the kinds list for its labels). */
+  kind: string;
+  description: string | null;
+  projectId: string | null;
+  /** The callee's input schema as JSON text (the tool's fields), or null. */
+  inputSchemaJson: string | null;
+  /** The callee's output schema as JSON text, or null. */
+  outputSchemaJson: string | null;
+  /** True when it may be pinned now. */
+  isCallable: boolean;
+  /** The refusal code when not callable, else null. */
+  refusalCode: string | null;
+  /** The server's plain reason when not callable, else null. */
+  refusalMessage: string | null;
 }
 
 /** The Gateway's AgentSummary in full: what the Agent Hub list shows (a superset of the picker's summary). */
@@ -93,6 +136,10 @@ export interface AgentSummary extends AgentCatalogSummary {
   /** When the agent was archived, or null. */
   archivedAt: string | null;
   isArchived: boolean;
+  /** The kind code of the agent's latest version; null or absent for an agent with no version (or an older server). */
+  kind?: string | null;
+  /** How many agents the latest version may call; 0 or absent when none (the server sends 0 for a project the caller cannot reach). */
+  delegateCount?: number;
 }
 
 /** One version of an agent in full (the Gateway's AgentVersionDefinition). Holds no credential value. */
@@ -112,6 +159,10 @@ export interface AgentVersionDefinition extends AgentCatalogVersion {
   isArchived: boolean;
   maxToolCallsPerResponse: number;
   maxToolCallsPerNode: number;
+  /** The version's kind code (frozen once Published). Absent on an older server. */
+  kind?: string;
+  /** The published agent versions this version may call (pins). Empty for a project the caller cannot reach. */
+  delegateVersionIds?: string[];
 }
 
 /** One agent with all of its versions in full (the Gateway's AgentDetail). */
@@ -147,6 +198,9 @@ export interface AgentDraftInput {
   outputSchemaJson?: string | null;
   /** The capabilities the draft declares. The server REPLACES the draft's declarations on every save, so a save that leaves this out clears them. */
   capabilities?: AgentCapability[];
+  /** The kind code of the version (a new draft is saved with the kind the person chose). Null or absent keeps the draft's kind. */
+  kind?: string | null;
+  // `delegateVersionIds` is deliberately NOT sent by the editor: null/absent keeps the draft's pins, and pins change only through addDelegate/removeDelegate.
 }
 
 /** One workflow version that pins a version of an agent (a row of `GET /agents/{id}/usage`). */
@@ -212,6 +266,21 @@ export interface IAgentAuthoringClient extends IAgentCatalogClient {
 
   /** Lists the workflow versions that pin any version of the agent; workflows in projects the caller cannot reach are omitted by the server. */
   getAgentUsage(agentId: string): Promise<AgentWorkflowUsageList>;
+
+  /** Lists the agent kinds (`GET /api/v1/agents/kinds`), in display order: reference data, no tenant data. */
+  listAgentKinds(): Promise<AgentKind[]>;
+
+  /** Lists published, schema-complete agent versions the agent may call, each callable or refused with a code and reason (`GET /api/v1/agents/callable?forAgentId=`). */
+  listCallableAgents(forAgentId: string): Promise<AgentDelegate[]>;
+
+  /** Pins a published version as a delegate of a draft version (`PUT versions/{id}/delegates/{delegateVersionId}`, idempotent); resolves with the pins after the change. Refusals are 400 with a code; a published version is 409. */
+  addDelegate(agentVersionId: string, delegateVersionId: string): Promise<AgentDelegate[]>;
+
+  /** Removes a delegate pin from a draft version (`DELETE`, idempotent). */
+  removeDelegate(agentVersionId: string, delegateVersionId: string): Promise<void>;
+
+  /** Sets the tenant's delegation depth limit, 1 to 3 (`PUT /api/v1/agents/settings/delegation`, tenant administrators only); resolves with the stored settings. */
+  setDelegationDepth(maxDelegationDepth: number): Promise<AgentToolCallSettings>;
 }
 
 /**

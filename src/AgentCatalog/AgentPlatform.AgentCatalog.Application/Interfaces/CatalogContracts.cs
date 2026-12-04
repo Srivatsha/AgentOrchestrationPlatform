@@ -179,3 +179,21 @@ public interface ITenantAgentSettingsService
     /// <exception cref="AgentPlatform.AgentCatalog.Domain.Exceptions.AgentCatalogValidationException">When a value is out of range or the order is wrong.</exception>
     Task<AgentToolCallSettings> SetAsync(Guid tenantId, int maxToolCallsPerResponse, int maxToolCallsPerNode, Guid actorUserId, CancellationToken cancellationToken, int? toolResultWindow = null);
 }
+
+/// <summary>Sets a tenant's delegation depth limit (build-agents-as-tools). Reading it is <see cref="ITenantAgentSettingsService.GetAsync"/> (MaxDelegationDepth; 3 when the tenant never set one).</summary>
+public interface ITenantDelegationSettingsService
+{
+    /// <summary>Validates a depth (1 to the hard maximum 3) without storing it, so a caller can refuse before applying other changes.</summary>
+    /// <param name="maxDelegationDepth">The proposed depth.</param>
+    /// <exception cref="AgentPlatform.AgentCatalog.Domain.Exceptions.AgentCatalogValidationException">0, negative or above 3 (code DELEGATION_DEPTH_SETTING_INVALID).</exception>
+    void ValidateDepth(int maxDelegationDepth);
+
+    /// <summary>Sets the tenant's depth limit. A tenant may lower it, never raise it above 3. Existing versions are not edited; publish re-checks, and the Runner enforces the lower of the version's graph and this value.</summary>
+    /// <param name="tenantId">The tenant (from the validated token).</param>
+    /// <param name="maxDelegationDepth">1 to 3.</param>
+    /// <param name="actorUserId">The authenticated user making the change.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The stored settings.</returns>
+    /// <exception cref="AgentPlatform.AgentCatalog.Domain.Exceptions.AgentCatalogValidationException">The value is out of range.</exception>
+    Task<AgentToolCallSettings> SetMaxDelegationDepthAsync(Guid tenantId, int maxDelegationDepth, Guid actorUserId, CancellationToken cancellationToken);
+}

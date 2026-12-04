@@ -33,6 +33,7 @@ function client(getToolCallSettings: IAgentCatalogClient['getToolCallSettings'])
     listAgents: vi.fn().mockResolvedValue([{ agentId: A, projectId: null, name: 'Triage', description: null, latestPublishedVersionNumber: 1 }]),
     getAgent: vi.fn().mockResolvedValue({ agent: { agentId: A, projectId: null, name: 'Triage', description: null, latestPublishedVersionNumber: 1 }, versions: [version] }),
     getToolCallSettings,
+    getVersionDelegates: vi.fn().mockResolvedValue([]),
   };
 }
 

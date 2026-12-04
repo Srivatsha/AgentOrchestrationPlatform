@@ -433,18 +433,18 @@ public sealed class CapabilityActionRuntime
 
     /// <summary>Builds a refused result: nothing reached an engine and the model may correct the call.</summary>
     private static ToolInvocationResult Refused(ToolInvocationRequest request, string code, string message) =>
-        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, message }), ToolInvocationErrorKind.Refused);
+        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, message }), ToolInvocationErrorKind.Refused, code);
 
     /// <summary>Builds a project link refusal: the step FAILS with the plain message, the model is not told, nothing is retried.</summary>
     private static ToolInvocationResult LinkRefused(ToolInvocationRequest request, string code, string message) =>
-        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category = "LinkRefused", message }), ToolInvocationErrorKind.LinkRefused);
+        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category = "LinkRefused", message }), ToolInvocationErrorKind.LinkRefused, code);
 
     /// <summary>Builds a capability step failure (a platform-side problem the model cannot fix): same kind as a link refusal, so the step fails Validation with the plain message.</summary>
     private static ToolInvocationResult StepFailure(ToolInvocationRequest request, string code, string message) => LinkRefused(request, code, message);
 
     /// <summary>Builds a failed (attempted) result.</summary>
     private static ToolInvocationResult Failed(ToolInvocationRequest request, string code, string category, string message, ToolInvocationErrorKind kind) =>
-        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category, message }), kind);
+        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category, message }), kind, code);
 }
 
 /// <summary>What a tool binding needs to serve capability actions for one agent step.</summary>

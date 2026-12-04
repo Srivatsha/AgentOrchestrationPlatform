@@ -40,7 +40,7 @@ describe('Agents tab', () => {
     expect(screen.getByText('Loading agents…')).toBeInTheDocument();
     resolve({ items: [AGENT_SUMMARY], totalCount: 1 });
     const table = await screen.findByRole('table', { name: 'Agents' });
-    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Name', 'Project', 'Owner', 'Latest version', 'Status', 'Where used']);
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Name', 'Kind', 'Calls', 'Project', 'Owner', 'Latest version', 'Status', 'Where used']);
     const row = within(table).getByRole('row', { name: /Triage agent/ });
     expect(within(row).getByText('Support')).toBeInTheDocument();
     expect(within(row).getByText('Alex Owner')).toBeInTheDocument();

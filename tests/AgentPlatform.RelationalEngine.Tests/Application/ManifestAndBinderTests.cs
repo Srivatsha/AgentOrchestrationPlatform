@@ -161,7 +161,7 @@ public sealed class ManifestAndBinderTests
     [InlineData("{\"columns\":[\"x]; DROP TABLE t--\"]}")]
     [InlineData("{\"columns\":[\"*\"]}")]
     [InlineData("{\"columns\":[\"name FROM sys.objects--\"]}")]
-    [InlineData("{\"columns\":[\"poNumber\"]}")]
+    [InlineData("{\"columns\":[\"poNumberX\"]}")]
     [InlineData("{\"filters\":[{\"column\":\"Secret\",\"op\":\"eq\",\"value\":\"x\"}]}")]
     [InlineData("{\"orderBy\":[{\"column\":\"1; DROP\"}]}")]
     public void ModelCannotInjectIdentifiers(string arguments) =>

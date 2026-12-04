@@ -49,4 +49,8 @@ public enum ToolInvocationErrorKind
 /// <param name="ErrorKind">
 /// The failure classification when <paramref name="Succeeded"/> is <c>false</c>; otherwise <see cref="ToolInvocationErrorKind.None"/>.
 /// </param>
-public sealed record ToolInvocationResult(string ToolCallId, bool Succeeded, string ResultJson, ToolInvocationErrorKind ErrorKind);
+/// <param name="ErrorCode">
+/// Optional typed signal: the stable machine code of the failure (for example LOGIN_REFUSED), set by the binding that produced the result so a caller (the delegated-call adapter) can tell the real cause
+/// without parsing <paramref name="ResultJson"/>. Never a message, name or secret. Null when the binding sets none.
+/// </param>
+public sealed record ToolInvocationResult(string ToolCallId, bool Succeeded, string ResultJson, ToolInvocationErrorKind ErrorKind, string? ErrorCode = null);

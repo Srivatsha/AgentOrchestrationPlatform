@@ -24,6 +24,9 @@
 // build-project-connections D4: the first thing the definition runtime does is the project link gate; a link refusal comes back as ToolInvocationErrorKind.LinkRefused (the Harness stops the agent loop
 // without telling the model, like a platform fault, but the node then fails Validation: never retried). The pin's OperationKey rides in the run lease. This binding runs inside the node-execution activity;
 // no orchestration step changes.
+// build-agents-as-tools: the binding for a version is pinned tools + declared capabilities + DELEGATE AGENTS. A delegate entry is an Agent Card turned into a tool whose name is generated from the card (never model-supplied);
+//   a call to it goes to DelegatedCallRunner (depth, cycle, kind adapter, shared allowance and input gates, then the transport adapter chosen by the callee's Kind). It is the same allow-list and the same dispatcher as a tool: a name
+//   not offered is refused by the Harness before this binding is reached.
 // The result handed back to the model is structured JSON data and never contains session handles,
 // credential material, resolved headers or a full URL.
 
@@ -57,6 +60,7 @@ public sealed class PinnedToolBinding : IToolBinding
     private readonly DefinitionRunContext? _definition;
     private readonly DocumentRunContext? _documents;
     private readonly CapabilityRunContext? _capabilities;
+    private readonly DelegationRunContext? _delegation;
 
     /// <summary>Code: this binding was built without the document runtime.</summary>
     public const string DocumentRuntimeUnavailableCode = "DOCUMENT_RUNTIME_UNAVAILABLE";
@@ -70,6 +74,7 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <param name="definition">The definition path (build-connector-framework): the runtime for definition-backed tools and the read_artifact tool of this node visit. Null means definition tools are refused with DEFINITION_RUNTIME_UNAVAILABLE.</param>
     /// <param name="documents">The document path (build-pdf-document-reading): the runtime for Documents/read_document tools and the run's tenant. Null means such tools are refused with DOCUMENT_RUNTIME_UNAVAILABLE.</param>
     /// <param name="capabilities">build-capabilities-17b: this step's capability plan and runtime; null offers no capability action.</param>
+    /// <param name="delegation">build-agents-as-tools: the delegate agents this agent may call and the tree's shared scope; null offers no agent tool.</param>
     public PinnedToolBinding(
         IReadOnlyList<PinnedTool> tools,
         string nodeId,
@@ -78,8 +83,10 @@ public sealed class PinnedToolBinding : IToolBinding
         ILogger logger,
         DefinitionRunContext? definition = null,
         DocumentRunContext? documents = null,
-        CapabilityRunContext? capabilities = null)
+        CapabilityRunContext? capabilities = null,
+        DelegationRunContext? delegation = null)
     {
+        _delegation = delegation;
         _capabilities = capabilities;
         _documents = documents;
         _tools = tools.ToDictionary(t => t.Name, StringComparer.Ordinal);
@@ -93,11 +100,13 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <inheritdoc/>
     public IReadOnlyCollection<string> AllowedToolNames =>
         (_definition?.ReadArtifact is null ? _tools.Keys : _tools.Keys.Append(ReadArtifactTool.ToolName))
-            .Concat(_capabilities?.Plan.Actions.Select(a => a.Name) ?? Enumerable.Empty<string>()).ToArray();
+            .Concat(_capabilities?.Plan.Actions.Select(a => a.Name) ?? Enumerable.Empty<string>())
+            .Concat(_delegation?.Cards.Keys ?? Enumerable.Empty<string>()).ToArray();
 
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
+    /// 0a. (build-agents-as-tools) A name that is the generated tool name of a delegate agent goes to DelegatedCallRunner (gates, record, audit, transport); nothing below runs.
     /// 0. A name in this step's capability plan is served by CapabilityActionRuntime (link gate, engine rules, audit), and nothing below runs.
     /// 1. Look the name up in the pinned set only (defence in depth: the Harness already checked it).
     /// 1b. Refuse a Planned operation (OPERATION_NOT_AVAILABLE) before anything else runs; nothing is executed.
@@ -114,6 +123,12 @@ public sealed class PinnedToolBinding : IToolBinding
             // The built-in tool (C42, C43): offered only when the agent pins a definition-backed tool; same tenant, project and run only.
             var read = await readArtifact.ReadAsync(_definition.TenantId, request.RunId, request.ArgumentsJson, ct).ConfigureAwait(false);
             return new ToolInvocationResult(request.ToolCallId, read.Succeeded, read.Json, read.Succeeded ? ToolInvocationErrorKind.None : ToolInvocationErrorKind.Refused);
+        }
+
+        if (_delegation is not null && _delegation.Cards.TryGetValue(request.ToolName, out var delegateCard))
+        {
+            // build-agents-as-tools: a delegate agent. The name is looked up in the cards generated for THIS version only; the model cannot reach any other agent.
+            return await DelegatedCallRunner.InvokeAsync(_delegation, delegateCard, request, _logger, ct).ConfigureAwait(false);
         }
 
         if (_capabilities?.Plan.Find(request.ToolName) is { } capabilityAction)
@@ -361,7 +376,7 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <param name="message">A model-safe explanation.</param>
     /// <returns>A failed, Refused result with a structured JSON body.</returns>
     private static ToolInvocationResult Refused(ToolInvocationRequest request, string code, string message) =>
-        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, message }), ToolInvocationErrorKind.Refused);
+        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, message }), ToolInvocationErrorKind.Refused, code);
 
     /// <summary>Builds the result of a project link refusal (PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED, LINK_LOGIN_INVALID): nothing was sent and no lease was requested.</summary>
     /// <param name="request">The call.</param>
@@ -369,7 +384,7 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <param name="message">The plain message shown as the step error.</param>
     /// <returns>A failed result of kind LinkRefused: the Harness records the call and stops the agent loop (the model never sees it), and the node fails Validation (never retried).</returns>
     private static ToolInvocationResult LinkRefused(ToolInvocationRequest request, string code, string message) =>
-        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category = "LinkRefused", message }), ToolInvocationErrorKind.LinkRefused);
+        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category = "LinkRefused", message }), ToolInvocationErrorKind.LinkRefused, code);
 
     /// <summary>Builds a failed (dispatched or attempted) result with a structured body.</summary>
     /// <param name="request">The call.</param>
@@ -379,7 +394,7 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <param name="kind">The Harness-side error kind.</param>
     /// <returns>A failed result.</returns>
     private static ToolInvocationResult Failed(ToolInvocationRequest request, string code, string category, string message, ToolInvocationErrorKind kind = ToolInvocationErrorKind.TargetRejected) =>
-        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category, message }), kind);
+        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category, message }), kind, code);
 
     /// <summary>Maps the Toolkit's error category onto the Harness's error kind.</summary>
     /// <param name="category">The Toolkit category.</param>

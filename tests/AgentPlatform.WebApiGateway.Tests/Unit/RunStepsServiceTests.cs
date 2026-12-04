@@ -446,6 +446,85 @@ public sealed class RunStepsServiceTests
         Assert.Equal("I looked it up", item.ResultLine);
     }
 
+    /// <summary>build-agents-as-tools revision 2: a delegated call's refusal code (written as {"error":"CODE"}) reaches the Tool calls list and the Issues list unchanged, and both name the called agent (calleeName)
+    /// instead of the generated tool name, which stays only in ToolName (the raw JSON); an ordinary tool has no CalleeName.</summary>
+    [Fact]
+    public async Task DelegateCall_CarriesItsCodeUnchanged_AndTheCalleeDisplayName()
+    {
+        var failed = "{\"error\":\"CALLEE_LOGIN_REFUSED\",\"state\":\"failed\",\"message\":\"The called agent could not sign in to its data source, so it gave no answer.\"}";
+        var output = JsonSerializer.Serialize(new
+        {
+            agentId = "a-1", agentVersionId = "av-1", agentName = "Lead", versionNumber = 1, turnText = "t", iterationsUsed = 2, toolCallCount = 2, refusedToolCalls = 0,
+            toolCalls = new object[]
+            {
+                new { iteration = 1, toolName = "agent_PO_matcher_32fda176", arguments = "{}", outcome = "failed", result = failed, calleeName = "PO matcher" },
+                new { iteration = 2, toolName = "search", arguments = "{}", outcome = "succeeded", result = "{}" },
+            },
+        });
+        var (service, _, _) = Build(History(Scheduled("agent1", 1, Base + "00Z", nodeType: "agent.invoke"), Done(1, Base + "09Z", 0, output: output)));
+
+        var page = await Page(service, Q());
+        var calls = page.Items.Single().Agent!.ToolCalls;
+
+        var delegated = calls.Single(c => c.ToolName == "agent_PO_matcher_32fda176");
+        Assert.Equal("PO matcher", delegated.CalleeName);
+        Assert.Equal("CALLEE_LOGIN_REFUSED", delegated.ErrorCode);
+        Assert.Null(calls.Single(c => c.ToolName == "search").CalleeName);
+        var issue = page.Issues.Single(i => i.Code == "CALLEE_LOGIN_REFUSED");
+        Assert.Contains("PO matcher", issue.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("agent_PO_matcher_32fda176", issue.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>build-agents-as-tools 17.1b-2: the agentTree the Runner records reaches the typed agent part whole (50 calls, every field) even when the output text is cut at 16,000 characters; a step without delegates has none.</summary>
+    [Fact]
+    public async Task AgentTree_ReachesTheAgentPart_EvenWhenTheOutputTextIsCut()
+    {
+        var root = Guid.NewGuid();
+        var calls = Enumerable.Range(0, 50).Select(i => new
+        {
+            callId = Guid.NewGuid(), parentCallId = root, agentName = "Helper " + i, versionNumber = 2, kind = "Reasoning", depth = 1,
+            state = i == 3 ? "refused" : "completed", refusalCode = i == 3 ? "DELEGATE_UNVERIFIED" : null, inputTokens = 100 + i, outputTokens = 20, costUsd = 0.0012m, durationMs = 350,
+        }).ToArray();
+        var node = System.Text.Json.Nodes.JsonNode.Parse(AgentOutput("done", ("search", "succeeded", "{}", new string('x', 1900))))!.AsObject();
+        node["pad"] = new string('p', 20_000);
+        node["agentTree"] = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(new { calls, truncated = true }));
+        var (service, _, _) = Build(History(Scheduled("agent1", 1, Base + "00Z", nodeType: "agent.invoke"), Done(1, Base + "09Z", 0, output: node.ToJsonString())));
+
+        var item = (await Page(service, Q())).Items.Single();
+
+        Assert.True(item.OutputTruncated);
+        var tree = item.Agent!.AgentTree!;
+        Assert.Equal(50, tree.Calls.Count);
+        Assert.True(tree.Truncated);
+        Assert.Equal(("Helper 3", "refused", "DELEGATE_UNVERIFIED", "Reasoning", 1, root), (tree.Calls[3].AgentName, tree.Calls[3].State, tree.Calls[3].RefusalCode, tree.Calls[3].Kind, tree.Calls[3].Depth, tree.Calls[3].ParentCallId));
+        Assert.Equal((103L, 20L, 0.0012m, 350L), (tree.Calls[3].InputTokens, tree.Calls[3].OutputTokens, tree.Calls[3].CostUsd, tree.Calls[3].DurationMs));
+        Assert.Equal(calls.Select(c => c.callId), tree.Calls.Select(c => c.CallId));
+
+        var (plain, _, _) = Build(History(Scheduled("agent1", 1, Base + "00Z", nodeType: "agent.invoke"), Done(1, Base + "09Z", 0, output: AgentOutput("x"))));
+        Assert.Null((await Page(plain, Q())).Items.Single().Agent!.AgentTree);
+    }
+
+    /// <summary>A recorded tree of 51 calls (the Runner's own flag false) is cut to 50 and reported as truncated; a state outside the allow-list becomes "unknown".</summary>
+    [Fact]
+    public async Task AgentTree_MoreThanFiftyCalls_IsClampedAndTruncated_AndAnUnknownStateIsUnknown()
+    {
+        var calls = Enumerable.Range(0, 51).Select(i => new
+        {
+            callId = Guid.NewGuid(), parentCallId = (Guid?)null, agentName = "Helper " + i, versionNumber = 1, kind = "Reasoning", depth = 1,
+            state = i == 0 ? "weird state" : "completed", refusalCode = (string?)null, inputTokens = 1, outputTokens = 1, costUsd = 0m, durationMs = 1,
+        }).ToArray();
+        var node = System.Text.Json.Nodes.JsonNode.Parse(AgentOutput("done"))!.AsObject();
+        node["agentTree"] = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(new { calls, truncated = false }));
+        var (service, _, _) = Build(History(Scheduled("agent1", 1, Base + "00Z", nodeType: "agent.invoke"), Done(1, Base + "09Z", 0, output: node.ToJsonString())));
+
+        var tree = (await Page(service, Q())).Items.Single().Agent!.AgentTree!;
+
+        Assert.Equal(50, tree.Calls.Count);
+        Assert.True(tree.Truncated);
+        Assert.Equal("unknown", tree.Calls[0].State);
+        Assert.Equal("completed", tree.Calls[1].State);
+    }
+
     /// <summary>The tool call payload route returns a call's full text by recorded index and returns null for an unknown index, part or step.</summary>
     [Fact]
     public async Task ToolCallPayload_ByIndex_AndUnknownCasesAreNull()

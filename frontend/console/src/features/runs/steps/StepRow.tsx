@@ -8,6 +8,7 @@
  * expands to its arguments and result). `children` (nested steps) render as the same row one indent deeper, although the server always
  * sends none today. Only recorded fields are shown: nothing is drawn for metrics that are not recorded (per-call duration, refusal
  * reason, model versus tool time). Expansion is held by the parent as a set of keys so it survives the live refreshes.
+ * Updated 2026-12-03 (build-agents-as-tools 17.1b-2): an agent step that called other agents also shows the Called agents tree (AgentCallTree) under its tool calls.
  */
 import { Fragment, useState, type ReactNode } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -15,6 +16,7 @@ import { Button } from '@/shared/ui';
 import { IconChevronDown, IconChevronRight } from '@/shared/ui/icons';
 import { formatDuration } from '@/features/studio/domain/runs/runView';
 import type { RunIssueDto, RunStepItemDto, RunToolCallDto } from '@/shared/api/IRunStepsClient';
+import { AgentCallTree } from './AgentCallTree';
 import { PayloadView } from './PayloadView';
 import { RouterDecisionBox } from './RouterDecisionBox';
 import { StepChip } from './StepChip';
@@ -275,6 +277,7 @@ function AgentBlock({ item, runId, expanded, onToggle }: StepRowProps) {
       </dl>
       )}
       <ToolCallList calls={agent.toolCalls} stepItem={item} runId={runId} expanded={expanded} onToggle={onToggle} depth={0} />
+      {agent.agentTree && <AgentCallTree calls={agent.agentTree.calls} truncated={agent.agentTree.truncated} stepKey={stepKey(item)} expanded={expanded} onToggle={onToggle} />}
     </div>
   );
 }
@@ -321,7 +324,7 @@ function ToolCallList({ calls, stepItem, runId, expanded, onToggle, depth }: Too
               className="flex w-full flex-wrap items-center gap-2 px-2 py-1 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
               {open ? <IconChevronDown size={14} aria-hidden /> : <IconChevronRight size={14} aria-hidden />}
-              <span className="font-medium text-ink">{call.toolName}</span>
+              <span className="font-medium text-ink">{call.calleeName && call.calleeName.trim() !== '' ? call.calleeName : call.toolName}</span>
               <span className="text-xs text-ink-soft">iteration {call.iteration}</span>
               <StepChip label={call.outcome === 'succeeded' ? 'Succeeded' : call.outcome === 'refused' ? 'Refused' : 'Failed'} tone={CALL_TONE[call.outcome]} />
               {call.errorCode && <span className="font-mono text-xs text-ink-soft">{call.errorCode}</span>}

@@ -33,7 +33,7 @@ function Host({ initial, edges, onChange }: { initial: GraphNode; edges: [string
       onChange?.(next);
       return next;
     });
-  const agentCatalog: IAgentCatalogClient = { listAgents: vi.fn().mockResolvedValue([]), getAgent: vi.fn().mockResolvedValue(null), getToolCallSettings: vi.fn().mockRejectedValue(new Error('no')) };
+  const agentCatalog: IAgentCatalogClient = { listAgents: vi.fn().mockResolvedValue([]), getAgent: vi.fn().mockResolvedValue(null), getToolCallSettings: vi.fn().mockRejectedValue(new Error('no')), getVersionDelegates: vi.fn().mockResolvedValue([]) };
   return <NodePropertyEditor node={node} definition={definition} isStart={false} onPropertyChange={change} onDisplayNameChange={() => {}} onSetAsStart={() => {}} onDelete={() => {}} graph={graphWith(node, ...edges)} registry={registry} agentCatalog={agentCatalog} />;
 }
 

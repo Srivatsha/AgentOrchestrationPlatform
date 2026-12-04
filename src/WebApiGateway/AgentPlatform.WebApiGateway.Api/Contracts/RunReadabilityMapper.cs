@@ -59,7 +59,13 @@ internal static class RunReadabilityMapper
             ? null
             : new RunStepAgentHttpResponse(
                 i.Agent.AgentId, i.Agent.AgentVersionId, i.Agent.AgentName, i.Agent.VersionNumber, i.Agent.IterationsUsed,
-                i.Agent.ToolCallCount, i.Agent.RefusedToolCalls, i.Agent.ToolCalls.Select(ToHttp).ToList()),
+                i.Agent.ToolCallCount, i.Agent.RefusedToolCalls, i.Agent.ToolCalls.Select(ToHttp).ToList(),
+                i.Agent.AgentTree is null
+                    ? null
+                    : new RunStepAgentTreeHttpResponse(
+                        i.Agent.AgentTree.Calls.Select(t => new RunStepTreeCallHttpResponse(
+                            t.CallId, t.ParentCallId, t.AgentName, t.VersionNumber, t.Kind, t.Depth, t.State, t.RefusalCode, t.InputTokens, t.OutputTokens, t.CostUsd, t.DurationMs)).ToList(),
+                        i.Agent.AgentTree.Truncated)),
         i.Router is null
             ? null
             : new RunStepRouterHttpResponse(
@@ -70,5 +76,5 @@ internal static class RunReadabilityMapper
     /// <param name="c">The call.</param>
     private static RunStepToolCallHttpResponse ToHttp(RunStepToolCall c) => new(
         c.Index, c.Iteration, c.ToolName, c.Outcome, c.ErrorCode, c.Arguments, c.ArgumentsTruncated, c.ArgumentsWithheld,
-        c.Result, c.ResultTruncated, c.ResultWithheld, c.RecordedTruncated, c.Children.Select(ToHttp).ToList());
+        c.Result, c.ResultTruncated, c.ResultWithheld, c.RecordedTruncated, c.Children.Select(ToHttp).ToList(), c.CalleeName);
 }

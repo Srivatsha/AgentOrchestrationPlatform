@@ -57,6 +57,7 @@ public sealed record RunStepModelHttpResponse(int Calls, long PromptTokens, long
 /// <param name="ResultWithheld">True when cleaning failed.</param>
 /// <param name="RecordedTruncated">True when the Runner itself cut the recorded text at 2,000 characters.</param>
 /// <param name="Children">Nested calls of a sub-agent; always empty today.</param>
+/// <param name="CalleeName">For a call to a delegate agent, the called agent's display name; null for other tools.</param>
 public sealed record RunStepToolCallHttpResponse(
     int Index,
     int Iteration,
@@ -70,7 +71,8 @@ public sealed record RunStepToolCallHttpResponse(
     bool ResultTruncated,
     bool ResultWithheld,
     bool RecordedTruncated,
-    IReadOnlyList<RunStepToolCallHttpResponse> Children);
+    IReadOnlyList<RunStepToolCallHttpResponse> Children,
+    string? CalleeName = null);
 
 /// <summary>The agent part of an agent step.</summary>
 /// <param name="AgentId">Agent id.</param>
@@ -81,6 +83,7 @@ public sealed record RunStepToolCallHttpResponse(
 /// <param name="ToolCallCount">Tool calls made.</param>
 /// <param name="RefusedToolCalls">Refused calls.</param>
 /// <param name="ToolCalls">Recorded calls, newest first.</param>
+/// <param name="AgentTree">The delegated calls of the step (build-agents-as-tools); null when the agent has no delegates.</param>
 public sealed record RunStepAgentHttpResponse(
     string? AgentId,
     string? AgentVersionId,
@@ -89,7 +92,29 @@ public sealed record RunStepAgentHttpResponse(
     int IterationsUsed,
     int ToolCallCount,
     int RefusedToolCalls,
-    IReadOnlyList<RunStepToolCallHttpResponse> ToolCalls);
+    IReadOnlyList<RunStepToolCallHttpResponse> ToolCalls,
+    RunStepAgentTreeHttpResponse? AgentTree = null);
+
+/// <summary>One delegated call in an agent step's tree.</summary>
+/// <param name="CallId">The call.</param>
+/// <param name="ParentCallId">The calling call.</param>
+/// <param name="AgentName">The callee's name.</param>
+/// <param name="VersionNumber">The callee's version number.</param>
+/// <param name="Kind">The callee's kind code.</param>
+/// <param name="Depth">Levels below the step's agent.</param>
+/// <param name="State">completed, failed or refused.</param>
+/// <param name="RefusalCode">The refusal or failure code, or null.</param>
+/// <param name="InputTokens">The callee's own prompt tokens.</param>
+/// <param name="OutputTokens">The callee's own completion tokens.</param>
+/// <param name="CostUsd">The callee's own cost.</param>
+/// <param name="DurationMs">How long the call took.</param>
+public sealed record RunStepTreeCallHttpResponse(
+    Guid CallId, Guid? ParentCallId, string? AgentName, int VersionNumber, string Kind, int Depth, string State, string? RefusalCode, long InputTokens, long OutputTokens, decimal CostUsd, long DurationMs);
+
+/// <summary>The delegated calls of an agent step.</summary>
+/// <param name="Calls">The calls in the order they finished (at most 50).</param>
+/// <param name="Truncated">True when the Runner dropped calls past its cap.</param>
+public sealed record RunStepAgentTreeHttpResponse(IReadOnlyList<RunStepTreeCallHttpResponse> Calls, bool Truncated);
 
 /// <summary>One drawn line of a Router step.</summary>
 /// <param name="Name">The line name.</param>

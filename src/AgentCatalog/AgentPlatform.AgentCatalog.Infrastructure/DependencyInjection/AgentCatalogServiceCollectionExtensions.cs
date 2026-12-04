@@ -52,7 +52,16 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddScoped<IAgentCatalogStore>(_ => new SqlAgentCatalogStore(connectionString));
         services.AddScoped<IToolCatalogStore>(_ => new SqlToolCatalogStore(connectionString));
         services.AddScoped<ITenantAgentSettingsStore>(_ => new SqlTenantAgentSettingsStore(connectionString));
-        services.AddScoped<ITenantAgentSettingsService, TenantAgentSettingsService>();
+        services.AddScoped<TenantAgentSettingsService>();
+        services.AddScoped<ITenantAgentSettingsService>(sp => sp.GetRequiredService<TenantAgentSettingsService>());
+        services.AddScoped<ITenantDelegationSettingsService>(sp => sp.GetRequiredService<TenantAgentSettingsService>());
+
+        // build-agents-as-tools (migration 0086): agent kinds (data), the delegate pin graph reader, the pin rules, the picker and Agent Card reads, and the draft pin writer.
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Delegation.IAgentKindReader>(_ => new SqlAgentKindReader(connectionString));
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Delegation.IDelegationGraphReader>(_ => new SqlDelegationGraphReader(connectionString));
+        services.AddScoped<IDelegationValidator, DelegationValidator>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Delegation.IAgentDelegateCatalog, AgentDelegateCatalog>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Delegation.IAgentDelegateWriter, AgentDelegateWriter>();
 
         // build-simple-approvals: the tenant setting "Require a second person" (tenancy.TenantApprovalSettings), the one approval policy over it and the per-request self-approval note the host
         // reads to mark an audit record "self-approved". TryAdd, so a host that also registers the Workflow Registry shares one note per request.

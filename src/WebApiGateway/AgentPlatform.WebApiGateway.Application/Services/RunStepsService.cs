@@ -389,8 +389,43 @@ public sealed class RunStepsService : IRunStepsService
                     resultTruncated,
                     resultWithheld,
                     RawToolCall.WasCutByRunner(c.Arguments) || RawToolCall.WasCutByRunner(c.Result),
-                    Array.Empty<RunStepToolCall>());
-            }).ToList());
+                    Array.Empty<RunStepToolCall>(),
+                    clean(c.CalleeName));
+            }).ToList(),
+            ToTree(a.Tree, clean));
+
+    /// <summary>Builds the delegation tree of an agent step from its recorded output (build-agents-as-tools).</summary>
+    /// <param name="tree">The raw tree, or null when the agent has no delegates.</param>
+    /// <param name="clean">The cleaning chain.</param>
+    /// <returns>The cleaned tree, or null.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. No recorded tree is no tree (a step without delegates carries none).
+    /// 2. The callee name goes through the cleaning chain (null when withheld). Kind and refusal code are NOT checked against a vocabulary: each is kept only if the chain leaves it unchanged (so no secret or redacted text passes), otherwise dropped (fail closed).
+    /// 3. State IS checked against an allow-list (completed, failed, refused); anything else, or null, becomes "unknown".
+    /// 4. Numbers and ids are copied as typed values.
+    /// </remarks>
+    private static RunStepAgentTree? ToTree(RawAgentTree? tree, Func<string?, string?> clean)
+    {
+        if (tree is null)
+        {
+            return null;
+        }
+
+        string? Safe(string? value) => value is not null && clean(value) == value ? value : null;
+        return new RunStepAgentTree(
+            tree.Calls.Select(t => new RunStepTreeCall(
+                t.CallId, t.ParentCallId, clean(t.AgentName), t.VersionNumber, Safe(t.Kind) ?? string.Empty, t.Depth, StateOf(t.State), Safe(t.RefusalCode), t.InputTokens, t.OutputTokens, t.CostUsd, t.DurationMs)).ToList(),
+            tree.Truncated);
+    }
+
+    /// <summary>The states a recorded tree call may show.</summary>
+    private static readonly HashSet<string> TreeStates = new(StringComparer.Ordinal) { "completed", "failed", "refused" };
+
+    /// <summary>Allow-list check of a recorded tree call state.</summary>
+    /// <param name="state">The recorded state, or null.</param>
+    /// <returns>The state when it is one of completed, failed, refused; otherwise "unknown".</returns>
+    private static string StateOf(string? state) => state is not null && TreeStates.Contains(state) ? state : "unknown";
 
     /// <summary>Reads a code from a result and drops it if the cleaning chain would change it.</summary>
     private static string? ReadCode(string? result, Func<string?, string?> clean)

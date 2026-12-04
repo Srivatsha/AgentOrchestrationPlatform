@@ -123,8 +123,14 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
     /// <summary>An agent was renamed or its description edited.</summary>
     public const string AgentUpdated = "catalog.agent.updated";
 
-    /// <summary>The tenant agent settings were changed.</summary>
+    /// <summary>The tenant agent settings were changed (the tool-call maximums, or the delegation depth limit).</summary>
     public const string AgentSettingsUpdated = "catalog.agent.settings-updated";
+
+    /// <summary>A published agent version was pinned as a delegate of a draft agent version (build-agents-as-tools; granted or refused with the rule's code).</summary>
+    public const string AgentDelegateAdded = "catalog.agent.delegate-added";
+
+    /// <summary>A delegate pin was removed from a draft agent version (build-agents-as-tools).</summary>
+    public const string AgentDelegateRemoved = "catalog.agent.delegate-removed";
 
     /// <summary>The tenant setting "Require a second person" was changed (build-simple-approvals; the attribute is the new value, a flag).</summary>
     public const string ApprovalSettingsUpdated = "identity.approval-settings.updated";
@@ -243,7 +249,10 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
         Def(QueueItemsExported, "queues", Id("queueId"), AuditAttributeSpec.Integer("returned", loggable: true), AuditAttributeSpec.Integer("columns", loggable: true), Flag("truncated"), Flag("hasBatchFilter"), Code("filterStatus", 20), Code("filterCategory", 20)),
         Def(AgentCreated, "catalog", Id("agentId")),
         // build-capabilities-17a: a save that declares capabilities records how many and whether any needs a second person to publish (a count and a flag only: never connection ids, operation keys or asset names).
-        Def(AgentDraftSaved, "catalog", Id("agentId"), AuditAttributeSpec.Integer("capabilityCount", loggable: true), Flag("capabilitiesNeedChecker")),
+        // build-agents-as-tools: "delegateCount" is how many called agents a save pins (null pins keep the draft's, so only a save that sends a list sets it); ids of callees are never recorded here.
+        Def(AgentDraftSaved, "catalog", Id("agentId"), AuditAttributeSpec.Integer("capabilityCount", loggable: true), Flag("capabilitiesNeedChecker"), AuditAttributeSpec.Integer("delegateCount", loggable: true)),
+        Def(AgentDelegateAdded, "catalog", Id("agentVersionId"), Id("delegateVersionId")),
+        Def(AgentDelegateRemoved, "catalog", Id("agentVersionId"), Id("delegateVersionId")),
         // build-simple-approvals: "selfApproved" is a flag, present (true) only on an approval or publish the maker gave to their own item because the tenant does not require a second person.
         Def(AgentPublished, "catalog", Id("agentVersionId"), Flag("selfApproved")),
         Def(ApprovalSettingsUpdated, "identity", Flag("requireSecondPerson")),

@@ -32,8 +32,9 @@ internal static class PromotionReadiness
     /// Steps:
     /// 0. Build the allowed credential scopes: the platform list (registry.AllowedCredentialScopes) plus the workflow's tenant's own registered scopes (security.TenantCredentialScopes).
     /// 1. Resolve the agent versions the graph pins (same tenant only), and the connector operation availability of each toolkit.http node.
+    /// 1b. Follow the delegate pins of the pinned agent versions (published, same tenant, at most 3 levels) and read the Active credential pair of each capability connection of every version reached.
     /// 2. Validate the graph, including the pins and every derived credential scope against the allowed list.
-    /// 3. Derive the scopes with the same pins, so the panel and the declared scopes agree.
+    /// 3. Derive the scopes with the same pins and pairs, so the panel and the declared scopes agree.
     /// </remarks>
     /// <param name="workflowId">The workflow being checked, so its project can decide which project tools a tool.run node may pin (null: treated as a workflow with no project).</param>
     public static async Task<PromotionCheck> CheckAsync(WorkflowRegistryDbContext db, WorkflowGraphDocument graph, Guid tenantId, IAgentPinResolver pinResolver, Guid? workflowId = null)
@@ -56,6 +57,10 @@ internal static class PromotionReadiness
 
         var pins = await ResolveAgentPinsAsync(graph, tenantId, pinResolver).ConfigureAwait(false);
 
+        // Agents as tools: follow the pinned delegate versions (at most 3 levels below the step) and read the Active credential pair of every capability connection on the way.
+        pins = await ResolveDelegateClosureAsync(pins, tenantId, pinResolver).ConfigureAwait(false);
+        var capabilityPairs = await ResolveCapabilityPairsAsync(db, pins, tenantId).ConfigureAwait(false);
+
         // Read-only operations-catalog lookup for each toolkit.http node; an unreadable catalog throws, so promotion fails closed.
         var toolkitNodes = await pinResolver.ResolveToolkitNodesAsync(graph, CancellationToken.None).ConfigureAwait(false);
 
@@ -70,8 +75,8 @@ internal static class PromotionReadiness
         // build-queue-dispatch (QD-A10): the queues the graph's queue steps name that exist in the workflow's OWN tenant and project (parameterised read; the registry context does not map the queues schema).
         var queuesOfProject = await ResolveProjectQueuesAsync(db, graph, tenantId, workflowId).ConfigureAwait(false);
 
-        var issues = PromotionGraphValidator.Validate(graph, allowed.Select(s => (s.TargetType, s.ScopeName)).ToList(), pins, toolkitNodes, toolRunPins, workflowProjectId, mailboxPairs, queuesOfProject);
-        var scopes = CredentialScopeDeriver.Derive(graph, pins, toolRunPins, mailboxPairs)
+        var issues = PromotionGraphValidator.Validate(graph, allowed.Select(s => (s.TargetType, s.ScopeName)).ToList(), pins, toolkitNodes, toolRunPins, workflowProjectId, mailboxPairs, queuesOfProject, capabilityPairs);
+        var scopes = CredentialScopeDeriver.Derive(graph, pins, toolRunPins, mailboxPairs, capabilityPairs)
             .OrderBy(s => s.TargetType, StringComparer.Ordinal)
             .ThenBy(s => s.ScopeName, StringComparer.Ordinal)
             .Select(s => new CredentialScopeUse(s.TargetType, s.ScopeName))
@@ -126,6 +131,71 @@ internal static class PromotionReadiness
         return found;
     }
 
+    /// <summary>Resolves the agent versions reachable from the pinned ones through delegate pins, level by level, up to the hard maximum depth.</summary>
+    /// <param name="roots">The pins the graph's agent nodes resolved; null when there are none.</param>
+    /// <param name="tenantId">The workflow's tenant; a version of another tenant is simply absent.</param>
+    /// <param name="resolver">The Registry's port onto the Agent Catalog's read contracts.</param>
+    /// <returns>The roots plus every delegate version found (null when the roots were null).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Start from the roots (level 0); collect their delegate ids that are not yet resolved.
+    /// 2. Resolve those for the tenant (never widening beyond the pinned graph), add them, and repeat for the delegates of the delegates, for at most 3 levels below the roots.
+    /// 3. An unresolved id is skipped, and a repeat or cycle is resolved once, so the walk always ends.
+    /// </remarks>
+    private static async Task<IReadOnlyDictionary<Guid, ResolvedAgentPin>?> ResolveDelegateClosureAsync(IReadOnlyDictionary<Guid, ResolvedAgentPin>? roots, Guid tenantId, IAgentPinResolver resolver)
+    {
+        if (roots is null || roots.Count == 0)
+        {
+            return roots;
+        }
+
+        var all = new Dictionary<Guid, ResolvedAgentPin>(roots);
+        var attempted = new HashSet<Guid>(roots.Keys);
+        var level = roots.Values.ToList();
+        for (var depth = 1; depth <= AgentScopeCollector.HardMaxDepth; depth++)
+        {
+            var ids = AgentScopeCollector.DelegatesOf(level).Where(attempted.Add).ToList();
+            if (ids.Count == 0)
+            {
+                break;
+            }
+
+            var found = await resolver.ResolveAsync(tenantId, ids, CancellationToken.None).ConfigureAwait(false);
+            level = new List<ResolvedAgentPin>();
+            foreach (var pin in found.Values)
+            {
+                all[pin.AgentVersionId] = pin;
+                level.Add(pin);
+            }
+        }
+
+        return all;
+    }
+
+    /// <summary>Reads the Active credential pair of every connection the resolved agent versions' capabilities name, for the workflow's own tenant.</summary>
+    /// <param name="db">The Registry database context (its connection reads the platform database).</param>
+    /// <param name="pins">The resolved pinned graph (roots and delegates); null when none.</param>
+    /// <param name="tenantId">The workflow's tenant; a connection of another tenant is simply absent.</param>
+    /// <returns>The pairs keyed by connection id; null when no capability names a connection.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Collect the distinct connection ids of every capability declaration of the pins.
+    /// 2. Read each through the same parameterised query as a mailbox connection (non-archived, Active revision, pair present).
+    /// </remarks>
+    private static async Task<IReadOnlyDictionary<Guid, (string TargetType, string ScopeName)>?> ResolveCapabilityPairsAsync(WorkflowRegistryDbContext db, IReadOnlyDictionary<Guid, ResolvedAgentPin>? pins, Guid tenantId)
+    {
+        var ids = (pins?.Values ?? Enumerable.Empty<ResolvedAgentPin>())
+            .SelectMany(p => p.CapabilityConnectionIds ?? Array.Empty<Guid>())
+            .Distinct()
+            .ToList();
+        if (ids.Count == 0)
+        {
+            return null;
+        }
+
+        return await ReadConnectionPairsAsync(db, ids, tenantId).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// Reads the Active credential pair of each mailbox connection the graph's email.send nodes name (build-send-email-step), for the workflow's own tenant only.
     /// </summary>
@@ -147,14 +217,29 @@ internal static class PromotionReadiness
             return null;
         }
 
-        var pairs = new Dictionary<Guid, (string TargetType, string ScopeName)>();
         var ids = nodes
             .Select(n => n.Properties.TryGetValue("ConnectionId", out var text) && Guid.TryParse(text, out var id) ? id : (Guid?)null)
             .Where(id => id is not null)
             .Select(id => id!.Value)
             .Distinct()
             .ToList();
-        foreach (var connectionId in ids)
+        return await ReadConnectionPairsAsync(db, ids, tenantId).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads the Active credential pair of each of the given connections of one tenant.</summary>
+    /// <param name="db">The Registry database context.</param>
+    /// <param name="connectionIds">The connection ids to read.</param>
+    /// <param name="tenantId">The tenant; a connection of another tenant is simply absent.</param>
+    /// <returns>The pairs found, keyed by connection id.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. For each id, one parameterised read-only query: the non-archived connection of the tenant, its Active revision's credential pair (the registry context does not map the connectors schema, so raw SQL is used).
+    /// 2. The pair travels as one scalar column split on '|'.
+    /// </remarks>
+    private static async Task<Dictionary<Guid, (string TargetType, string ScopeName)>> ReadConnectionPairsAsync(WorkflowRegistryDbContext db, IReadOnlyCollection<Guid> connectionIds, Guid tenantId)
+    {
+        var pairs = new Dictionary<Guid, (string TargetType, string ScopeName)>();
+        foreach (var connectionId in connectionIds)
         {
             var rows = await db.Database
                 .SqlQuery<string>($@"SELECT r.CredentialTargetType + N'|' + r.CredentialScopeName AS [Value]

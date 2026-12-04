@@ -70,6 +70,14 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
         yield return new object[] { "GET", "/api/v1/agents", Everyone, NoneOnly };
         yield return new object[] { "GET", "/api/v1/agents/{AGENT}", Everyone, NoneOnly };
         yield return new object[] { "GET", "/api/v1/agents/versions/{RANDOM}", Everyone, NoneOnly };
+        // build-agents-as-tools 17.1b-2: the kinds reference data and the delegate reads are agents.view reads.
+        yield return new object[] { "GET", "/api/v1/agents/kinds", Everyone, NoneOnly };
+        yield return new object[] { "GET", "/api/v1/agents/callable", Everyone, NoneOnly };
+        yield return new object[] { "GET", "/api/v1/agents/versions/{RANDOM}/delegates", Everyone, NoneOnly };
+        // The pin writes need agents.manage (an unknown version answers 404, past authorization); the depth setting needs agents.manage AND a tenant administrator.
+        yield return new object[] { "PUT", "/api/v1/agents/versions/{RANDOM}/delegates/{RANDOM}", Managers, NotManagers };
+        yield return new object[] { "DELETE", "/api/v1/agents/versions/{RANDOM}/delegates/{RANDOM}", Managers, NotManagers };
+        yield return new object[] { "PUT", "/api/v1/agents/settings/delegation", AdminOnly, NotAdmin };
         yield return new object[] { "POST", "/api/v1/agents", Managers, NotManagers };
         yield return new object[] { "PUT", "/api/v1/agents/{AGENT}/draft", Managers, NotManagers };
         yield return new object[] { "POST", "/api/v1/agents/versions/{RANDOM}/publish", Publishers, NotPublishers };
@@ -127,6 +135,11 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
     /// <param name="path">The route path; an agents draft path gets an agent body, any other draft path a tool body.</param>
     private static object BodyFor(string method, string path)
     {
+        if (path.EndsWith("/agents/settings/delegation", StringComparison.Ordinal))
+        {
+            return new { maxDelegationDepth = 3 };
+        }
+
         if (path.EndsWith("/agents/settings", StringComparison.Ordinal))
         {
             return new { maxToolCallsPerResponse = 8, maxToolCallsPerNode = 32 };
@@ -194,6 +207,24 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
             Assert.NotEqual(HttpStatusCode.Unauthorized, status);
             Assert.NotEqual(HttpStatusCode.Forbidden, status);
         }
+    }
+
+    /// <summary>GET /api/v1/agents/kinds returns the reference kinds with their short labels, in display order, and nothing tenant-specific.</summary>
+    [Fact]
+    public async Task Kinds_ReturnsTheReferenceRowsWithShortLabels()
+    {
+        using var client = await _tenant.ClientAsync(_factory, "Viewer");
+        var response = await client.GetAsync("/api/v1/agents/kinds");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var kinds = (await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("kinds").EnumerateArray().ToList();
+        Assert.True(kinds.Count >= 3);
+        Assert.Equal("AI", kinds.Single(k => k.GetProperty("code").GetString() == "Reasoning").GetProperty("shortLabel").GetString());
+        Assert.All(kinds, k =>
+        {
+            Assert.True(k.TryGetProperty("label", out _) && k.TryGetProperty("isAvailable", out _) && k.TryGetProperty("sortOrder", out _));
+            Assert.False(string.IsNullOrWhiteSpace(k.GetProperty("shortLabel").GetString()));
+        });
     }
 
     /// <summary>Refused personas create no agent, no tool and no version.</summary>

@@ -285,7 +285,7 @@ public sealed class CapabilityActionPlanner
                 }
 
                 schema = SqlSchema(operation.Key, sqlNames, readTableSchema);
-                description += " Available names: " + string.Join("; ", listed.Select(o => o.Key + (string.IsNullOrWhiteSpace(o.Description) ? string.Empty : " - " + Truncate(o.Description, MaxListedDescriptionLength)) + ParameterText(o))) + ".";
+                description += " Available names: " + string.Join("; ", listed.Select(o => o.Key + (string.IsNullOrWhiteSpace(o.Description) ? string.Empty : " - " + Truncate(o.Description, MaxListedDescriptionLength)) + ParameterText(o) + ColumnText(o))) + ".";
                 break;
             }
 
@@ -392,6 +392,29 @@ public sealed class CapabilityActionPlanner
     }
 
     private const int MaxListedParameters = 20;
+
+    /// <summary>The most column names listed for one table in the model-facing description (more are shown as "...").</summary>
+    private const int MaxListedColumns = RelationalLimits.MaxColumnsInRefusal;
+
+    /// <summary>Lists a read-table operation's declared column names for the model (names only, never types, SQL text, connection, host or login).</summary>
+    /// <param name="operation">The manifest operation.</param>
+    /// <returns>Text such as " (columns: PoId, PoNumber, ...)", or empty when the operation is not a read-table or declares none.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Only read-table operations list columns.
+    /// 2. A name that is not a plain identifier is left out, so author text cannot add instructions.
+    /// 3. Take at most MaxListedColumns; add "..." when more were declared.
+    /// </remarks>
+    internal static string ColumnText(RelationalOperationSpec operation)
+    {
+        if (!string.Equals(operation.Kind, RelationalConstants.ReadTableKind, StringComparison.Ordinal) || operation.Columns is null || operation.Columns.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var list = ModelVisibleColumnNames.List(operation.Columns.Select(c => c.Name), MaxListedColumns);
+        return list.Length == 0 ? string.Empty : " (columns: " + list + ")";
+    }
     private static readonly System.Text.RegularExpressions.Regex PlainName = new("^[A-Za-z_][A-Za-z0-9_]{0,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     private static readonly System.Text.RegularExpressions.Regex PlainType = new("^[a-z][a-z-]{0,15}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 

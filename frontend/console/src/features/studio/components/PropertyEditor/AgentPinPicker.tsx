@@ -15,6 +15,7 @@ import type { AgentCatalogDetail, AgentCatalogSummary, IAgentCatalogClient } fro
 import { AGENT_ID_KEY, AGENT_VERSION_ID_KEY } from '../../domain/nodeTypes/agentInvokeNodeType';
 import type { GraphNode } from '../../domain/types';
 import { AgentToolCallCaps } from './AgentToolCallCaps';
+import { CanCallList } from './CanCallList';
 
 /** Props for the agent pin picker. */
 export interface AgentPinPickerProps {
@@ -211,6 +212,7 @@ export function AgentPinPicker({ node, agentCatalog, onPropertyChange }: AgentPi
         </div>
       )}
       {pinned && pinned.status === 'Published' && <AgentToolCallCaps version={pinned} agentCatalog={agentCatalog} />}
+      {pinned && pinned.status === 'Published' && <CanCallList agentCatalog={agentCatalog} versionId={pinned.agentVersionId} />}
       <p className="text-xs text-ink-muted">
         The agent can only call the tools on the pinned version&apos;s allow-list. There is no &quot;latest&quot;: publishing a newer version never changes this step.
       </p>

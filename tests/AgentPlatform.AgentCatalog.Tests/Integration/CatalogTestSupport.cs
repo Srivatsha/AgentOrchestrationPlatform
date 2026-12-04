@@ -413,11 +413,22 @@ internal static class CatalogTestSupport
         return new Actor(
             tenantId,
             userId,
-            new RecordingAgentWriter(new AgentCatalogWriter(agentStore, projects, guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance, CapabilitiesService(capabilityCatalog), approvals), recorder),
+            new RecordingAgentWriter(
+                new AgentCatalogWriter(
+                    agentStore, projects, guard, validation, limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance, CapabilitiesService(capabilityCatalog), approvals,
+                    DelegationValidatorFor(limits, capabilityCatalog), new SqlAgentKindReader(ConnectionString)),
+                recorder),
             toolWriter,
             new AgentCatalogReader(agentStore),
             toolReader);
     }
+
+    /// <summary>Builds the real delegate pin validator (build-agents-as-tools) over the real SQL graph reader and settings of the test database.</summary>
+    /// <param name="limits">The catalog limits (platform defaults for the settings service).</param>
+    /// <param name="capabilityCatalog">A test double at the capability-list seam, or null for the real reader.</param>
+    /// <returns>The validator.</returns>
+    public static DelegationValidator DelegationValidatorFor(AgentCatalogLimits? limits = null, ICapabilityCatalogReader? capabilityCatalog = null) =>
+        new(new SqlDelegationGraphReader(ConnectionString), capabilityCatalog ?? RealCapabilityCatalog, SettingsService(limits), NullLogger<DelegationValidator>.Instance);
 
     /// <summary>The real approval policy over the test database (a fresh self-approval note per call), for the services the tests build by hand.</summary>
     /// <returns>The policy.</returns>

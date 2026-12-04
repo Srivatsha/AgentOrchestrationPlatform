@@ -31,6 +31,8 @@ public sealed record UpdateAgentHttpRequest(string? Name, string? Description);
 /// <param name="OutputSchemaJson">Optional JSON Schema of the output envelope's result, as JSON text; null means a schema-less agent ({ text }). Passed through opaquely (ADR 0002).</param>
 /// <param name="ToolResultWindow">Optional: how many of the newest tool results a run keeps in full (0 to 50; 0 keeps all); null means the tenant default, then the platform default of 3.</param>
 /// <param name="Capabilities">Optional capabilities this version may use (build-capabilities-17a); replaces the draft's declarations; null or empty means none.</param>
+/// <param name="Kind">Optional kind from ref.AgentKinds (build-agents-as-tools; only an available kind, today Reasoning); null keeps the draft's kind.</param>
+/// <param name="DelegateVersionIds">Optional published agent versions this version may call (build-agents-as-tools); null KEEPS the draft's pins, a list (even empty) replaces them.</param>
 public sealed record SaveAgentDraftHttpRequest(
     string? SystemInstructions,
     string? ModelAlias,
@@ -42,7 +44,9 @@ public sealed record SaveAgentDraftHttpRequest(
     string? InputSchemaJson = null,
     string? OutputSchemaJson = null,
     int? ToolResultWindow = null,
-    IReadOnlyList<CapabilityDeclarationHttpDto>? Capabilities = null);
+    IReadOnlyList<CapabilityDeclarationHttpDto>? Capabilities = null,
+    string? Kind = null,
+    IReadOnlyList<Guid>? DelegateVersionIds = null);
 
 /// <summary>One declared capability in a draft save (build-capabilities-17a): names and ids only, never a value.</summary>
 /// <param name="CapabilityKey">A key from GET /api/v1/capability-types (browser, sql, calculate).</param>
@@ -60,6 +64,32 @@ public sealed record CapabilityDeclarationHttpDto(
 /// <param name="MaxToolCallsPerNode">The most tool calls any agent version may allow per node (1 to 1000, at least the per-response value).</param>
 /// <param name="ToolResultWindow">Optional tenant default for how many of the newest tool results a run keeps in full (0 to 50; 0 keeps all); null stores the platform default of 3.</param>
 public sealed record AgentSettingsHttpBody(int MaxToolCallsPerResponse, int MaxToolCallsPerNode, int? ToolResultWindow = null);
+
+/// <summary>Body of PUT /api/v1/agents/settings/delegation: the tenant's delegation depth limit (build-agents-as-tools).</summary>
+/// <param name="MaxDelegationDepth">How many levels of called agents may sit below the workflow step's agent: 1 to 3. 0 and 4 or more are refused with code DELEGATION_DEPTH_SETTING_INVALID.</param>
+public sealed record AgentDelegationSettingsHttpBody(int MaxDelegationDepth);
+
+/// <summary>One agent kind (a row of ref.AgentKinds) in GET /api/v1/agents/kinds.</summary>
+/// <param name="Code">The stable kind code (Reasoning, Deterministic, External); matches the "kind" field of versions, delegates and the callable list.</param>
+/// <param name="ShortLabel">The chip label (AI, Deterministic, External).</param>
+/// <param name="Label">The full name shown to people.</param>
+/// <param name="Description">What the kind is.</param>
+/// <param name="IsAvailable">True when agents of this kind may be built now.</param>
+/// <param name="SortOrder">Display order.</param>
+public sealed record AgentKindHttpItem(string Code, string ShortLabel, string Label, string Description, bool IsAvailable, int SortOrder);
+
+/// <summary>Response of GET /api/v1/agents/kinds: the kinds in display order (reference data, no tenant data).</summary>
+/// <param name="Kinds">The kinds.</param>
+public sealed record AgentKindsHttpResponse(IReadOnlyList<AgentKindHttpItem> Kinds);
+
+/// <summary>Response of GET /api/v1/agents/versions/{id}/delegates and the delegate pin routes (build-agents-as-tools): the pinned callees with their contract fields.</summary>
+/// <param name="AgentVersionId">The caller's version.</param>
+/// <param name="Delegates">One entry per pin: name, version, kind, description, input and output schemas, callable flag and the refusal when not callable.</param>
+public sealed record AgentDelegatesHttpResponse(Guid AgentVersionId, IReadOnlyList<AgentPlatform.AgentCatalog.Application.Delegation.AgentDelegateInfo> Delegates);
+
+/// <summary>Response of GET /api/v1/agents/callable (build-agents-as-tools): the picker.</summary>
+/// <param name="Agents">Published, schema-complete versions the agent may reach, callable ones first; a refused one carries its code and reason so the Console can grey it.</param>
+public sealed record CallableAgentsHttpResponse(IReadOnlyList<AgentPlatform.AgentCatalog.Application.Delegation.AgentDelegateInfo> Agents);
 
 /// <summary>Body of POST /api/v1/tools.</summary>
 /// <param name="ProjectId">Project the tool belongs to, or null for tenant-wide.</param>

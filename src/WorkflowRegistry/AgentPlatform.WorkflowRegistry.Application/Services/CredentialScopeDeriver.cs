@@ -32,6 +32,9 @@ public static class CredentialScopeDeriver
     /// <summary>Lists the distinct (target type, scope) pairs the graph's nodes check out at run time.</summary>
     /// <param name="graph">The graph about to be promoted.</param>
     /// <param name="agentPins">The resolved agent versions the graph's <c>agent.invoke</c> nodes pin, keyed by agent version id; null when the caller has none (such nodes then contribute nothing).</param>
+    /// <param name="toolRunPins">The tool versions the graph's tool.run nodes pin, keyed by tool version id.</param>
+    /// <param name="mailboxPairs">The Active credential pair of each mailbox connection the graph's email.send nodes name.</param>
+    /// <param name="capabilityPairs">The Active credential pair of each connection the pinned agents' capabilities (and their callees') name, keyed by connection id.</param>
     /// <returns>The pairs to declare; empty for a graph with no credentialed nodes.</returns>
     /// <remarks>
     /// Steps:
@@ -40,14 +43,17 @@ public static class CredentialScopeDeriver
     /// 1b. A tool.run node asks for the credential scope of its pinned tool version (nothing when it is not resolved or the tool needs no credential).
     /// 1c. An email.send node asks for the Active credential pair of the mailbox connection it names (mailboxPairs; nothing when the connection is not resolved or has no pair).
     /// 2. An agent.invoke node asks for the credential scope of every tool version its pinned agent
-    ///    version pins. The scope comes from the pinned tool version, never from the node or the
+    ///    version pins, the Active credential pair of every connection its declared capabilities name,
+    ///    and the same for every agent version reachable through delegate pins (AgentScopeCollector, 3 levels).
+    ///    The scope comes from the pinned versions and their connections, never from the node or the
     ///    model, so what the Credential Broker later authorizes is exactly what the approver saw.
     /// </remarks>
     public static IReadOnlyCollection<(string TargetType, string ScopeName)> Derive(
         WorkflowGraphDocument graph,
         IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins = null,
         IReadOnlyDictionary<Guid, ResolvedToolPin>? toolRunPins = null,
-        IReadOnlyDictionary<Guid, (string TargetType, string ScopeName)>? mailboxPairs = null)
+        IReadOnlyDictionary<Guid, (string TargetType, string ScopeName)>? mailboxPairs = null,
+        IReadOnlyDictionary<Guid, (string TargetType, string ScopeName)>? capabilityPairs = null)
     {
         var scopes = new HashSet<(string, string)>();
         foreach (var node in graph.Nodes)
@@ -65,12 +71,10 @@ public static class CredentialScopeDeriver
                     if (agentPins is not null
                         && node.Properties.TryGetValue("AgentVersionId", out var versionText)
                         && Guid.TryParse(versionText, out var versionId)
-                        && agentPins.TryGetValue(versionId, out var pin))
+                        && agentPins.ContainsKey(versionId))
                     {
-                        foreach (var tool in pin.Tools.Where(t => t.CredentialTargetType is not null && t.CredentialScopeName is not null))
-                        {
-                            scopes.Add((tool.CredentialTargetType!, tool.CredentialScopeName!));
-                        }
+                        // The pinned agent's tools and capabilities, and those of every agent version it may call (delegate pins, at most 3 levels below).
+                        scopes.UnionWith(AgentScopeCollector.Collect(versionId, agentPins, capabilityPairs));
                     }
 
                     break;
