@@ -229,7 +229,7 @@
         "(demo) swyft-invoice-investigator script, generator bank_mismatch case and answer key, scorer root cause / action / amount"
       ],
       "note": "Owner 2026-12-03: an agent solving a real problem instead of query-and-summarise. Investigator (SQL, Calculate) plus called Portal researcher (browser); free investigation with cited evidence and 'not sure'; solved = right cause, action and amount, scored against the generator's answer key; all case types except scanned plus new bank_mismatch; plain approval now (17.4a later); writes by workflow steps only; 30 turns / 32 tool calls shared. Owner: run in parallel with 17.1c.",
-      "status": "Builder started 2026-12-03 (worktree C:/wt/inv, branch demo/invoice-investigator)"
+      "status": "Built 2026-12-03 on branch demo/invoice-investigator (C:/wt/inv, head 11b919cc): full email pipeline (dedicated intake filtered on INV7-DEMO, Read invoice step, scanned straight to review), investigator with SQL, Calculate and the portal browser (types the login, Maya publishes), extraction scored too. Attachment path and intakes checked against OwnerTest. Owner runs it after the 17.1b merge."
     },
     {
       "step": 17.2,
