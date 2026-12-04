@@ -4,7 +4,7 @@
 //   * approvedQuery: the argument keys must be exactly the declared parameter names (an undeclared key, such as a tenant or connection id, is
 //     refused); required parameters must be present; each value is converted to the declared type and range BEFORE any connection is opened (strings
 //     above maxLength, NaN and Infinity, out-of-range numbers and malformed dates are refused);
-//   * readTable: columns, filters and order items must name DECLARED columns (ordinal match, COLUMN_NOT_DECLARED otherwise); operators come from a
+//   * readTable: columns, filters and order items must name DECLARED columns (exact ordinal match first, else the single declared column that matches ignoring letter case, which is then used under its DECLARED name; COLUMN_NOT_DECLARED otherwise, and the refusal text lists the declared column names); operators come from a
 //     fixed set; "in" takes at most 100 values; offset at most 100,000; the limit can only lower the cap;
 //   * describeSchema: takes no arguments.
 // The result holds converted CLR values for the adapter to bind with explicit database types; the binder never logs values and its errors are codes.
@@ -141,6 +141,7 @@ public static class RelationalArgumentBinder
         }
 
         var declared = spec.Columns.ToDictionary(c => c.Name, StringComparer.Ordinal);
+        var notDeclared = NotDeclared(spec);
         var selected = new List<string>();
         if (root.TryGetProperty("columns", out var columns))
         {
@@ -152,10 +153,10 @@ public static class RelationalArgumentBinder
             var wanted = new HashSet<string>(StringComparer.Ordinal);
             foreach (var column in columns.EnumerateArray())
             {
-                var name = column.ValueKind == JsonValueKind.String ? column.GetString() : null;
-                if (name is null || !declared.ContainsKey(name))
+                var name = column.ValueKind == JsonValueKind.String ? ResolveColumn(spec.Columns, column.GetString()) : null;
+                if (name is null)
                 {
-                    return BindResult.Fail(RelationalErrorCodes.ColumnNotDeclared);
+                    return notDeclared;
                 }
 
                 wanted.Add(name);
@@ -178,10 +179,10 @@ public static class RelationalArgumentBinder
 
             foreach (var filter in filterArray.EnumerateArray())
             {
-                var bound = BindFilter(filter, declared, out var code);
+                var bound = BindFilter(filter, spec.Columns, declared, out var code);
                 if (bound is null)
                 {
-                    return BindResult.Fail(code!);
+                    return code == RelationalErrorCodes.ColumnNotDeclared ? notDeclared : BindResult.Fail(code!);
                 }
 
                 filters.Add(bound);
@@ -203,10 +204,10 @@ public static class RelationalArgumentBinder
                     return BindResult.Fail(RelationalErrorCodes.InvalidArguments);
                 }
 
-                var name = item.TryGetProperty("column", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
-                if (name is null || !declared.ContainsKey(name))
+                var name = item.TryGetProperty("column", out var c) && c.ValueKind == JsonValueKind.String ? ResolveColumn(spec.Columns, c.GetString()) : null;
+                if (name is null)
                 {
-                    return BindResult.Fail(RelationalErrorCodes.ColumnNotDeclared);
+                    return notDeclared;
                 }
 
                 var direction = item.TryGetProperty("direction", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : "asc";
@@ -240,8 +241,70 @@ public static class RelationalArgumentBinder
         return new BindResult(operation, limit, null);
     }
 
+    /// <summary>Resolves a column name the model gave to a DECLARED column name.</summary>
+    /// <param name="columns">The operation's declared columns.</param>
+    /// <param name="given">The name the model sent.</param>
+    /// <returns>The declared (canonical) name, or null when none matches or more than one matches ignoring case.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. An exact ordinal match wins.
+    /// 2. Otherwise, if exactly one declared column matches ignoring letter case, return that column's declared name.
+    /// 3. Zero or several case-only matches return null (COLUMN_NOT_DECLARED); only declared identifiers are ever returned.
+    /// </remarks>
+    public static string? ResolveColumn(IReadOnlyList<RelationalColumnDeclaration> columns, string? given)
+    {
+        if (given is null)
+        {
+            return null;
+        }
+
+        foreach (var column in columns)
+        {
+            if (string.Equals(column.Name, given, StringComparison.Ordinal))
+            {
+                return column.Name;
+            }
+        }
+
+        string? found = null;
+        foreach (var column in columns)
+        {
+            if (string.Equals(column.Name, given, StringComparison.OrdinalIgnoreCase))
+            {
+                if (found is not null)
+                {
+                    return null;
+                }
+
+                found = column.Name;
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>Builds the COLUMN_NOT_DECLARED refusal that tells the model which columns the operation declares.</summary>
+    /// <param name="spec">The operation declaration.</param>
+    /// <returns>The failure with code COLUMN_NOT_DECLARED and a sentence listing the declared column names (names only), at most RelationalLimits.MaxColumnsInRefusal then "...".</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the declared column names, at most the cap; add "..." when more exist.
+    /// 2. Append them to the code's fixed text with a note that names match ignoring letter case.
+    /// </remarks>
+    public static BindResult NotDeclared(RelationalOperationSpec spec)
+    {
+        var names = spec.Columns.Select(c => c.Name).Take(RelationalLimits.MaxColumnsInRefusal).ToList();
+        var message = RelationalErrorCodes.MessageFor(RelationalErrorCodes.ColumnNotDeclared);
+        if (names.Count > 0)
+        {
+            message += " Declared columns: " + string.Join(", ", names) + (spec.Columns.Count > names.Count ? ", ..." : string.Empty) + ". Use these names exactly (letter case is ignored when only one matches).";
+        }
+
+        return new BindResult(null, null, RelationalErrorCodes.ColumnNotDeclared) { Message = message };
+    }
+
     /// <summary>Binds one filter object.</summary>
-    private static ReadTableFilter? BindFilter(JsonElement filter, Dictionary<string, RelationalColumnDeclaration> declared, out string? code)
+    private static ReadTableFilter? BindFilter(JsonElement filter, IReadOnlyList<RelationalColumnDeclaration> columns, Dictionary<string, RelationalColumnDeclaration> declared, out string? code)
     {
         code = RelationalErrorCodes.InvalidArguments;
         if (filter.ValueKind != JsonValueKind.Object || filter.EnumerateObject().Any(p => p.Name is not ("column" or "op" or "value" or "values")))
@@ -249,7 +312,7 @@ public static class RelationalArgumentBinder
             return null;
         }
 
-        var name = filter.TryGetProperty("column", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+        var name = filter.TryGetProperty("column", out var c) && c.ValueKind == JsonValueKind.String ? ResolveColumn(columns, c.GetString()) : null;
         if (name is null || !declared.TryGetValue(name, out var column))
         {
             code = RelationalErrorCodes.ColumnNotDeclared;
