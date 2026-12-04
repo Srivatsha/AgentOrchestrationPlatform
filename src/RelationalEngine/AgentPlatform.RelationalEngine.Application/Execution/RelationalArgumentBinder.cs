@@ -293,11 +293,11 @@ public static class RelationalArgumentBinder
     /// </remarks>
     public static BindResult NotDeclared(RelationalOperationSpec spec)
     {
-        var names = spec.Columns.Select(c => c.Name).Take(RelationalLimits.MaxColumnsInRefusal).ToList();
+        var names = ModelVisibleColumnNames.List(spec.Columns.Select(c => c.Name), RelationalLimits.MaxColumnsInRefusal);
         var message = RelationalErrorCodes.MessageFor(RelationalErrorCodes.ColumnNotDeclared);
-        if (names.Count > 0)
+        if (names.Length > 0)
         {
-            message += " Declared columns: " + string.Join(", ", names) + (spec.Columns.Count > names.Count ? ", ..." : string.Empty) + ". Use these names exactly (letter case is ignored when only one matches).";
+            message += " Declared columns: " + names + ". Use these names exactly (letter case is ignored when only one matches).";
         }
 
         return new BindResult(null, null, RelationalErrorCodes.ColumnNotDeclared) { Message = message };

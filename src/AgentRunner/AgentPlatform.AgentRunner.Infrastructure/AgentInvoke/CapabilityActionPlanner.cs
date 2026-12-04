@@ -412,14 +412,8 @@ public sealed class CapabilityActionPlanner
             return string.Empty;
         }
 
-        var plain = operation.Columns.Where(c => c.Name is not null && PlainName.IsMatch(c.Name)).Select(c => c.Name).ToList();
-        if (plain.Count == 0)
-        {
-            return string.Empty;
-        }
-
-        var shown = plain.Take(MaxListedColumns);
-        return " (columns: " + string.Join(", ", shown) + (plain.Count > MaxListedColumns ? ", ..." : string.Empty) + ")";
+        var list = ModelVisibleColumnNames.List(operation.Columns.Select(c => c.Name), MaxListedColumns);
+        return list.Length == 0 ? string.Empty : " (columns: " + list + ")";
     }
     private static readonly System.Text.RegularExpressions.Regex PlainName = new("^[A-Za-z_][A-Za-z0-9_]{0,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     private static readonly System.Text.RegularExpressions.Regex PlainType = new("^[a-z][a-z-]{0,15}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
