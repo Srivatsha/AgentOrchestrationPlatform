@@ -224,8 +224,8 @@ public sealed class AgentsAsToolsRunTests
         Assert.Equal(("failed", "BUDGET_EXHAUSTED"), (child.State, child.RefusalCode));
         Assert.Equal("failed", rows[0].State);
         Assert.Equal(2, rig.Registry.Connector.Invocations.Count); // the callee's two turns each called the tool once
-        var audit = Assert.Single(await AuditAsync(runId)); // the callee was admitted (Granted) before it ran out of allowance
-        Assert.Equal(("Granted", null), (audit.Outcome, audit.ReasonCode));
+        var audit = await AuditAsync(runId); // the callee was admitted (Granted) before it ran out of allowance, then closed with outcome Error and the cause
+        Assert.Equal(new (string, string?)[] { ("Granted", null), ("Error", "BUDGET_EXHAUSTED") }, audit.Select(a => (a.Outcome, a.ReasonCode)).ToArray());
     }
 
     /// <summary>A callee gets only its own pins: when its model calls the lead's tool, that name is refused and no connector or credential session is touched.</summary>
@@ -277,8 +277,8 @@ public sealed class AgentsAsToolsRunTests
         Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
         var child = Assert.Single(await RowsAsync(runId), r => r.Depth == 1);
         Assert.Equal(("failed", "TIMED_OUT"), (child.State, child.RefusalCode));
-        var audit = Assert.Single(await AuditAsync(runId)); // admitted, then ran out of time
-        Assert.Equal(("Granted", null), (audit.Outcome, audit.ReasonCode));
+        var audit = await AuditAsync(runId); // admitted (Granted), then ran out of time (closing record, outcome Error, with the cause)
+        Assert.Equal(new (string, string?)[] { ("Granted", null), ("Error", "TIMED_OUT") }, audit.Select(a => (a.Outcome, a.ReasonCode)).ToArray());
         using var output = OutputOf(result);
         var call = Assert.Single(output.RootElement.GetProperty("toolCalls").EnumerateArray(), c => c.GetProperty("toolName").GetString() == calleeTool);
         Assert.Equal("failed", call.GetProperty("outcome").GetString());

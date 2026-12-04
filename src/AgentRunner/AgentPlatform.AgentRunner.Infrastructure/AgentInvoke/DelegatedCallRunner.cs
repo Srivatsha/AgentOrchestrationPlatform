@@ -140,6 +140,11 @@ public static class DelegatedCallRunner
             // The adapter refused after the call was admitted (the run-time read-only check): the Granted audit above stands as the admission, and this Denied record is the final decision.
             await scope.Audit.RecordAsync(AuditRecord(context, card, depth, result.RefusalCode), cancellationToken).ConfigureAwait(false);
         }
+        else if (result.State == AgentCallStates.Failed)
+        {
+            // An admitted call that failed: one closing record (outcome Error) with the real cause, so the audit says why and not only that the call began.
+            await scope.Audit.RecordAsync(AuditRecord(context, card, depth, result.RefusalCode ?? "AGENT_FAILED", failed: true), cancellationToken).ConfigureAwait(false);
+        }
 
         scope.Tree.Add(callId, caller.CallId, card.Name, card.Version, card.Kind, depth, result.State, result.RefusalCode, usage.InputTokens, usage.OutputTokens, usage.CostUsd, clock.ElapsedMilliseconds);
         activity?.SetTag(TelemetryAttributeNames.PlatformOutcome, result.State);
@@ -202,6 +207,13 @@ public static class DelegatedCallRunner
         TimedOutCode => "The called agent ran out of time and gave no answer.",
         DelegationCodes.NotReadOnly => "The call was refused: the called agent may only read and decide, and it is not read-only now.",
         DelegationCodes.Unverified => "The call was refused: the called agent could not be checked to be read-only, so it was not run.",
+        CalleeFailureClassifier.LoginRefusedCode => "The called agent could not sign in to its data source, so it gave no answer.",
+        CalleeFailureClassifier.IterationLimitCode => "The called agent used all the model turns it was allowed without finishing, so it gave no answer.",
+        CalleeFailureClassifier.OutputMismatchCode => "The called agent's answer did not match its output contract, so it was not used.",
+        "LLM_BUDGET_EXCEEDED" => "The called agent stopped because the model usage budget was used up.",
+        "CONTEXT_LIMIT" => "The called agent's task was too large for its model's context, so it gave no answer.",
+        "MODEL_CALL_FAILED" => "The called agent could not reach its model, so it gave no answer.",
+        CalleeFailureClassifier.ReportedFailedCode => "The called agent reported that it could not do the task.",
         _ => "The called agent did not return a valid answer."
     };
 
@@ -211,8 +223,8 @@ public static class DelegatedCallRunner
     /// <param name="depth">The callee's depth.</param>
     /// <param name="refusal">The refusal code, or null when granted.</param>
     /// <returns>The record (ids, kind, depth and code only).</returns>
-    private static AgentDelegationAuditRecord AuditRecord(DelegationRunContext context, AgentCard card, int depth, string? refusal) =>
-        new(context.Scope.TenantId, context.Scope.ProjectId, context.Scope.RunId, context.Scope.NodeId, context.Position.Self.AgentId, context.Position.Self.AgentVersionId, card.AgentId, card.AgentVersionId, card.Kind, depth, refusal);
+    private static AgentDelegationAuditRecord AuditRecord(DelegationRunContext context, AgentCard card, int depth, string? refusal, bool failed = false) =>
+        new(context.Scope.TenantId, context.Scope.ProjectId, context.Scope.RunId, context.Scope.NodeId, context.Position.Self.AgentId, context.Position.Self.AgentVersionId, card.AgentId, card.AgentVersionId, card.Kind, depth, refusal, failed);
 
     /// <summary>Finishes a call row with the callee's own usage.</summary>
     /// <param name="scope">The step's scope.</param>

@@ -230,9 +230,10 @@ public interface IRunAgentCallRecorder
 /// <param name="CalleeAgentVersionId">The called version.</param>
 /// <param name="Kind">The callee's kind.</param>
 /// <param name="Depth">The callee's depth.</param>
-/// <param name="RefusalCode">The refusal code, or null when the call was allowed.</param>
+/// <param name="RefusalCode">The refusal or failure code, or null when the call was allowed.</param>
+/// <param name="Failed">True for the closing record of a call that was admitted and then failed (the code is the real cause, for example CALLEE_LOGIN_REFUSED); audited with outcome Error, not Denied.</param>
 public sealed record AgentDelegationAuditRecord(
-    Guid TenantId, Guid? ProjectId, Guid RunId, string NodeId, Guid CallerAgentId, Guid CallerAgentVersionId, Guid CalleeAgentId, Guid CalleeAgentVersionId, string Kind, int Depth, string? RefusalCode);
+    Guid TenantId, Guid? ProjectId, Guid RunId, string NodeId, Guid CallerAgentId, Guid CallerAgentVersionId, Guid CalleeAgentId, Guid CalleeAgentVersionId, string Kind, int Depth, string? RefusalCode, bool Failed = false);
 
 /// <summary>Writes the agent.delegated audit event, granted and refused alike. Best effort: a failed write is logged by type and never fails the step. Never a prompt, input or secret.</summary>
 public interface IAgentDelegationAudit

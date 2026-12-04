@@ -1,6 +1,7 @@
 // File: AgentDelegationAudit.cs
 // build-agents-as-tools (queue step 17.1b-1; owner audit rule 2026-11-18). The event type agent.delegated (category "agents") and its writer over the shared platform audit (IAuditWriter): ONE record for every delegated call,
 // granted and refused alike. Granted means the gates passed and the callee is about to run; Denied carries the refusal code (DELEGATION_CYCLE, DELEGATION_DEPTH, AGENT_INPUT_MISMATCH, BUDGET_EXHAUSTED, ...) as the reason.
+// An admitted call that then FAILED gets one closing record with outcome Error and the real cause as the reason (CALLEE_LOGIN_REFUSED, CALLEE_ITERATION_LIMIT, AGENT_OUTPUT_MISMATCH, TIMED_OUT, AGENT_REPORTED_FAILED, ...).
 // Attributes: callerAgentId, callerAgentVersionId, calleeAgentId, calleeAgentVersionId, kind, depth. Tenant, project, run and node are typed columns. NEVER a prompt, an input, an output, a secret, a vault path or a key id.
 // The caller is the Runner's registered service client acting for the run's tenant, built explicitly because an activity has no HTTP request. The write is best effort here: a failed append is logged by type and never fails
 // the step (the call row in execution.RunAgentCalls is the durable record of the same call).
@@ -62,7 +63,7 @@ public sealed class AgentDelegationAudit : IAgentDelegationAudit
     /// <remarks>
     /// Steps:
     /// 1. Build the explicit caller context: the Runner's service client for the run's tenant, correlated by the run id.
-    /// 2. Append the event: Granted without a reason, or Denied with the refusal code; tenant, project, run and node are typed.
+    /// 2. Append the event: Granted without a reason, Denied with the refusal code, or Error with the failure code (a closing record of an admitted call that failed); tenant, project, run and node are typed.
     /// 3. A failed append is logged by exception type (never by message) and swallowed.
     /// </remarks>
     public async Task RecordAsync(AgentDelegationAuditRecord record, CancellationToken cancellationToken)
@@ -72,7 +73,7 @@ public sealed class AgentDelegationAudit : IAgentDelegationAudit
         {
             Category = AgentDelegationAuditEventTypes.Category,
             EventType = AgentDelegationAuditEventTypes.Delegated,
-            Outcome = record.RefusalCode is null ? AuditOutcome.Granted : AuditOutcome.Denied,
+            Outcome = record.RefusalCode is null ? AuditOutcome.Granted : record.Failed ? AuditOutcome.Error : AuditOutcome.Denied,
             ReasonCode = record.RefusalCode,
             TenantId = record.TenantId,
             ProjectId = record.ProjectId,

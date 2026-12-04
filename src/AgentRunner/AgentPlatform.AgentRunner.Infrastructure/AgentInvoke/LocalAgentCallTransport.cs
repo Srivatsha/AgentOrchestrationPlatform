@@ -161,30 +161,19 @@ public sealed class LocalAgentCallTransport : IAgentCallTransport
     /// <param name="result">The Harness result.</param>
     /// <param name="allowance">The shared allowance (an exhausted counter explains a stopped loop).</param>
     /// <returns>A completed result for a valid, non-failed submission; otherwise a failed result with a stable code.</returns>
-    private static AgentCallResult Map(HarnessResult result, AgentPlatform.AgentHarness.Application.Models.StepAllowance allowance)
+    /// <remarks>Steps: a valid, non-failed submission is a completed result; every other outcome is a failed result whose code is the real cause from <see cref="CalleeFailureClassifier"/> (login refused, output mismatch, turn limit, spent allowance, ... or the generic AGENT_REPORTED_FAILED).</remarks>
+    internal static AgentCallResult Map(HarnessResult result, AgentPlatform.AgentHarness.Application.Models.StepAllowance allowance)
     {
-        switch (result.Outcome)
+        if (result.Outcome == HarnessOutcome.ResultSubmitted && result.SubmittedResultJson is not null)
         {
-            case HarnessOutcome.ResultSubmitted when result.SubmittedResultJson is not null:
-                // Safe to parse: the Harness only reports ResultSubmitted after the submission validator vetted this JSON.
-                var envelope = AgentResultEnvelope.Parse(result.SubmittedResultJson);
-                return envelope.Status == AgentResultEnvelope.Statuses.Failed || envelope.ResultJson is null
-                    ? AgentCallResult.Failed("AGENT_REPORTED_FAILED")
-                    : AgentCallResult.Completed(envelope.ResultJson, envelope.Summary);
-            case HarnessOutcome.ResultInvalid:
-                return AgentCallResult.Failed("RESULT_INVALID");
-            case HarnessOutcome.MaxIterationsExceeded:
-                return AgentCallResult.Failed(allowance.RemainingTurns < 1 || allowance.RemainingToolCalls < 1 ? DelegatedCallRunner.BudgetExhaustedCode : "ITERATION_LIMIT");
-            case HarnessOutcome.LlmBudgetExceeded:
-                return AgentCallResult.Failed("LLM_BUDGET_EXCEEDED");
-            case HarnessOutcome.ContextLimitExceeded:
-                return AgentCallResult.Failed("CONTEXT_LIMIT");
-            case HarnessOutcome.LlmCallFailed:
-                return AgentCallResult.Failed("MODEL_CALL_FAILED");
-            case HarnessOutcome.ToolPlatformFault:
-                return AgentCallResult.Failed("TOOL_PLATFORM_FAULT");
-            default:
-                return AgentCallResult.Failed("NO_RESULT");
+            // Safe to parse: the Harness only reports ResultSubmitted after the submission validator vetted this JSON.
+            var envelope = AgentResultEnvelope.Parse(result.SubmittedResultJson);
+            if (envelope.Status != AgentResultEnvelope.Statuses.Failed && envelope.ResultJson is not null)
+            {
+                return AgentCallResult.Completed(envelope.ResultJson, envelope.Summary);
+            }
         }
+
+        return AgentCallResult.Failed(CalleeFailureClassifier.Classify(result, allowance));
     }
 }
