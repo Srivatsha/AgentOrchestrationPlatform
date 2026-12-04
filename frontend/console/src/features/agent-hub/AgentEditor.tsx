@@ -850,7 +850,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
                 setForm((f) => ({ ...f, capabilities: [...f.capabilities, capability], toolVersionIds: f.toolVersionIds.filter((x) => x !== toolVersionId) }));
               }}
             />
-            <AgentCallsSection agentId={agent.agentId} versionId={working?.agentVersionId ?? null} isDraft={working?.status === 'Draft'} readOnly={readOnly} kinds={kinds} maxDepth={tenantMax?.maxDelegationDepth ?? null} />
+            <AgentCallsSection agentId={agent.agentId} versionId={working?.agentVersionId ?? null} isDraft={working?.status === 'Draft'} readOnly={readOnly} kinds={kinds} maxDepth={tenantMax?.maxDelegationDepth ?? null} maxIterations={form.maxIterations.trim() !== '' && Number.isFinite(Number(form.maxIterations)) ? Number(form.maxIterations) : null} />
             </>
           ),
         )}

@@ -16,6 +16,21 @@ const REFUSAL_CHIPS: Readonly<Record<string, string>> = {
   DELEGATION_DEPTH: 'Too deep',
 };
 
+/** Guidance only: model turns a lead agent should allow for each agent it may call. */
+export const TURNS_PER_PINNED_AGENT = 3;
+
+/** Guidance only: extra model turns for the lead's own work (reading the task and writing its answer). */
+export const LEAD_BASE_TURNS = 2;
+
+/**
+ * Suggests a floor for a lead agent's model turns.
+ * @param pinCount How many agents the lead may call.
+ * @returns The suggested minimum turns (3 per pinned agent plus 2), or null when there are no pins (no hint then).
+ */
+export function suggestedMinTurns(pinCount: number): number | null {
+  return pinCount > 0 ? pinCount * TURNS_PER_PINNED_AGENT + LEAD_BASE_TURNS : null;
+}
+
 /** The chip for a refusal code this file does not know. */
 export const REFUSAL_CHIP_FALLBACK = "Can't add";
 

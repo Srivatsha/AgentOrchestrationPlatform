@@ -12,7 +12,7 @@ import { useClients } from '@/shared/api/ClientProvider';
 import type { AgentDelegate, AgentKind } from '@/shared/api/IAgentCatalogClient';
 import { Alert, Button, Section } from '@/shared/ui';
 import { KindChip } from './agentKinds';
-import { contractLine, refusalChip } from './delegateWords';
+import { contractLine, refusalChip, suggestedMinTurns } from './delegateWords';
 import { ApiError } from '@/shared/api/errors';
 import { describeCatalogFailure } from './publishErrors';
 
@@ -44,6 +44,8 @@ export interface AgentCallsSectionProps {
   kinds: readonly AgentKind[];
   /** The tenant's depth limit when it could be read; null or absent shows the hard maximum. */
   maxDepth?: number | null;
+  /** The lead's Max iterations as typed in the form (null or absent when not a number); drives the turns hint only. */
+  maxIterations?: number | null;
 }
 
 /**
@@ -58,7 +60,7 @@ export interface AgentCallsSectionProps {
  * 4. Add calls PUT; the answer is the new pin list. A refusal shows the server's sentence in an alert and changes nothing.
  * 5. Without a draft the Add button is replaced by one short line telling the person to save a draft first.
  */
-export function AgentCallsSection({ agentId, versionId, isDraft, readOnly, kinds, maxDepth }: AgentCallsSectionProps) {
+export function AgentCallsSection({ agentId, versionId, isDraft, readOnly, kinds, maxDepth, maxIterations }:AgentCallsSectionProps) {
   const { agentAuthoringClient } = useClients();
   const [pins, setPins] = useState<AgentDelegate[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -135,6 +137,7 @@ export function AgentCallsSection({ agentId, versionId, isDraft, readOnly, kinds
     }
   }
 
+  const floor = suggestedMinTurns(pins.length);
   const pinned = useMemo(() => new Set(pins.map((p) => p.agentVersionId.toLowerCase())), [pins]);
   const shown = (candidates ?? []).filter((c) => !pinned.has(c.agentVersionId.toLowerCase()) && c.agentName.toLowerCase().includes(search.trim().toLowerCase()));
 
@@ -174,6 +177,12 @@ export function AgentCallsSection({ agentId, versionId, isDraft, readOnly, kinds
         </ul>
       )}
       <p className="text-xs text-ink-muted">{`Shares this step's limits · at most ${maxDepth ?? DELEGATION_HARD_MAXIMUM} levels deep`}</p>
+      <p className="text-xs text-ink-muted" data-testid="shared-limit-note">
+        This agent's model turns and tool calls are shared by every agent it calls.
+      </p>
+      {floor !== null && maxIterations !== null && maxIterations !== undefined && maxIterations < floor && (
+        <p role="note" className="text-xs text-warning" data-testid="turns-hint">{`With ${pins.length} agent${pins.length === 1 ? '' : 's'} to call, consider setting Max iterations to at least ${floor}.`}</p>
+      )}
       {!editable && !readOnly && versionId === null && <p className="text-xs text-ink-muted">Save a draft first, then add agents.</p>}
       {!editable && !readOnly && versionId !== null && !isDraft && <p className="text-xs text-ink-muted">This version is published. Change the agent to start a new draft.</p>}
       {editable && adding && (

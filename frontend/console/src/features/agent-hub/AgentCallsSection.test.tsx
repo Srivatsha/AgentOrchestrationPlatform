@@ -62,6 +62,23 @@ describe('AgentCallsSection', () => {
     expect(client.getVersionDelegates).toHaveBeenCalledWith(AGENT_V2);
   });
 
+  it('always says the lead\'s limits are shared, and suggests turns only when pins exist and Max iterations is below 3 per agent plus 2', async () => {
+    const two = [callee(), callee({ agentVersionId: 'c2', agentName: 'Other' })];
+    const { unmount } = mount(fakeAgentClient({ getVersionDelegates: vi.fn().mockResolvedValue(two) }), { maxIterations: 7 });
+    await screen.findAllByTestId('pinned-agent');
+    expect(screen.getByTestId('shared-limit-note')).toHaveTextContent('shared by every agent it calls');
+    expect(screen.getByTestId('turns-hint')).toHaveTextContent('at least 8');
+    unmount();
+    const again = mount(fakeAgentClient({ getVersionDelegates: vi.fn().mockResolvedValue(two) }), { maxIterations: 8 });
+    await screen.findAllByTestId('pinned-agent');
+    expect(screen.queryByTestId('turns-hint')).not.toBeInTheDocument();
+    again.unmount();
+    mount(fakeAgentClient(), { maxIterations: 1 });
+    expect(await screen.findByText('None yet.')).toBeInTheDocument();
+    expect(screen.queryByTestId('turns-hint')).not.toBeInTheDocument();
+    expect(screen.getByTestId('shared-limit-note')).toBeInTheDocument();
+  });
+
   it('takes the depth in the note from the tenant setting when it is known', async () => {
     mount(fakeAgentClient(), { maxDepth: 2 });
     expect(await screen.findByText("Shares this step's limits · at most 2 levels deep")).toBeInTheDocument();
