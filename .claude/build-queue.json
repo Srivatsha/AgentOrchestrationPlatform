@@ -326,19 +326,19 @@
     },
     {
       "step": 20.5,
-      "label": "Swyft Desktop (ADR 0008)",
+      "label": "Personal logins (ADR 0008)",
       "chunks": [
-        "(new) build-swyft-desktop: WebView2 shell (system-browser sign-in, token handling per ADR 0008 2.2), Console desktop view, Start on this machine (server checks the attended machine assignment), run ownership, Runner session helper for desktop engine and Windows sign-in, tray notifications, installer"
+        "(new) build-personal-logins: user-scoped Credential assets, Broker check of the run's owner and runner mode (Personal or Hosted) on every lease, approval by the user plus a project admin, connections declare whether personal logins are allowed and whether their shared login may be used on a Personal Runner (off by default)"
       ],
-      "note": "Owner 2026-12-02: after sign-in (step 20) and machines (20.1). ADR 0008 reviewed 2026-12-02: session helper instead of running the Runner in the user's session; personal logins moved to 20.6. Amendment A1 proposed 2026-12-02 (awaiting owner): one installer; on a personal machine the Runner runs as the user with a delegated run token and no machine key, no session helper; shared logins blocked on personal machines unless a project admin allows them; Can run derived at publish; personal logins (20.6) must land before this step."
+      "note": "Owner 2026-12-02: phase 2 of ADR 0008. Moved before Swyft Desktop (owner 2026-12-03, ADR 0008 amendment A1): a Personal Runner may use only personal logins and Windows sign-in by default, so these must exist first."
     },
     {
       "step": 20.6,
-      "label": "Personal logins (ADR 0008 phase 2)",
+      "label": "Swyft Desktop and the Personal Runner (ADR 0008 plus A1)",
       "chunks": [
-        "(new) build-personal-logins: user-scoped Credential assets, Broker owner check for attended runs, approval by the user plus a project admin, connections declare whether personal logins are allowed"
+        "(new) build-swyft-desktop: one installer (Personal: per user, no admin, Swyft Desktop plus a Personal Runner with no machine key; Hosted: machine-wide service with its machine key), WebView2 shell (system-browser sign-in, token handling per ADR 0008 2.2), Console desktop view, Start on this PC, on-behalf-of run token by token exchange (the user, the run, the runner) and its caller type, Hosted Runners carry on-behalf-of runs too, derived Works for label at publish, run page shows the runner and on whose behalf, tray notifications"
       ],
-      "note": "Owner 2026-12-02: phase 2 of ADR 0008."
+      "note": "Owner 2026-12-02: after sign-in (step 20) and machines (20.1). Amendment A1 (owner 2026-12-03): one installer; names Personal Runner and Hosted Runner; on a Personal Runner the Runner acts on the user's behalf with a run-scoped token and no machine key, so the session helper is dropped; shared logins blocked on a Personal Runner unless a project admin allows them; personal logins (20.5) land first."
     },
     {
       "step": 21,
