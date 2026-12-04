@@ -113,7 +113,8 @@ public sealed class AgentPinResolver : IAgentPinResolver
     /// Steps:
     /// 1. For each distinct agent version id, read it for the tenant through IAgentCatalogReader.GetVersionAsync; one the tenant cannot see is skipped (absent).
     /// 2. Read the tool versions it pins through IToolCatalogReader.GetVersionsAsync for the same tenant, in batches within the reader's limit; a tool version of another tenant never comes back.
-    /// 3. Map to ResolvedAgentPin, also carrying how many tool versions the agent version pins, so a pinned tool that did not resolve can be detected, and the version's contract schemas (null when schema-less).
+    /// 3. Map to ResolvedAgentPin, also carrying how many tool versions the agent version pins, so a pinned tool that did not resolve can be detected, the version's contract schemas (null when schema-less),
+    ///    its delegate version ids and its declared capabilities' connection ids (so the scope collector can follow the pinned graph).
     /// </remarks>
     public async Task<IReadOnlyDictionary<Guid, ResolvedAgentPin>> ResolveAsync(Guid tenantId, IReadOnlyCollection<Guid> agentVersionIds, CancellationToken cancellationToken)
     {
@@ -143,7 +144,9 @@ public sealed class AgentPinResolver : IAgentPinResolver
                 pinned,
                 toolVersionIds.Count,
                 version.InputSchemaJson,
-                version.OutputSchemaJson);
+                version.OutputSchemaJson,
+                (version.DelegateVersionIds ?? Array.Empty<Guid>()).Distinct().ToList(),
+                (version.Capabilities ?? Array.Empty<CapabilityDeclaration>()).Where(c => c.ConnectionId is { } cid && cid != Guid.Empty).Select(c => c.ConnectionId!.Value).Distinct().ToList());
         }
 
         return result;

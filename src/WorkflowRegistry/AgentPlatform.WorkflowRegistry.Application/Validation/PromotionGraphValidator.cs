@@ -74,6 +74,7 @@ public static class PromotionGraphValidator
     /// <param name="graph">The graph about to be promoted.</param>
     /// <param name="allowedScopes">The credential scopes a workflow may use, from <c>registry.AllowedCredentialScopes</c>.</param>
     /// <param name="queuesOfWorkflowProject">The ids of the queues of the workflow's own project that the graph's queue steps name (build-queue-dispatch); null means none was found, so a queue step is refused.</param>
+    /// <param name="capabilityPairs">The Active credential pair of each connection the pinned agents' capabilities (and their callees') name; their scopes are checked against the allowed list like a tool's.</param>
     /// <returns>The blocking problems; empty if the graph may be promoted.</returns>
     /// <remarks>
     /// Steps:
@@ -92,7 +93,8 @@ public static class PromotionGraphValidator
         IReadOnlyDictionary<Guid, ResolvedToolPin>? toolRunPins = null,
         Guid? workflowProjectId = null,
         IReadOnlyDictionary<Guid, (string TargetType, string ScopeName)>? mailboxPairs = null,
-        IReadOnlyCollection<Guid>? queuesOfWorkflowProject = null)
+        IReadOnlyCollection<Guid>? queuesOfWorkflowProject = null,
+        IReadOnlyDictionary<Guid, (string TargetType, string ScopeName)>? capabilityPairs = null)
     {
         var issues = new List<PromotionIssue>();
 
@@ -153,7 +155,7 @@ public static class PromotionGraphValidator
             }
         }
 
-        foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph, agentPins, toolRunPins, mailboxPairs))
+        foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph, agentPins, toolRunPins, mailboxPairs, capabilityPairs))
         {
             // CC-F10: a scope name the Credential Broker would always refuse cannot be declared (one shared rule, clear error).
             if (!AgentPlatform.AgentCatalog.Domain.Rules.CredentialScopeNameRule.IsValid(scopeName))
