@@ -214,6 +214,15 @@
       "status": "17.1a build-router-step MERGED 2026-12-03; 17.1b-1 back end IN BUILD (owner go-ahead 2026-12-03, branch feat/agents-as-tools, worktree C:/wt/agtools); 17.1b-2 screens (Agent Hub picker, run-page sub-steps tree) after the owner tests Part 1; mockups https://claude.ai/artifact/GRp3edKid9LxUSW9LmMZUK and the explainer https://claude.ai/artifact/TYBXggid3K1G2PxSqrLNaK. Owner 2026-12-03 option A (ADR 0007 A2): one A2A-shaped agent-call contract, Local adapter now, A2A adapter in 17.2, delegation read-only until 17.3; brief build-agents-as-tools (two parts); Part 2 screens after owner tests Part 1"
     },
     {
+      "step": 17.15,
+      "label": "Run readiness checks (17.1c)",
+      "chunks": [
+        "(new) build-run-readiness"
+      ],
+      "note": "Owner 2026-12-03: catch failures before any model call. One check service (checks as data in ref.ReadinessChecks: login present via Broker presence, input shape, connection reachable with cached test, model key, pins published, allowance fits) used at run start (in IWorkflowRunDispatcher, no orchestration change; blocked run = Failed 'Not started', 0 tokens), in the Promote panel and a Studio 'Check readiness' tab; plus no second try after a refusal a retry can't fix. Mockup https://claude.ai/artifact/5mUjiNky5fkpfWSE4Xju3t. Brief .claude/skills/build-run-readiness/SKILL.md; 3 owner decisions in the brief. Starts after 17.1b merges, before 17.2.",
+      "status": "Brief and mockup written 2026-12-03; awaiting owner go-ahead"
+    },
+    {
       "step": 17.2,
       "label": "Bring your own agent (External agents)",
       "chunks": [
