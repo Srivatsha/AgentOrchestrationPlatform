@@ -59,6 +59,9 @@ The lead also called each specialist twice after a sign-in refusal that no retry
   - It changes the tools offered across model turns. The Harness is not orchestration code, so replay is unaffected, but confirm this.
   - The callee path and the capability path both follow the rule.
 
+### Text the model sees (owner, 2026-12-03)
+The parked `build-agent-instruction-layers` chunk must fit later without rework. Any new line the model sees is stored as data (a ref row or setting), next to the non-retryable code it belongs to. The "not available any more" line from section 4 is the first case. Assemble prompt text in the Harness's one prompt-building place, never as scattered string literals.
+
 ## Out of scope
 - The dashboard health tile and scheduled environment checks come after the AP demo.
 - Model-behaviour guesses (17.1b revision 3 handles columns).
