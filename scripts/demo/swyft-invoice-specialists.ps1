@@ -42,6 +42,8 @@
     Where -FeedInvoices copies invoice items from. Default "Swyft Demo invoices".
 .PARAMETER FeedInvoices
     Copy the newest N invoice items into the input queue (only after the workflow is promoted).
+.PARAMETER NewLeadDraft
+    Save a new draft of the lead even when it is already published (to apply changed instructions or limits); publish it again afterwards.
 .PARAMETER SaveNewDraft
     Save a new workflow draft even when the workflow already has versions (for example to pin the lead once it is published).
 .EXAMPLE
@@ -61,7 +63,8 @@ param(
     [string]$ReadyQueueName = 'Swyft Router ready to pay',
     [string]$SourceQueueName = 'Swyft Demo invoices',
     [int]$FeedInvoices = 0,
-    [switch]$SaveNewDraft
+    [switch]$SaveNewDraft,
+    [switch]$NewLeadDraft
 )
 
 Set-StrictMode -Version 2.0
@@ -99,7 +102,12 @@ function Invoke-Api {
         $text = ''
         try { $text = (New-Object System.IO.StreamReader($r.GetResponseStream())).ReadToEnd() } catch { }
         $title = $text
-        try { $p = $text | ConvertFrom-Json; if ($p.PSObject.Properties['title']) { $title = $p.title } } catch { }
+        try {
+            $p = $text | ConvertFrom-Json
+            if ($p.PSObject.Properties['title']) { $title = $p.title }
+            if ($p.PSObject.Properties['detail'] -and $p.detail) { $title = "$title $($p.detail)" }
+            if ($p.PSObject.Properties['errors'] -and $p.errors) { $title = "$title $($p.errors | ConvertTo-Json -Depth 5 -Compress)" }
+        } catch { }
         throw "$Method $Path failed with HTTP $([int]$r.StatusCode): $title"
     }
 }
@@ -172,20 +180,23 @@ if (-not $poPublished -or -not $vendorPublished) {
     $lead = Find-Agent 'Invoice review lead'
     $leadDraft = @{
         systemInstructions = "You decide whether one supplier invoice can be paid.`nAsk the agents you can call: one checks the purchase order, one checks the vendor. Give each only the fields it reads.`nDecide 'pay' only when the purchase order matched and the vendor is known and not on hold. Otherwise decide 'review'.`nreason is one short sentence a buyer understands. Submit the result with submit_result."
-        modelAlias = 'standard'; maxIterations = 6; maxContextTokens = 32000; toolVersionIds = @(); maxToolCallsPerResponse = 2; maxToolCallsPerNode = 30
+        # The specialists spend from this step's allowance (shared, never reset): model turns come from the lead's maxIterations and
+        # tool calls from its maxToolCallsPerNode, so both must cover the lead plus every specialist call.
+        modelAlias = 'standard'; maxIterations = 24; maxContextTokens = 32000; toolVersionIds = @(); maxToolCallsPerResponse = 2; maxToolCallsPerNode = 32
         inputSchemaJson = '{"type":"object","properties":{"invoiceNumber":{"type":"string"},"vendor":{"type":["string","null"]},"vendorCode":{"type":["string","null"]},"poNumber":{"type":["string","null"]},"amount":{"type":["number","string"]},"lines":{}},"required":["invoiceNumber","amount"]}'
         outputSchemaJson = '{"type":"object","properties":{"decision":{"type":"string","enum":["pay","review"]},"reason":{"type":"string","maxLength":300}},"required":["decision","reason"]}'
         capabilities = @(); delegateVersionIds = $pins
     }
     if ($null -eq $lead) {
         $lead = Initialize-Agent -Name 'Invoice review lead' -Description 'Decides pay or review by asking the PO matcher and the Vendor checker.' -Draft $leadDraft
-    } elseif (-not (Get-Prop $lead 'latestPublishedVersionId')) {
+    } elseif ($NewLeadDraft -or -not (Get-Prop $lead 'latestPublishedVersionId')) {
         Invoke-Api -Method PUT -Path "/api/v1/agents/$($lead.agentId)/draft" -Body $leadDraft | Out-Null
         $script:Done.Add("updated the lead draft with both specialists pinned")
         $lead = Find-Agent 'Invoice review lead'
     } else { $script:Done.Add("reused published agent 'Invoice review lead'") }
 
     $leadVersion = Get-Prop $lead 'latestPublishedVersionId'
+    if ($NewLeadDraft) { $script:Manual.Add("PUBLISH the new draft of 'Invoice review lead' as $PublisherHint, then run this script again with -SaveNewDraft and promote the new workflow version.") }
     if (-not $leadVersion) {
         $leadVersion = Get-Prop $lead 'draftVersionId'
         $script:Manual.Add("PUBLISH 'Invoice review lead' as $PublisherHint, then run this script again with -SaveNewDraft so the workflow pins the published lead.")
