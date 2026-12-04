@@ -223,6 +223,15 @@
       "status": "Brief and mockup written 2026-12-03; owner answered the 3 decisions 2026-12-03 (block on unreachable connection; cache only the connection check; new status Not Started); starts after 17.1b merges"
     },
     {
+      "step": 17.16,
+      "label": "Demo: 7. Invoice Investigator (runs beside 17.1c)",
+      "chunks": [
+        "(demo) swyft-invoice-investigator script, generator bank_mismatch case and answer key, scorer root cause / action / amount"
+      ],
+      "note": "Owner 2026-12-03: an agent solving a real problem instead of query-and-summarise. Investigator (SQL, Calculate) plus called Portal researcher (browser); free investigation with cited evidence and 'not sure'; solved = right cause, action and amount, scored against the generator's answer key; all case types except scanned plus new bank_mismatch; plain approval now (17.4a later); writes by workflow steps only; 30 turns / 32 tool calls shared. Owner: run in parallel with 17.1c.",
+      "status": "Builder started 2026-12-03 (worktree C:/wt/inv, branch demo/invoice-investigator)"
+    },
+    {
       "step": 17.2,
       "label": "Bring your own agent (External agents)",
       "chunks": [
