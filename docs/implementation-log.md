@@ -9,6 +9,15 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-12-03: Agents as tools, round 2 (branch feat/agents-as-tools-r2; **NOT YET MERGED (branch feat/agents-as-tools-r2)**; no migration)
+- Commits 6a9ec8ed, 4b5216f5, 3694137f, 36b1cae5, bd099c6f, d6ad6038, eefa606a and the Console commits of this entry.
+- Scope fix: promotion now declares the credential scopes of delegate agents and declared capabilities (`AgentScopeCollector`, depth 3); existing workflows must be promoted again to re-declare.
+- Reason codes: new `CALLEE_LOGIN_REFUSED`, `CALLEE_ITERATION_LIMIT`, `AGENT_OUTPUT_MISMATCH`; a failed delegated call also writes a closing `agent.delegated` audit record with outcome Error. Tool results carry a typed error code.
+- Readable names: run steps tool calls carry `calleeName`; the Tool calls list shows it instead of the generated tool name. Run page chips gained words for the new codes, with the explanation as a tooltip.
+- Hint: the agent editor says the lead's turns and tool calls are shared by every agent it calls and suggests Max iterations of at least 3 per pinned agent plus 2 (guidance only).
+- Capabilities are REPLACED on save while delegate pins are KEPT when omitted.
+- Follow-ups: three `PromotionServiceIntegrationTests` (`PolicyProvider_ReadsTheRulePerEnvironment_FromTheDatabase` and `PromoteAsync_ToAHigherEnvironment_ByTheAuthor_IsRefused_AfterDevWasAllowed` for Staging and Prod) failed in OwnerTest because `ref.EnvironmentCodes.RequiresSeparateApprover` is false there (data drift, unrelated to this change, unconfirmed against master); no Runner-level end-to-end test with a real Broker login (the Broker proof uses `EfCredentialScopeAuthorizationReader`); a delegate whose agent was archived after publish still counts for scope declaration; `AgentRunner.Tests` gained CredentialBroker project references (watch at the full-suite run); the login-code set in `CalleeFailureClassifier` is static.
+
 ## 2026-12-03: Agents as tools, back end (branch feat/agents-as-tools; chunk build-agents-as-tools Part 1, queue step 17.1b-1; migration 0086; **NOT YET MERGED (branch feat/agents-as-tools)**)
 - An agent version can pin published agent versions as callable tools (Kind, delegate pins, picker routes, tenant depth setting 1 to 3, read-only rule); at run time the lead's model is offered one tool per callee and the Local adapter runs the callee in-process under one shared allowance, its own time limit and the five gates. Every call is a `RunAgentCalls` row and an `agent.delegated` audit record, and the step output gains `agentTree`.
 - Revision 1 (Security and QA review): a run-time read-only check refuses a callee that is Write at run time with `DELEGATE_NOT_READ_ONLY` before it makes a model call; the Agent Card read skips an archived callee; the default delegation audit fails closed (a host without audit cannot delegate); the callee's summary is returned as `untrustedSummary`; new real-composition tests for a write-at-run-time callee, an invented agent tool name and a second node visit, and audit assertions in the budget and timeout tests.

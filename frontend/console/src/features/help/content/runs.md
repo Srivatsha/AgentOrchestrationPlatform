@@ -134,7 +134,9 @@ Wherever the Console shows JSON, text values that are themselves JSON are shown 
 
 ## Called agents in a step
 
-When an agent in a step called other agents, the step's details show **Called agents** under its tool calls. Each line is one call: the agent's name, a small **agent** tag, a status and how long it took. A tick and **Done** mean it finished. A call that was not allowed or did not finish shows a short word instead, such as **Not allowed**, **Loop blocked**, **Too deep**, **Limit reached**, **Bad input**, **Timed out**, **Blocked** or **Failed**.
+When an agent in a step called other agents, the step's details show **Called agents** under its tool calls. Each line is one call: the agent's name, a small **agent** tag, a status and how long it took. A tick and **Done** mean it finished. A call that was not allowed or did not finish shows a short word instead, such as **Not allowed**, **Loop blocked**, **Too deep**, **Limit reached**, **Bad input**, **Timed out**, **Blocked** or **Failed**. A called agent that went wrong shows a word for what happened: **Sign-in** (it could not sign in to its data source), **Limit reached** (it used all its allowed model turns), **Bad answer** (its answer did not match its output contract), **Gave up** (it reported that it could not do the task), **Model error**, **Tool fault** or **No answer**. Hover over the word to read the plain explanation. A word the page does not know shows **Failed** or **Blocked**.
+
+In the **Tool calls** list, a call to an agent or a capability shows its readable name (for example "Vendor checker") instead of the generated tool name. The generated name stays in the raw JSON view.
 
 Only the step's own calls show at first. Press the arrow beside a line to see the agents it called. Press an agent's name for its details: **Tokens and cost**, and, for a call that was refused or failed, **Why** in one sentence. The platform does not keep the inputs, answers or prompts of called agents, so they are not shown. If the list is long, **More not shown.** tells you the end was cut.
 
