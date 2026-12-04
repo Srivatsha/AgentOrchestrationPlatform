@@ -200,7 +200,7 @@ public sealed class AgentDelegateSqlTests : SettingsTenantTests
     }
 
     /// <summary>The agent summary (list row) carries the kind and the delegate count of the agent's LATEST version: 0 without pins, 1 after a pin, and the newer draft's count once a version 2 exists.</summary>
-    /// <remarks>Steps: 1. A published callee and a lead draft with one pin; read the lead's summary. 2. Publish the lead (second person); a new draft has no pins (a save without a list keeps none); the summary follows the newer version. 3. An agent with no pins shows 0.</remarks>
+    /// <remarks>Steps: 1. A published callee and a lead draft with one pin; read the lead's summary. 2. Publish the lead (second person), then save a new draft with an EMPTY pin list (a list, even an empty one, replaces the copied pins); the summary follows the newer version and shows 0. 3. An agent with no pins shows 0.</remarks>
     [Fact]
     public async Task Summary_CarriesKindAndDelegateCountOfTheLatestVersion()
     {
@@ -219,6 +219,23 @@ public sealed class AgentDelegateSqlTests : SettingsTenantTests
 
         var (loneId, _) = await DraftAgentAsync(w);
         Assert.Equal(0, (await w.Author.AgentReader.GetAgentAsync(w.TenantId, loneId, default))!.Agent.DelegateCount);
+    }
+
+    /// <summary>A pin copied into a new draft (a save that sends no list) to a callee whose agent was archived since is refused at publish with DELEGATE_NOT_PUBLISHED, not waved through.</summary>
+    /// <remarks>Steps: 1. Publish a callee and a lead that pins it. 2. A tenant admin archives the callee's agent. 3. Save a new lead draft without a pin list (the pin is copied). 4. Publishing it is refused with DELEGATE_NOT_PUBLISHED.</remarks>
+    [Fact]
+    public async Task Pins_CopiedPinToASinceArchivedCallee_IsRefusedAtPublish()
+    {
+        var w = await WorldAsync();
+        var (calleeAgent, callee) = await PublishedAgentAsync(w);
+        var (leadId, _) = await PublishedAgentAsync(w, delegates: new[] { callee });
+        var admin = ActAs(w.TenantId, UserFor(w.TenantId, 3), AdminCodes);
+        await admin.Agents.ArchiveAgentAsync(calleeAgent, default);
+
+        var next = await w.Author.Agents.SaveDraftVersionAsync(leadId, AgentDraft() with { DelegateVersionIds = null }, default);
+
+        Assert.Equal(new[] { callee }, (await w.Author.AgentReader.GetVersionAsync(w.TenantId, next, default))!.DelegateVersionIds);
+        Assert.Equal("DELEGATE_NOT_PUBLISHED", await CodeAsync(() => PublishAgentAsync(w.Approver, next)));
     }
 
     /// <summary>The pins of a published version are frozen: add and remove are refused with DELEGATES_FROZEN, and the published view still shows them with the callee's contract.</summary>
