@@ -446,6 +446,35 @@ public sealed class RunStepsServiceTests
         Assert.Equal("I looked it up", item.ResultLine);
     }
 
+    /// <summary>build-agents-as-tools revision 2: a delegated call's refusal code (written as {"error":"CODE"}) reaches the Tool calls list and the Issues list unchanged, and both name the called agent (calleeName)
+    /// instead of the generated tool name, which stays only in ToolName (the raw JSON); an ordinary tool has no CalleeName.</summary>
+    [Fact]
+    public async Task DelegateCall_CarriesItsCodeUnchanged_AndTheCalleeDisplayName()
+    {
+        var failed = "{\"error\":\"CALLEE_LOGIN_REFUSED\",\"state\":\"failed\",\"message\":\"The called agent could not sign in to its data source, so it gave no answer.\"}";
+        var output = JsonSerializer.Serialize(new
+        {
+            agentId = "a-1", agentVersionId = "av-1", agentName = "Lead", versionNumber = 1, turnText = "t", iterationsUsed = 2, toolCallCount = 2, refusedToolCalls = 0,
+            toolCalls = new object[]
+            {
+                new { iteration = 1, toolName = "agent_PO_matcher_32fda176", arguments = "{}", outcome = "failed", result = failed, calleeName = "PO matcher" },
+                new { iteration = 2, toolName = "search", arguments = "{}", outcome = "succeeded", result = "{}" },
+            },
+        });
+        var (service, _, _) = Build(History(Scheduled("agent1", 1, Base + "00Z", nodeType: "agent.invoke"), Done(1, Base + "09Z", 0, output: output)));
+
+        var page = await Page(service, Q());
+        var calls = page.Items.Single().Agent!.ToolCalls;
+
+        var delegated = calls.Single(c => c.ToolName == "agent_PO_matcher_32fda176");
+        Assert.Equal("PO matcher", delegated.CalleeName);
+        Assert.Equal("CALLEE_LOGIN_REFUSED", delegated.ErrorCode);
+        Assert.Null(calls.Single(c => c.ToolName == "search").CalleeName);
+        var issue = page.Issues.Single(i => i.Code == "CALLEE_LOGIN_REFUSED");
+        Assert.Contains("PO matcher", issue.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("agent_PO_matcher_32fda176", issue.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>build-agents-as-tools 17.1b-2: the agentTree the Runner records reaches the typed agent part whole (50 calls, every field) even when the output text is cut at 16,000 characters; a step without delegates has none.</summary>
     [Fact]
     public async Task AgentTree_ReachesTheAgentPart_EvenWhenTheOutputTextIsCut()

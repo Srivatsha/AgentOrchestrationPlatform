@@ -306,7 +306,7 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
             envelope = AgentResultEnvelope.FromText(result.FinalAnswerText ?? string.Empty);
         }
 
-        var output = BuildOutput(options, version.AgentName, version.VersionNumber, result, envelope, result.Outcome == HarnessOutcome.ResultInvalid ? result.ResultErrors : null, calls.TreeSummary());
+        var output = BuildOutput(options, version.AgentName, version.VersionNumber, result, envelope, result.Outcome == HarnessOutcome.ResultInvalid ? result.ResultErrors : null, calls.TreeSummary(), agent.Delegates.ToDictionary(c => c.ToToolSchema().ToolName, c => c.Name, StringComparer.Ordinal));
         switch (result.Outcome)
         {
             case HarnessOutcome.ResultInvalid:
@@ -528,20 +528,30 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// 5. (build-agents-as-tools) Add agentTree, the capped summary of the delegated calls, only when the step's agent has delegates; a step without them gets no new member.
     /// </remarks>
     private string BuildOutput(
-        AgentInvokeNodeOptions options, string agentName, int versionNumber, HarnessResult result, AgentResultEnvelope? envelope = null, IReadOnlyList<string>? validationErrors = null, JsonObject? agentTree = null)
+        AgentInvokeNodeOptions options, string agentName, int versionNumber, HarnessResult result, AgentResultEnvelope? envelope = null, IReadOnlyList<string>? validationErrors = null, JsonObject? agentTree = null, IReadOnlyDictionary<string, string>? delegateNames = null)
     {
         var records = (result.ToolCalls ?? Array.Empty<HarnessToolCallRecord>())
             .Where(c => !string.Equals(c.ToolName, ResultEnvelopeSchema.ToolName, StringComparison.Ordinal) || result.Outcome is HarnessOutcome.FinalAnswer)
             .ToList();
         var calls = records
             .Take(MaxRecordedCalls)
-            .Select(c => new
+            .Select(c =>
             {
-                iteration = c.Iteration,
-                toolName = Cap(_redaction.Redact(c.ToolName)),
-                arguments = Cap(_redaction.Redact(c.ArgumentsJson)),
-                outcome = c.Refused ? "refused" : c.Succeeded ? "succeeded" : "failed",
-                result = Cap(_redaction.Redact(c.ResultJson))
+                var call = new JsonObject
+                {
+                    ["iteration"] = c.Iteration,
+                    ["toolName"] = Cap(_redaction.Redact(c.ToolName)),
+                    ["arguments"] = Cap(_redaction.Redact(c.ArgumentsJson)),
+                    ["outcome"] = c.Refused ? "refused" : c.Succeeded ? "succeeded" : "failed",
+                    ["result"] = Cap(_redaction.Redact(c.ResultJson)),
+                };
+                if (delegateNames is not null && delegateNames.TryGetValue(c.ToolName, out var calleeName))
+                {
+                    // A delegate call carries the called agent's display name, so the run page can show "PO matcher" instead of the generated tool name. Added only for delegate calls: every other tool's record is unchanged.
+                    call["calleeName"] = Cap(_redaction.Redact(calleeName));
+                }
+
+                return call;
             })
             .ToList();
 

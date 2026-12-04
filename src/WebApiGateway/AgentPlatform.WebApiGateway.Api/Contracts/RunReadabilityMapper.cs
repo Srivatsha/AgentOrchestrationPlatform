@@ -76,5 +76,5 @@ internal static class RunReadabilityMapper
     /// <param name="c">The call.</param>
     private static RunStepToolCallHttpResponse ToHttp(RunStepToolCall c) => new(
         c.Index, c.Iteration, c.ToolName, c.Outcome, c.ErrorCode, c.Arguments, c.ArgumentsTruncated, c.ArgumentsWithheld,
-        c.Result, c.ResultTruncated, c.ResultWithheld, c.RecordedTruncated, c.Children.Select(ToHttp).ToList());
+        c.Result, c.ResultTruncated, c.ResultWithheld, c.RecordedTruncated, c.Children.Select(ToHttp).ToList(), c.CalleeName);
 }

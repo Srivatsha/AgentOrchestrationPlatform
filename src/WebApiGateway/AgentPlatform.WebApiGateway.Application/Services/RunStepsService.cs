@@ -389,7 +389,8 @@ public sealed class RunStepsService : IRunStepsService
                     resultTruncated,
                     resultWithheld,
                     RawToolCall.WasCutByRunner(c.Arguments) || RawToolCall.WasCutByRunner(c.Result),
-                    Array.Empty<RunStepToolCall>());
+                    Array.Empty<RunStepToolCall>(),
+                    clean(c.CalleeName));
             }).ToList(),
             ToTree(a.Tree, clean));
 

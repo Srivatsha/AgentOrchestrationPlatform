@@ -57,6 +57,7 @@ public sealed record RunStepModelHttpResponse(int Calls, long PromptTokens, long
 /// <param name="ResultWithheld">True when cleaning failed.</param>
 /// <param name="RecordedTruncated">True when the Runner itself cut the recorded text at 2,000 characters.</param>
 /// <param name="Children">Nested calls of a sub-agent; always empty today.</param>
+/// <param name="CalleeName">For a call to a delegate agent, the called agent's display name; null for other tools.</param>
 public sealed record RunStepToolCallHttpResponse(
     int Index,
     int Iteration,
@@ -70,7 +71,8 @@ public sealed record RunStepToolCallHttpResponse(
     bool ResultTruncated,
     bool ResultWithheld,
     bool RecordedTruncated,
-    IReadOnlyList<RunStepToolCallHttpResponse> Children);
+    IReadOnlyList<RunStepToolCallHttpResponse> Children,
+    string? CalleeName = null);
 
 /// <summary>The agent part of an agent step.</summary>
 /// <param name="AgentId">Agent id.</param>

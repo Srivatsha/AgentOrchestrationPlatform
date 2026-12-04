@@ -20,7 +20,8 @@ namespace AgentPlatform.WebApiGateway.Application.Services;
 /// <param name="Outcome">succeeded, refused or failed.</param>
 /// <param name="Arguments">Raw arguments text.</param>
 /// <param name="Result">Raw result text.</param>
-internal sealed record RawToolCall(int Index, int Iteration, string ToolName, string Outcome, string? Arguments, string? Result)
+/// <param name="CalleeName">For a call to a delegate agent, the called agent's display name as the Runner recorded it; null for every other tool.</param>
+internal sealed record RawToolCall(int Index, int Iteration, string ToolName, string Outcome, string? Arguments, string? Result, string? CalleeName = null)
 {
     /// <summary>True when the Runner cut this field at its 2,000 character recording cap (it appends "...").</summary>
     public static bool WasCutByRunner(string? text) => text is { Length: RunStepsAnalysis.RunnerCappedLength } && text.EndsWith("...", StringComparison.Ordinal);
@@ -134,6 +135,11 @@ internal static class RunStepsAnalysis
     private static readonly Regex CodePattern = new(
         "\"(?:errorCode|error_code|code)\"\\s*:\\s*\"(?<c>[A-Za-z0-9_.\\-]{1,64})\"",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    /// <summary>The form tool and delegated-agent errors use, {"error":"UPPER_CASE_CODE", ...}: only an upper-case code counts (a lower-case "error" word such as invalid_result is not a code), so a delegated call's refusal code (CALLEE_LOGIN_REFUSED, AGENT_OUTPUT_MISMATCH, DELEGATION_CYCLE ...) reaches the run page unchanged.</summary>
+    private static readonly Regex ErrorStringPattern = new(
+        "\"error\"\\s*:\\s*\"(?<c>[A-Z][A-Z0-9_]{1,63})\"",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     /// <summary>The kind names the route accepts for its filter.</summary>
     public static readonly IReadOnlyList<string> Kinds = new[] { "Agent", "Tool", "Rule", "Decision", "Transform", "Approval", "End", "Other" };
@@ -299,7 +305,8 @@ internal static class RunStepsAnalysis
                             Text(c, "toolName") ?? string.Empty,
                             (Text(c, "outcome") ?? "failed").ToLowerInvariant(),
                             Text(c, "arguments"),
-                            Text(c, "result")));
+                            Text(c, "result"),
+                            Text(c, "calleeName")));
                     }
 
                     index++;
@@ -389,7 +396,13 @@ internal static class RunStepsAnalysis
         try
         {
             var m = CodePattern.Match(result);
-            return m.Success ? m.Groups["c"].Value : null;
+            if (m.Success)
+            {
+                return m.Groups["c"].Value;
+            }
+
+            var e = ErrorStringPattern.Match(result);
+            return e.Success ? e.Groups["c"].Value : null;
         }
         catch (RegexMatchTimeoutException)
         {
@@ -503,8 +516,10 @@ internal static class RunStepsAnalysis
         foreach (var key in callGroupOrder)
         {
             var g = callGroups[key];
+            // A delegate call is named by the called agent's display name ("the agent \"PO matcher\""), never by the generated tool name (that stays in the raw JSON only).
+            var callee = string.IsNullOrWhiteSpace(g.Call.CalleeName) ? null : clean(g.Call.CalleeName);
             var tool = clean(g.Call.ToolName);
-            var name = string.IsNullOrWhiteSpace(tool) ? "a tool" : $"\"{tool}\"";
+            var name = !string.IsNullOrWhiteSpace(callee) ? $"the agent \"{callee}\"" : string.IsNullOrWhiteSpace(tool) ? "a tool" : $"\"{tool}\"";
             var refused = g.Call.Outcome == "refused";
             var codeText = key.Item2 == key.Item3 ? string.Empty : $" ({SafeCode(key.Item2, clean)})";
             var times = g.Count == 1 ? "once" : $"{g.Count} times";

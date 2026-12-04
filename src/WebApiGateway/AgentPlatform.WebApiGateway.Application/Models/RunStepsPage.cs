@@ -93,6 +93,7 @@ public sealed record RunStepModel(int Calls, long PromptTokens, long CompletionT
 /// <param name="ResultWithheld">True when cleaning failed and the text was withheld.</param>
 /// <param name="RecordedTruncated">True when the Runner itself cut the recorded text at 2,000 characters (it cannot be shown in full by any route).</param>
 /// <param name="Children">Calls made on behalf of this call by a sub-agent; always empty today, nothing records them.</param>
+/// <param name="CalleeName">For a call to a delegate agent, the called agent's display name, cleaned (for example "PO matcher"); null for every other tool. ToolName stays the generated name.</param>
 public sealed record RunStepToolCall(
     int Index,
     int Iteration,
@@ -106,7 +107,8 @@ public sealed record RunStepToolCall(
     bool ResultTruncated,
     bool ResultWithheld,
     bool RecordedTruncated,
-    IReadOnlyList<RunStepToolCall> Children);
+    IReadOnlyList<RunStepToolCall> Children,
+    string? CalleeName = null);
 
 /// <summary>The agent part of an agent step.</summary>
 /// <param name="AgentId">The agent.</param>
