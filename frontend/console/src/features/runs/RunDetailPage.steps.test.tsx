@@ -67,6 +67,19 @@ describe('Run page: totals, issues and the Steps tab', () => {
     expect(screen.getByTestId('run-split')).toBeInTheDocument();
   });
 
+  it('names a delegated call by its readable name in Tool calls, and keeps the generated tool name for an ordinary call', async () => {
+    const item = makeAgentItem(2, { nodeId: 'agent1', hasProblems: true });
+    item.agent!.toolCalls[0].calleeName = 'Vendor checker';
+    renderPage(makePage([item], { issues: [makeIssue({ nodeId: 'agent1', toolCallIndex: 1 })] }));
+    await screen.findByTestId('run-issues');
+    fireEvent.click(screen.getByRole('button', { name: 'Go to step' }));
+    const calls = await screen.findAllByTestId('tool-call');
+    const text = calls.map((c) => c.textContent ?? '').join('|');
+    expect(text).toContain('Vendor checker');
+    expect(text).not.toContain('tool-1');
+    expect(text).toContain('tool-0');
+  });
+
   it('keeps an expanded row open when the live read brings the same step again', async () => {
     const client = renderPage(makePage([makeItem()]));
     fireEvent.click(await screen.findByRole('tab', { name: /Steps/ }));

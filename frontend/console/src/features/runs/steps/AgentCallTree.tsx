@@ -147,7 +147,7 @@ function CallLine({ node, stepKey, expanded, onToggle }: { node: CallNode; stepK
         <span className="rounded-sm bg-surface-2 px-1.5 py-0.5 text-xs text-ink-muted">agent</span>
         <span className="inline-flex items-center gap-1" data-testid="agent-call-status">
           {status.tick && <IconCheck size={14} aria-hidden className="text-success" />}
-          <StepChip label={status.label} tone={status.tone} />
+          <StepChip label={status.label} tone={status.tone} title={word?.why} />
         </span>
         <span className="ml-auto text-xs tabular-nums text-ink-soft">{formatDuration(call.durationMs)}</span>
       </div>

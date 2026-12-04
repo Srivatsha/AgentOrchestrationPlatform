@@ -63,6 +63,32 @@ describe('callWord', () => {
   });
 });
 
+describe('callWord (round 2 failure codes)', () => {
+  it('maps the new callee codes to short words and keeps the old ones', () => {
+    const cases: Array<[string, string]> = [
+      ['CALLEE_LOGIN_REFUSED', 'Sign-in'],
+      ['CALLEE_ITERATION_LIMIT', 'Limit reached'],
+      ['AGENT_OUTPUT_MISMATCH', 'Bad answer'],
+      ['RESULT_INVALID', 'Bad answer'],
+      ['AGENT_REPORTED_FAILED', 'Gave up'],
+      ['MODEL_CALL_FAILED', 'Model error'],
+      ['TOOL_PLATFORM_FAULT', 'Tool fault'],
+      ['NO_RESULT', 'No answer'],
+    ];
+    for (const [code, word] of cases) expect(callWord(code, 'failed').word).toBe(word);
+    expect(callWord('CALLEE_LOGIN_REFUSED', 'failed').why).toBe('The called agent could not sign in to its data source.');
+    expect(callWord('NOT_A_KNOWN_CODE', 'failed').word).toBe('Failed');
+  });
+
+  it('shows the chip word with the plain explanation as its tooltip, and the generic chip for an unknown code', () => {
+    render(<Harness calls={[call('a', { agentName: 'Reader', state: 'failed', refusalCode: 'CALLEE_LOGIN_REFUSED' }), call('b', { agentName: 'Odd', state: 'failed', refusalCode: 'ZZZ' })]} />);
+    const chip = (name: string) => within(screen.getAllByTestId('agent-call').find((l) => l.textContent?.includes(name))!).getByTestId('agent-call-status');
+    expect(chip('Reader')).toHaveTextContent('Sign-in');
+    expect(within(chip('Reader')).getByTitle('The called agent could not sign in to its data source.')).toBeInTheDocument();
+    expect(chip('Odd')).toHaveTextContent('Failed');
+  });
+});
+
 describe('AgentCallTree', () => {
   it('shows the step\'s direct calls and keeps nested calls collapsed until the chevron is pressed', () => {
     render(<Harness calls={[call('b'), call('c', { parentCallId: 'b', depth: 2, agentName: 'Deep one' })]} />);

@@ -324,7 +324,7 @@ function ToolCallList({ calls, stepItem, runId, expanded, onToggle, depth }: Too
               className="flex w-full flex-wrap items-center gap-2 px-2 py-1 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
               {open ? <IconChevronDown size={14} aria-hidden /> : <IconChevronRight size={14} aria-hidden />}
-              <span className="font-medium text-ink">{call.toolName}</span>
+              <span className="font-medium text-ink">{call.calleeName && call.calleeName.trim() !== '' ? call.calleeName : call.toolName}</span>
               <span className="text-xs text-ink-soft">iteration {call.iteration}</span>
               <StepChip label={call.outcome === 'succeeded' ? 'Succeeded' : call.outcome === 'refused' ? 'Refused' : 'Failed'} tone={CALL_TONE[call.outcome]} />
               {call.errorCode && <span className="font-mono text-xs text-ink-soft">{call.errorCode}</span>}

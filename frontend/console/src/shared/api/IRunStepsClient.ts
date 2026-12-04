@@ -60,6 +60,8 @@ export interface RunToolCallDto {
   index: number;
   iteration: number;
   toolName: string;
+  /** The readable name of the called agent or capability (HTTP field CalleeName); null or absent when the call is an ordinary tool. */
+  calleeName?: string | null;
   outcome: 'succeeded' | 'refused' | 'failed';
   errorCode?: string | null;
   arguments: string | null;
